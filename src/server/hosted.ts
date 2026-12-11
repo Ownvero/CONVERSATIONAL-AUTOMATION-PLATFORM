@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
+import inject from 'light-my-request'
 import { buildAPI, actions } from './api'
 import { pool, origin, tenant, transaction, hash, id } from './core'
 import { seed } from './sample'
@@ -22,6 +23,7 @@ async function start() {
   pool.options.host = dir
   pool.options.port = 5432
   const app = await buildAPI({ realtime: false })
+  await app.ready()
   return { app, socket }
 }
 
@@ -158,7 +160,8 @@ export async function hostedRequest(req: Request) {
         const value = req.headers.get(name)
         if (value) headers[name] = value
       }
-      const response = await app.inject({
+      // Bundle the request adapter so the Node runtime never requires an ESM-only cookie module.
+      const response = await inject(app.routing, {
         method: post ? 'POST' : 'GET',
         url: url.pathname + url.search,
         headers,

@@ -3,6 +3,7 @@ export default {
   env: { NEXT_PUBLIC_OWNVERO_DEMO: process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1' ? '1' : '0' },
   ...(process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1'
     ? {
+        transpilePackages: ['light-my-request', 'cookie', 'set-cookie-parser'],
         serverExternalPackages: [
           '@electric-sql/pglite',
           '@electric-sql/pglite-socket',
