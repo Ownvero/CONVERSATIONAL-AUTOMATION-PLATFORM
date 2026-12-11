@@ -1,0 +1,61 @@
+# Release report
+
+**11 December 2026 · application commit `614d749` · 1.0.0-dev.1**
+
+**Decision — NO-GO for stable production release.** The build is available for controlled evaluation with synthetic data. The local suite passed. Live delivery, native dual-architecture deployment, independent assurance and the product gaps below prevent sign-off for customer traffic. No stable tag or managed provider approval is claimed.
+
+[Feature matrix](FEATURE-PARITY.md) · [Channel and API limits](API-CAPABILITIES.md) · [Defect register](DEFECTS.md) · [Reproduction steps](docs/development.md)
+
+## Local results
+
+Linux, Node 24.22.3 for the source tests, PostgreSQL 17.12, Next.js 16.5.1 production build and Chromium. The Compose application processes used Node 24.24.0. Browser tests used a separately seeded workspace. Integration cases used real PostgreSQL, isolated fixtures and controlled provider responses. Counts below exclude repeated runs, benchmarks and optional configurations.
+
+| Check | Result | Evidence and scope |
+|---|---|---|
+| `npm run typecheck` and `npm run build` | Passed | Strict TypeScript, Next production build and standalone packaging. The final change to the setup script and browser spec passed typecheck and fresh setup. |
+| `npm test` | 61 passed | Graph validation and simulation, channel signatures and payloads, ingestion and URL safety, document parsing, model formats, policy and mappings. |
+| `npm run test:integration` | 53 passed | Migrated PostgreSQL, API injection, scoped sessions, key restrictions, concurrency, policy, all workflow block kinds, campaign, form, AI and inbox state. |
+| `npm run test:browser` | 11 passed in 53.5 s | Fresh nine-template sample workspace. Both comment templates, channel limits, social links, WhatsApp templates, CRM, inbox, AI, knowledge, campaign preview, navigation, search and settings. |
+| `node --import tsx --test test/inbox.browser.ts` | 1 passed | Cross-origin visitor and agent conversation with intercepted requests routed to the actual local API. Private note exclusion and visitor continuity. |
+| **Core total** | **126 passed** | **0 failed, 0 skipped**. No live provider send, recipient or external transaction. |
+| Accessibility | 24 scans passed | All 12 sections at 1440px light and 390px dark. No axe violations under WCAG 2/2.1 A and AA tags, page errors or detected horizontal overflow. Part of the browser suite. Manual accessibility testing remains. |
+| Session synchronization | Passed locally | Desktop and mobile sessions. A TikTok lead link appeared in the second session over SSE, the form loaded, pause propagated and the public URL returned 404. The integration case separately verifies one signup under duplicate POSTs, attribution and cross-tenant denial. |
+| Optional pgvector | 6 repeat cases passed | PostgreSQL 17.12 with pgvector 0.8.0, 384-dimensional local trigram representation. Repeated the AI integration cases on the extension-enabled database. |
+| Optional object storage | 1 additional case passed | Local S3rver 3.7.1. Encrypted object PUT, GET, authorized retrieval, deletion and missing-object verification. Hosted S3 access and retention remain unverified. |
+| Security checks | Passed locally | CSRF and role rejection, tenant isolation, single-use OAuth state, duplicate webhooks, authenticated encryption tampering, restricted URLs, file validation, opt-out and replay checks. `npm audit --omit=dev` reported zero known vulnerabilities. Gitleaks scanned staged files and Git history. These checks do not replace an independent assessment. |
+
+### Social and provider evidence
+
+* **Facebook and Instagram** — Local events exercised comment → one private reply → wait → inbound reply → contact mutation → follow-up. The browser also verified the Facebook quote field and tag trace and the Instagram guide and timeout paths. A live test must confirm scoped identifiers, callback subscriptions, receipt order and policy windows on each authorized account.
+* **TikTok** — Fixture coverage includes scope checks, token changes, identity binding, signed event timing, validated video links, engagement data and disabled messaging. Tracked signup links work without a grant. Real Login Kit, Display API and developer event delivery require staging. Business Messaging lacks a confirmed partner contract and adapter.
+* **Other channels** — Adapter fixtures cover supported inputs and outbound formats. LINE and Viber tests include unsubscribe before a delayed inbound event. YouTube checks filter foreign threads. One public Bluesky profile and feed response was inspected and passed through the filter. No live authenticated messaging provider was used.
+* **AI and Ownvero** — Deterministic tasks, approved source selection, local document parsing, escalation, fallback and budget reservation were tested. Hosted models used response fixtures. A loopback HTTP server exercised the configurable local model route. OVELIO signatures, analytics body, minimal contact mapping, PROSPECTRA CSV handling and PACTORA template shape were checked locally. No counterpart tenant, checkout, reservation or catalog was exercised.
+
+## Reliability and load
+
+| Workload | Observed result |
+|---|---|
+| Concurrent conversations | The final isolated run committed 105 inbound events across 25 conversations in 1.242 seconds with intact paged history. A previous run with other work active took 2.584 seconds. |
+| Short steady workflow exercise | 1,472 of 1,472 runs completed, 5,888 transitions in 60.25 seconds, 24.43 runs/s, 588 ms p95 and zero retries. Eight concurrent events per burst, 40 conversations and four worker loops. [Method](docs/engine.md#verification-on-11-december-2026) |
+| Large audience | 100,000 contacts and 10,000 identities. Median of five local calls was 45 ms for first page and count, 128.2 ms for a compound segment, 814.5 ms for email substring search and 585.2 ms for eligible audience preview. Snapshot of 9,000 recipients in 1,293 ms. [Method](docs/crm.md#local-results) |
+| Interruption and duplication | Passed rollback, competing claims, expired leases, stale jobs, dead letters, duplicate receipts, version pinning, timeout, takeover, suppression and interruption after a reserved POST. |
+
+These are bounded local observations on shared infrastructure. They exclude actual provider latency and do not establish a production throughput target or delivery SLA. See [D05 and D11](DEFECTS.md) for residual risks.
+
+## Installation and recovery
+
+| Gate | Result |
+|---|---|
+| Fresh database | All 11 migrations passed. `test/install.mjs` applied migration and setup twice, rejected demo sign-in on a live-mode install, created a team and a second workspace, verified isolation, denied direct contact reads to the runtime role and executed a worker job. Fresh preview setup also ran twice with nine correctly named workflows. |
+| Encrypted recovery | GPG dump, SHA-256 verification and restore into a separate database succeeded. The final source and clone each contained 11 migrations, 2,593 contacts, 7,550 messages, nine workflows and 1,781 runs. Ordered ID and content checks matched for both messages and workflow drafts. This was a same-cluster restore with existing roles. |
+| Upgrade | A disposable copy of an earlier nine-migration development snapshot advanced through `070_runtime.sql` and `080_social.sql`. Re-running migration succeeded. The clone retained 2,593 contacts, 7,526 messages, eight workflows and 1,781 runs. No previous stable release was available. |
+| AMD64 | A Docker image built successfully at the earlier packaging milestone. The cloud Docker VFS driver duplicated the runtime per container and exceeded local disk capacity. The final four-service Compose check used a QA override with read-only mounts for the extracted Node runtime and updated standalone application, plus a loopback database test port. The migrator exited 0. Database, web, API and worker health passed with non-root application processes. An unmodified final image installation remains open. |
+| ARM64 | QEMU AArch64 executed the ARM64 Node 24.24.0 runtime, migration, web, API, worker, login and channel listing. The transpiler and database were AMD64. This verifies a limited emulated process path. Native ARM64 image build and deployment remain open. |
+
+## Conditions for a release decision
+
+1. Resolve the product gaps in [D02–D04](DEFECTS.md) for the requested scope. Keep restricted features disabled until their contracts are verified.
+2. Complete the provider checks in E01–E05 with authorized test identities and real controlled recipients. Record approvals, release versions, failure paths and evidence without secrets or personal messages.
+3. Pass clean AMD64 and ARM64 installations without the verification override. Rehearse native upgrades, worker loss, proxy failure, rollback and backup restoration including object versions. Run sustained representative traffic.
+4. Review tenant isolation, administration, authentication, privacy, logging, key recovery and external data processors independently. Test assistive technology and supported browsers manually.
+5. Repeat all automated suites, dependency and secret checks against the release commit. Update this report before tagging a release.

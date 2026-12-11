@@ -1,0 +1,42 @@
+# Defects and outstanding work
+
+Reviewed 11 December 2026 against application commit `614d749`. **Blocker** prevents a production recommendation for the stated scope. **High** means significant product or operational risk. **Medium** describes a narrower limitation. Local tests are recorded in the [release report](RELEASE-REPORT.md).
+
+## Product and operations
+
+| ID | Impact | Open issue | Safe use and exit condition |
+|---|---|---|---|
+| D01 | Blocker | The final native Compose image has not completed an unmodified install on both CPU architectures. Docker VFS exhausted the available cloud disk during a multi-container run. | Current QA used read-only mounts and an ARM64 emulation check. Build the reviewed commit on clean native AMD64 and ARM64 hosts with adequate storage. Pass install, restart, browser, backup, upgrade and restore on both. |
+| D02 | Blocker | TikTok has no implemented Business Messaging inbox, automatic comment or native DM path. | Keep these actions disabled. Obtain an official contract and grant, implement policy, event and send adapters, then pass a real controlled journey. Login Kit and tracked links do not satisfy this requirement. |
+| D03 | High | OVELIO journey and analytics exports are one way. Contact deletion, permission, campaign and deal updates do not round-trip. | Coordinate withdrawal and deletion separately. Require versioned, authorized write and read interfaces, identity mapping, conflict handling and reconciliation tests. Never reuse console cookies. |
+| D04 | High | Product recommendations are configured suggestions. A booking request or a saved payment URL does not confirm a transaction. | Use a merchant-controlled site and manual verification. Add provider-specific inventory, calendar and payment adapters with verified confirmations and duplicate handling before claiming native transactions. |
+| D05 | High | A remote system may accept a request immediately before a failure. There is no general exactly-once guarantee for external effects. | Review uncertain sends and HTTP calls before replay. Test interruption and reconciliation on every provider. Generic webhook receivers must deduplicate by event ID. |
+| D06 | High | The deployment relies on a trusted application runtime, private database, protected keys and operator-managed access recovery. No built-in MFA or password reset email. | Use separate installations for separate trust boundaries, protect access at ingress, rehearse recovery, complete independent security review and review key rotation before use with real data. |
+| D07 | High | Customer data can remain in exports, event identifiers, backups, provider systems and old object versions. | Define retention, erasure, lawful use, mailbox verification and opt-out recovery procedures. Confirm removals with each downstream operator. |
+| D08 | Medium | Local vector ranking is lexical. Translation and broader language generation depend on an enabled external or local model. Agent instructions cannot guarantee safe responses. | Start with approved exact passages. Review each agent and model against multilingual safety and retrieval cases. Handle sensitive operations manually. |
+| D09 | Medium | Reporting uses retained data, single-touch attribution and form loads. Repeat visitors and bots can change rates. | Do not interpret visits as unique viewers. Reconcile against source transactions and use warehouse reporting where multi-touch analysis is required. |
+| D10 | Medium | Anonymous widget continuity depends on browser storage. Visitor file uploads and authenticated customer binding are absent. | Do not approve account actions based on a widget identity. Test real site embeds, storage blocking, keyboard and screen reader use on target browsers. |
+| D11 | Medium | Only an internal development upgrade and short local load tests have run. There is no previous stable release to exercise. | Complete a deployment-specific soak, restore with the actual object store, fault drills and a rehearsal against the supported prior release when one exists. |
+
+## External gates
+
+| ID | Access or evidence required | Current boundary |
+|---|---|---|
+| E01 | Approved Meta apps, professional Instagram account, authorized Page, WABA, test phone and recipients | Both comment-to-lead journeys use local fixtures. Verify Graph version, scopes, timestamps, sender ID continuity, private replies, delivery, WhatsApp template approval and revocation. Restricted follower and Live features remain unavailable. |
+| E02 | Approved TikTok Login Kit and Display API grants, account, signed callbacks and separate Business Messaging terms | Profile and video contracts tested with fixtures. Token renewal, real callback routing and revoke require authorized staging. See D02. |
+| E03 | Telegram, LINE, Viber, Resend, Twilio and YouTube credentials, registrations and authorized endpoints | Official API fixtures only. Confirm message formats, media, cancellation, receipts, opt-out, quotas and public read access as applicable. The public Bluesky response check covers one profile and feed. |
+| E04 | Ownvero tenant credentials and versioned counterpart contracts | Confirm signed delivery, read scopes, CSV exchange and field mapping in each authorized system. See D03. |
+| E05 | Customer-approved inference endpoints, production object storage and test websites | Provider fixtures, a loopback model stub and a local S3-compatible service passed. Model behavior, live ingestion, cloud permissions and storage lifecycle still need validation. |
+
+## Issues corrected during verification
+
+| Symptom | Correction and regression evidence |
+|---|---|
+| Adding a Facebook template shifted sample names and active states | Use template IDs and names. Initialize a fresh sample database twice and run both editor journeys. |
+| A stale draft response could conflict with pending edits | Revision-based save queue, explicit conflicts and draft recovery tests in `test/editor.integration.ts`. |
+| Late unsubscribe or large numeric message tokens could misroute provider state | Persist revocations independently of arrival order and preserve Viber token digits. Social unit and integration tests cover both. |
+| Large contact setup timed out and overlapping DDL blocked work | Index suppression checks, adjust audience planning, bound migration lock waits and rerun the isolated 100,000-contact case. |
+| Form controls, dashboard charts and workspace navigation exposed accessibility issues | Correct names and semantics, then rerun the desktop and mobile axe checks. No flagged violations on the final 24 scans. |
+| The same external effect could be retried after interruption | Persist send intent and HTTP reservations. Tests cover interrupted transactions, expired claims and quarantine. Residual uncertainty is tracked in D05. |
+
+There were no skipped or failing cases in the final core suite. Unverified capabilities remain open regardless of that result.

@@ -1,0 +1,119 @@
+# API capabilities
+
+The public application origin serves `/api/v1`. The [channel matrix](docs/channels.md#capabilities) covers inbound events, outbound formats, approval requirements and unsupported actions by provider. The [release report](RELEASE-REPORT.md) separates local tests from external validation.
+
+## Authentication and authorization
+
+Use `Content-Type: application/json` and POST a JSON object, including `{}` for an empty request, to `/api/v1/{domain}/{action}`. Results are domain objects or arrays. Errors include `error` and `requestId`. Responses carry `X-Request-Id`. Handle invalid requests (400), expired credentials (401), permission or origin failures (403), absent resources (404), conflicting changes (409), size limits (413), rate limits (429) and upstream failures (5xx). Check the recorded outcome before repeating a write. Endpoints have individual duplicate policies.
+
+**Sessions** require the configured `Origin`, `X-Ownvero: 1` and same-site browser requests for console POSTs. Use `GET /api/v1/auth/config` to read the preview flag. POST `auth/login` with `email` and `password`. The host-only HTTP-only cookie lasts 12 hours, uses SameSite=Lax and is Secure with the `__Host-ovsession` name on HTTPS. `account/me` returns the user and workspaces. POST `auth/switch` with a membership workspace `id`. Live owners can use `auth/workspace` with `name` to create and switch. POST `auth/password` with `existing` and `next` to invalidate all sessions for that user. `auth/logout` ends the current session.
+
+**API keys** are workspace-specific. Create a key under **Integrations**, select the minimum actions, store the value immediately and send it only from a private service. The database keeps a digest. Keys have no automatic expiry. Revoke obsolete keys and test the replacement. Each action requires both an explicit scope and the issuing member's current role. Removing membership revokes that member's workspace keys. Never expose keys in browser widgets, form URLs or query strings.
+
+| Available key scope | Request body and behavior |
+|---|---|
+| `dashboard/overview` | Optional `days` of 7, 14, 30 or 90. Includes recent conversation content. |
+| `contacts/list` | Optional `filters` and `offset`. Returns `rows` of up to 30 contacts and `count`. |
+| `contacts/detail` | `id` of the contact. Treat the returned history as sensitive. |
+| `contacts/add` | Required `name`, optional email, phone, tags, fields, source, score and stage. Returns `id`. Does not grant consent. |
+| `contacts/convert` | Contact `id`, `name`, nonnegative `value`, three-letter uppercase `currency` and optional `externalId` and `attribute`. Supply a unique external ID to prevent duplicate recording. |
+| `contacts/suppress` | Contact `id` and `source` evidence. Suppression applies to all linked channels. |
+| `campaigns/list` | `{}` for the campaign list. No launch authority. |
+| `flows/list` | `{}` for the automation list. No edit or publish authority. |
+| `flows/webhook` | Submit a named event to a published workflow. This can cause external effects. |
+
+```sh
+curl --fail-with-body "$APP_ORIGIN/api/v1/contacts/list" \
+  -H "Authorization: Bearer $OWNVERO_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"filters":{"source":"TikTok · Spring"},"offset":0}'
+```
+
+## Workflows and live data
+
+Save a draft with `flows/save` using `name` and `draft`. Include the current `id` and `revision` for edits. Publish with `flows/publish` using `id` and `revision`. A stale revision returns 409. Publishing activates a validated snapshot. The [workflow reference](docs/engine.md) covers graph format, idempotency, state, cancellation, replay and a curl example.
+
+The `flows/webhook` object accepts only the following properties.
+
+```json
+{
+  "name": "order",
+  "eventId": "order-73",
+  "contactId": "77777777-7777-4777-8777-777777777777",
+  "text": "Order received",
+  "meta": {"total": 35}
+}
+```
+
+Use a real workspace contact UUID and a stable upstream event ID. The server hashes the name and event ID together. Name and ID are required and each has a 250-character limit. Optional `text` is limited to 10,000 characters and `meta` to 32 KiB. An optional `identityId` must belong to the contact. Omit it for internal actions. The name supplies the trigger source. Callers cannot forge the form or post ID. Acknowledgement covers receipt, including duplicates. Inspect **Execution history** and delivery results separately.
+
+Session clients can open `GET /api/v1/live` as an EventSource. Each `refresh` event calls for a refetch of current data. Pings recheck authorization every 20 seconds. Refetch after reconnect as events are transient. `GET /api/v1/health` returns the database and worker state without exposing workspace data.
+
+## Provider callbacks and public forms
+
+* Admins register the exact callback shown in **Channels**. Meta uses `/api/v1/channels/hooks/{workspaceId}/meta`, Resend uses the suffix `email` and individual callbacks use a connection ID. OAuth redirects use `GET /api/v1/channels/oauth`. See [provider setup](docs/channels.md). These endpoints have their own verification protocols.
+* An editor can use `social/create` with `form` (active form UUID), `network` and `label`. Use `social/share` with the returned `id` to retrieve `url` and PNG data URI `qr`. Pause with `social/change` using `id` and `active: false`. `social/links` includes counts. These actions use a session.
+* `GET /api/v1/forms/{workspaceId}/{formId}` displays the form. Its POST validates encrypted state and server-side questions. `GET /api/v1/unsubscribe/{workspaceId}?token=…` displays a confirmation. POST processes the opt-out. Redact URLs with tickets or tokens from logs.
+* Use the [generated website widget](docs/inbox.md), which has a separate visitor session. Keep console credentials out of the embedding page.
+
+## Signed exports
+
+A live workspace admin can add an HTTPS webhook under **Integrations**. In the same transaction as the originating event, the outbox creates a job per destination. Generic webhooks receive business events excluding `audit.*` and `outbox.*`. The JSON envelope contains `id`, `type`, `createdAt` and `data`. Event payloads vary by type and can include workspace record IDs. Authorize the destination for all such data.
+
+1. Read `X-Ownvero-Timestamp` as Unix seconds and reject stale or implausibly future values. A five-minute tolerance is a reasonable starting point with synchronized clocks.
+2. Compute `sha256=` followed by lowercase hexadecimal HMAC-SHA256 with the configured secret over the ASCII timestamp, a literal dot and the raw request body bytes. Compare with `X-Ownvero-Signature` in constant time before parsing.
+3. Check `Idempotency-Key` against the event ID. Persist it with the receiving operation. Acknowledge durable acceptance with a 2xx response. Deliveries may arrive out of order. Retries use the same ID and can carry a fresh timestamp. The worker stops after five failed attempts.
+
+## Commercial interfaces
+
+| Connection | Configuration and effect | Boundary |
+|---|---|---|
+| OVELIO journey | Full `/api/public/hooks/{id}` URL and shared secret. On `contact.created` and `contact.changed` the worker reads the current unsuppressed profile with an email. It sends `email`, `firstName`, `lastName` and `ownveroId`. `X-OVELIO-Signature` is `sha256=` plus the hex HMAC of the raw body. The event ID is the idempotency key. | One way. No consent, suppression or deletion synchronization. Set appropriate journey restrictions and process rights requests separately. |
+| OVELIO analytics | Base origin, website UUID and bearer secret. POST `/api/v1/events` with an events array. Topics are `contact.created`, `campaign.sent`, `message.received`, `flow.completed` and `conversion.created`. The receiver must accept the event and return JSON. | Analytics only. Two-way contact, campaign and opportunity CRUD contracts remain unverified. |
+| PROSPECTRA and OVELIO CSV | See [column mappings](docs/crm.md#file-exchange). Review the import and resulting fields before use. | Predicted addresses never become message permissions. |
+| PACTORA | Base origin and read key. GET `/api/v1/templates` with Bearer authorization. Expect `object` equal to `list` and a `data` array of template names and string role arrays. | Read-only. No envelope creation or signature request. |
+| Business-Core | Shared design practices for jobs, access and events. Signed HTTPS exports and scoped incoming events can support an authorized receiver. | Standalone. No verified remote Business-Core adapter or shared database. |
+| Product, booking and payment | Save an approved public HTTPS URL as an inbox reply. The Gift finder and Appointment requests templates support suggestions and staff handoff. | The merchant handles item availability, booking, payment, refunds and confirmation. No catalog sync, calendar reservation or checkout API. |
+
+Contract tests use local fixtures. No live commercial tenant was used. Confirm consent, destination behavior, replay handling and erasure procedures with each counterpart before activation.
+
+## Reports
+
+Overview groups incoming messages and accepted outbound messages by day. The channel chart includes received and accepted traffic and excludes notes. Completion counts runs in the completed state. The demo includes synthetic local delivery. Use UTC database time for consistent boundaries. Retention and contact erasure affect history. Campaign conversion attribution uses the most recent eligible non-test accepted target created in the preceding 30 days. [CRM reporting](docs/crm.md#broadcasts-and-sequences) and [agent response time](docs/inbox.md) use different denominators.
+
+## Console action index
+
+Minimum roles are cumulative from viewer to agent, editor, admin and owner. Owner-only safeguards also apply to administrator appointments, membership edits and workspace creation. Viewer access includes customer records and private notes. This index lists all 97 registered JSON actions at application commit `614d749`. The nine scopes above are the complete bearer allowlist. See [action registration](src/server/api.ts) and the relevant server schema before implementing a client.
+
+| Domain | Minimum role | Action names after the slash |
+|---|---|---|
+| `account` | viewer | `me` |
+| `account` | admin | `audit`, `settings` |
+| `ai` | viewer | `get-source`, `list`, `search` |
+| `ai` | agent | `assist` |
+| `ai` | editor | `agent`, `delete-agent`, `delete-source`, `generate`, `inspect`, `source` |
+| `ai` | admin | `configure` |
+| `campaigns` | viewer | `list`, `report` |
+| `campaigns` | editor | `cancel`, `create`, `preview` |
+| `channels` | viewer | `list` |
+| `channels` | agent | `templates` |
+| `channels` | admin | `check`, `connect`, `disconnect`, `feed`, `oauth`, `refresh`, `select`, `setup`, `starters`, `submit`, `subscribe`, `sync`, `videos` |
+| `contacts` | viewer | `detail`, `list`, `options` |
+| `contacts` | agent | `add`, `convert`, `suppress`, `update` |
+| `contacts` | editor | `import`, `removeSegment`, `segment` |
+| `contacts` | admin | `consent`, `delete`, `export`, `link`, `merge`, `portable`, `restore`, `retention` |
+| `dashboard` | viewer | `feed`, `overview`, `search` |
+| `flows` | viewer | `get`, `list`, `run`, `runs`, `versions` |
+| `flows` | editor | `control`, `publish`, `save`, `status`, `webhook` |
+| `forms` | viewer | `link`, `list` |
+| `forms` | editor | `create`, `toggle` |
+| `inbox` | viewer | `list`, `preferences`, `report`, `thread` |
+| `inbox` | agent | `availability`, `delete-reply`, `reply`, `send`, `update` |
+| `inbox` | admin | `settings`, `widget`, `widget-save` |
+| `integrations` | viewer | `list` |
+| `integrations` | admin | `add`, `key`, `remove`, `revoke`, `templates` |
+| `ops` | admin | `list`, `reconcile`, `retry` |
+| `social` | viewer | `links`, `share` |
+| `social` | editor | `change`, `create` |
+| `team` | viewer | `list` |
+| `team` | admin | `add`, `change` |

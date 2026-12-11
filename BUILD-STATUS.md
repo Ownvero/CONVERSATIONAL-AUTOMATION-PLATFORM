@@ -1,17 +1,29 @@
 # Build status
 
-Baseline on 2026-12-11 was an empty workspace. This is an independent Git project. No destination branch was supplied. Research and the initial comparison were recorded before application code.
+**11 December 2026 · 1.0.0-dev.1 · Staging evaluation only**
 
-Plan and dependency order
-1. PostgreSQL migrations, access boundaries, authentication, cryptography, HTTP and process contracts.
-2. Verified inbound events, policy-aware dispatch and deterministic, versioned workflow processing.
-3. Graph editor, simulation and templates, live inbox and website messaging.
-4. CRM, consent, audience selection, campaigns and reporting.
-5. Optional intelligence, signed exports and verified ecosystem interfaces.
-6. Hardening, installation, tests, backup and release review.
+The authorized destination is [kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM](https://github.com/kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM) on `main`. The initial checkout and remote were empty. The initial comparison and architecture plan preceded code. The application is an independent implementation.
 
-Use a modular Next.js frontend, a separate TypeScript API and PostgreSQL worker. Share typed interfaces, tenant-scoped transactions, append-only audit events and a durable outbox. External sends and AI remain opt-in. Synthetic sample workspaces never contact external recipients. Each module is independently reviewed against the acceptance matrix.
+## Milestones
 
-## Integrated development milestone
+| Commit | Scope | Evidence |
+|---|---|---|
+| `1e9e958` | Baseline research, licensing observations, acceptance matrix and phased plan | [Source review](docs/RESEARCH.md) and [feature comparison](FEATURE-PARITY.md) |
+| `6003e71` | PostgreSQL foundation, tenant boundaries, authentication support, cryptography and policy | Migration, core and policy tests |
+| `ea4f637` | Inbound events, workflow engine and builder, inbox, contacts, campaigns, AI, external interfaces and console | Initial integrated pass with 53 unit tests, 49 database tests and a widget browser case |
+| `6b0f73b` | Non-root application image, independent services, installer, separated database roles and encrypted backups | Docker image build, runtime role check and restore drills |
+| `9ad3568` | Facebook Page comments, TikTok Display API, LINE, Viber, public feeds and cross-network lead capture | Signed fixtures, attribution, revocation, receipt and interface tests |
+| `614d749` | Stable template names and active sample selection by ID. Facebook quote journey in Chromium. | Fresh demo setup twice, nine correct workflows, 11 full browser journeys and 24 accessibility scans |
 
-Destination confirmed after the baseline. The initially empty public repository is kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM on its main branch. All twelve sections now share the Next.js console, versioned HTTP API, PostgreSQL tenant and worker. The first local suite passed 53 unit tests, 49 integration tests, and the standalone widget journey. Reference documents in docs/ record specific module limits. Full delivery and infrastructure gates remain under review.
+## Current state
+
+The web, API and worker run independently against PostgreSQL. The isolated preview uses synthetic data and local delivery. A separate non-preview test verified blank workspace creation, authentication, membership and runtime permissions. The final test pass covered 61 unit cases, 53 integration cases, 11 console journeys and one widget journey. Optional pgvector and S3-compatible checks are recorded separately.
+
+[Release report](RELEASE-REPORT.md) records the test conditions, deployment limitations and decision. [Defects](DEFECTS.md) identifies product work separately from provider approval. [API capabilities](API-CAPABILITIES.md) covers the action registry and integration scope.
+
+## Resume work
+
+1. Follow the [developer guide](docs/development.md) on a clean host. Repeat the unmodified Compose deployment on native AMD64 and ARM64. Rehearse upgrades and fault recovery with representative volumes.
+2. Obtain reviewed provider grants and authorized test identities. Start with the two comment journeys and the TikTok profile and video flow in the [channel guide](docs/channels.md). Record provider evidence without customer data.
+3. Validate counterpart contracts and implement the remaining commercial capabilities. Keep unavailable grants and unsupported actions disabled.
+4. Repeat independent security, privacy, accessibility and prolonged workload checks. Update the comparison, defects and release report with evidence before changing release status.

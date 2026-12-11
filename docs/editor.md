@@ -6,11 +6,12 @@ Use **Automations** to create a conversation, test it locally, publish a version
 
 Choose **New automation**. **Start blank** creates a draft with a new-message trigger. Set the channel and narrow the event before publishing. **Quick reply** connects a keyword directly to a message. **Describe it** accepts a prompt such as “When someone comments GUIDE on Instagram, ask about their goal and tag people who reply.” It uses the [AI gateway](ai.md) and can fall back to local rules. Check the generated draft before publishing.
 
-**Templates** has eight starting points. Preview the steps, select **Use template**, then tailor the copy, audience, team names and timing.
+**Templates** has nine starting points. Preview the steps, select **Use template**, then tailor the copy, audience, team names and timing.
 
 | Template | Entry and behavior |
 |---|---|
 | Comment to DM | Instagram GUIDE comment, one private reply, wait, tag, score, save a content goal and send a short guide |
+| Facebook comment to lead | Facebook Page QUOTE comment, one Messenger reply, wait, save project details in `fields.project`, tag as Quote requested and confirm |
 | Story to waitlist | Instagram launch story reply, ask a question and record interest after a yes |
 | Gift finder | Messenger reply choices, captured budget and two suggestions |
 | Return requests | Web chat, order reference, internal note and handoff |
@@ -23,7 +24,7 @@ A recorded preference or interest tag never grants marketing consent. Appointmen
 
 ## Edit the canvas
 
-1. Select the trigger and choose **Start when**. A new-message trigger with no keyword can match every incoming message. For an Instagram comment, optionally restrict by post or reel ID. Only a text reply is available until the person responds.
+1. Select the trigger and choose **Start when**. A new-message trigger with no keyword can match every incoming message. For an Instagram or Facebook Page comment, optionally restrict by post or Instagram reel ID. Only a text reply is available until the person responds.
 2. Click the plus under an open output to append a connected step. Alternatively, choose **Add step** and drag a step from the list onto the canvas. Connect the lower dot to the upper dot on the next step. Reconnecting replaces the previous destination of that output.
 3. Keyboard and touch users can open **Find a step**, choose a result and set each destination in **Step settings**. The plus beside an empty destination adds a step to that path. Name important steps so search results and execution traces are easy to follow.
 4. Add text, attachments, buttons, quick replies, carousels or synced approved WhatsApp text templates as supported by the selected channel. Use **Wait for reply** to capture responses. Its duration sets a deadline. An empty timeout output ends that path.

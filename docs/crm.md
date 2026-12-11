@@ -32,9 +32,11 @@ Choose **Share form** for a public link, PNG QR code, optional iframe and a form
 
 Public forms use escaped HTML, restrictive framing and an authenticated encrypted session token valid for an hour. Answers are checked against the server definition and scores are calculated on the server. Repeated submissions of the same completed session are deduplicated while the entry exists. The API's request limits also apply. Use infrastructure-level abuse controls on internet-facing forms.
 
+Use [Social lead links](channels.md#social-lead-links) for a separate URL and QR code per placement. A tracked form uses the saved network and campaign as its source. The same person can submit a form in a different session. Review possible duplicates before merging.
+
 ## Broadcasts and sequences
 
-1. Connect an eligible account in **Channels**. Email, SMS, private Telegram and approved static WhatsApp templates are supported. Instagram, Messenger, website chat and TikTok are excluded from broadcasts.
+1. Connect an eligible account in **Channels**. Email, SMS, private Telegram and approved static WhatsApp templates are supported. Other channels are excluded from broadcasts.
 2. Create a campaign with a named segment or all eligible contacts. Add up to 12 steps. Follow-ups wait at least a minute after the worker observes provider acceptance of the earlier step. Use double braces around first_name, name or a custom field. Missing values render blank.
 3. Optionally add B copy. A stable hash assigns each identity to one variant for the complete sequence, with approximately equal assignment probability. A step without B copy uses A for both groups. WhatsApp content is fixed to the approved template.
 4. **Preview campaign** shows counts and up to ten matching examples. Search for a specific eligible address. **Test with one contact** runs the entire sequence immediately for that recipient through normal policy checks. This reaches a real recipient on live accounts. Test runs are excluded from conversion attribution.
@@ -47,9 +49,9 @@ Authenticated actions use JSON POST under `/api/v1/`. The account role and beare
 
 | Minimum role | Actions                                                                                                                                      |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Viewer       | contacts/list, contacts/options, contacts/detail, campaigns/list, campaigns/report, forms/list, forms/link                                   |
+| Viewer       | contacts/list, contacts/options, contacts/detail, campaigns/list, campaigns/report, forms/list, forms/link, social/links, social/share                                   |
 | Agent        | contacts/add, contacts/update, contacts/convert, contacts/suppress                                                                           |
-| Editor       | contacts/segment, contacts/removeSegment, contacts/import, campaigns/preview, campaigns/create, campaigns/cancel, forms/create, forms/toggle |
+| Editor       | contacts/segment, contacts/removeSegment, contacts/import, campaigns/preview, campaigns/create, campaigns/cancel, forms/create, forms/toggle, social/create, social/change |
 | Admin        | contacts/link, contacts/consent, contacts/restore, contacts/merge, contacts/delete, contacts/retention, contacts/portable, contacts/export   |
 
 Campaign creation accepts mode draft, test or launch and a unique requestId UUID. Launch requires expectedEligible. Test requires identityId. Contact updates require the latest updated_at ISO timestamp. Supply an externalId on a conversion for workspace-level duplicate protection. Duplicate IDs return a conflict. Suppression and consent changes require a source string.
