@@ -1,0 +1,11 @@
+.next/
+node_modules/
+.env*
+!.env.example
+*.log
+*.tsbuildinfo
+coverage/
+test-results/
+playwright-report/
+backups/
+*.dump
