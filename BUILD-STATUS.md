@@ -11,3 +11,7 @@ Plan and dependency order
 6. Hardening, installation, tests, backup and release review.
 
 Use a modular Next.js frontend, a separate TypeScript API and PostgreSQL worker. Share typed interfaces, tenant-scoped transactions, append-only audit events and a durable outbox. External sends and AI remain opt-in. Synthetic sample workspaces never contact external recipients. Each module is independently reviewed against the acceptance matrix.
+
+## Integrated development milestone
+
+Destination confirmed after the baseline. The initially empty public repository is kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM on its main branch. All twelve sections now share the Next.js console, versioned HTTP API, PostgreSQL tenant and worker. The first local suite passed 53 unit tests, 49 integration tests, and the standalone widget journey. Reference documents in docs/ record specific module limits. Full delivery and infrastructure gates remain under review.

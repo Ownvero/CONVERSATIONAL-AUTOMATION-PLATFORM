@@ -1,0 +1,641 @@
+import { randomBytes } from 'node:crypto'
+import { z } from 'zod'
+import { type Action, type Ctx, fail, seal, unseal, origin, hash, id } from './core'
+import {
+  type Keys,
+  fb,
+  ig,
+  graph,
+  basic,
+  bearer,
+  telegram,
+  resend,
+  twilio,
+  callProvider,
+  jsonPost,
+  templateRow,
+  permanent,
+} from './channels.adapters'
+import { metaProviders, providers, type Provider } from '../shared/channels'
+
+const who = z.object({ connectionId: z.uuid() })
+const numeric = z
+  .string()
+  .trim()
+  .regex(/^\d{1,32}$/)
+const credential = z
+  .string()
+  .trim()
+  .min(8)
+  .max(4096)
+  .regex(/^[\x21-\x7E]+$/)
+const verifyToken = z.string().regex(/^[A-Za-z0-9_-]{16,128}$/)
+const channel = z.enum(providers)
+const name = z.string().trim().min(1).max(100)
+const publicInput = { name }
+const meta = { ...publicInput, account: numeric, token: credential, appSecret: credential, verifyToken }
+export const directInput = z.discriminatedUnion('channel', [
+  z.object({ ...meta, channel: z.literal('instagram') }),
+  z.object({ ...meta, channel: z.literal('messenger') }),
+  z.object({ ...meta, channel: z.literal('whatsapp'), waba: numeric }),
+  z.object({
+    ...publicInput,
+    channel: z.literal('email'),
+    account: z.email().toLowerCase(),
+    token: credential,
+    webhookSecret: credential,
+  }),
+  z.object({
+    ...publicInput,
+    channel: z.literal('sms'),
+    account: z.string().regex(/^\+[1-9]\d{6,14}$/),
+    sid: z.string().regex(/^AC[0-9a-fA-F]{32}$/),
+    token: credential,
+  }),
+  z.object({
+    ...publicInput,
+    channel: z.literal('telegram'),
+    account: numeric,
+    token: z.string().regex(/^\d{1,32}:[A-Za-z0-9_-]{20,128}$/),
+    webhookSecret: verifyToken,
+  }),
+  z.object({
+    ...publicInput,
+    channel: z.literal('tiktok'),
+    account: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9_-]{4,100}$/),
+    appSecret: credential,
+  }),
+])
+
+export function allowLive(c: Ctx) {
+  if (c.demo) fail('External connections are disabled in the demo workspace', 403)
+}
+export function hook(c: Ctx, channel: string, connectionId: string) {
+  return (
+    origin +
+    '/api/v1/channels/hooks/' +
+    c.wid +
+    '/' +
+    (metaProviders.includes(channel) ? 'meta' : channel === 'email' ? 'email' : connectionId)
+  )
+}
+export const redirectUri = origin + '/api/v1/channels/oauth'
+export function credentials(connection: any): Keys {
+  if (!connection?.secret) throw permanent('Credentials unavailable')
+  return JSON.parse(unseal(connection.secret))
+}
+export async function getConnection(c: Ctx, b: any, lock = false, includeDisconnected = false) {
+  const { connectionId } = who.parse(b)
+  const [connection] = await c.q(
+    'select * from connections where workspace_id=$1 and id=$2' + (lock ? ' for update' : ''),
+    [c.wid, connectionId]
+  )
+  if (
+    !connection ||
+    !channel.safeParse(connection.channel).success ||
+    (!includeDisconnected && !connection.secret)
+  )
+    fail('Connection unavailable', 404)
+  return connection
+}
+export async function checkedName(provider: Provider, account: string, k: Keys) {
+  let profile
+  switch (provider) {
+    case 'instagram':
+      profile = await callProvider({ url: ig + '/me?fields=id,user_id,username', headers: bearer(k.token) })
+      if (String(profile.user_id || profile.id) === account) return profile.username || account
+      break
+    case 'messenger':
+      profile = await callProvider({ url: fb + '/me?fields=id,name', headers: bearer(k.token) })
+      if (String(profile.id) === account) return profile.name || account
+      break
+    case 'whatsapp':
+      profile = await callProvider({
+        url: fb + '/' + k.waba + '/phone_numbers?fields=id,display_phone_number,verified_name&limit=100',
+        headers: bearer(k.token),
+      })
+      profile = profile.data?.find((p: any) => String(p.id) === account)
+      if (profile) return profile.verified_name || profile.display_phone_number || account
+      break
+    case 'telegram':
+      profile = await callProvider({ url: telegram + k.token + '/getMe' })
+      if (String(profile.result?.id) === account) return profile.result.username || account
+      break
+    case 'sms':
+      profile = await callProvider({
+        url: twilio + '/' + k.sid + '/IncomingPhoneNumbers.json?PhoneNumber=' + encodeURIComponent(account),
+        headers: basic(k),
+      })
+      if (profile.incoming_phone_numbers?.some((p: any) => p.phone_number === account && p.capabilities?.sms))
+        return account
+      break
+    case 'email': {
+      const domain = account.slice(account.lastIndexOf('@') + 1)
+      profile = await callProvider({ url: resend + '/domains?limit=100', headers: bearer(k.token) })
+      if (profile.data?.some((p: any) => p.name === domain && p.status === 'verified')) return account
+      break
+    }
+    case 'tiktok':
+      return ''
+  }
+  throw permanent('Provider account does not match these credentials or lacks access')
+}
+async function register(
+  c: Ctx,
+  provider: Provider,
+  account: string,
+  label: string,
+  keys: Keys,
+  extras: any = {}
+) {
+  allowLive(c)
+  if (!origin.startsWith('https://'))
+    fail('Set APP_ORIGIN to a public HTTPS address before connecting a provider')
+  const verifiedName = await checkedName(provider, account, keys)
+  const config = {
+    verifiedName,
+    checkedAt: verifiedName ? new Date().toISOString() : null,
+    generation: id(),
+    ...extras,
+  }
+  const [row] = await c.q(
+    `insert into connections(channel,name,account,secret,status,config)
+    values($1,$2,$3,$4,'connected',$5)
+    on conflict(workspace_id,channel,account) do update set name=excluded.name,secret=excluded.secret,status=excluded.status,config=excluded.config,updated_at=now()
+    returning id`,
+    [provider, label, account, seal(JSON.stringify(keys)), config]
+  )
+  if (extras.expiresAt) await scheduleRefresh(c, row.id, config.generation, extras.expiresAt)
+  await c.emit('channel.connected', { connectionId: row.id, channel: provider })
+  return { id: row.id }
+}
+async function scheduleRefresh(c: Ctx, connectionId: string, generation: string, expiresAt: string) {
+  const due = new Date(Math.max(Date.now() + 86400000, new Date(expiresAt).getTime() - 14 * 86400000))
+  await c.job('channels.refresh', { connectionId, generation }, 'channels.refresh/' + generation, due)
+}
+async function refresh(c: Ctx, row: any) {
+  if (row.channel !== 'instagram') fail('Reconnect through the provider to replace this credential')
+  const keys = credentials(row)
+  const next = await callProvider({
+    url:
+      'https://graph.instagram.com/refresh_access_token?' +
+      new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: keys.token! }),
+  })
+  const token = credential.parse(next.access_token)
+  const expiresAt = new Date(Date.now() + z.number().positive().parse(next.expires_in) * 1000).toISOString()
+  const config = { ...row.config, generation: id(), expiresAt, checkedAt: new Date().toISOString() }
+  await c.q(
+    "update connections set secret=$3,status='connected',config=$4,updated_at=now() where workspace_id=$1 and id=$2",
+    [c.wid, row.id, seal(JSON.stringify({ ...keys, token })), config]
+  )
+  await scheduleRefresh(c, row.id, config.generation, expiresAt)
+  await c.emit('channel.refreshed', { connectionId: row.id })
+  return { expiresAt }
+}
+export async function refreshJob(c: Ctx, b: any) {
+  allowLive(c)
+  const row = await getConnection(c, b, true, true)
+  if (!row.secret || row.config.generation !== b.generation) return
+  try {
+    await refresh(c, row)
+  } catch (e: any) {
+    if (!e.permanent) throw e
+    await c.q("update connections set status='error',updated_at=now() where workspace_id=$1 and id=$2", [
+      c.wid,
+      row.id,
+    ])
+    await c.emit('channel.error', { connectionId: row.id })
+  }
+}
+
+const oauthProvider = z.enum(['instagram', 'messenger'])
+function managed(provider: string) {
+  const prefix = provider === 'instagram' ? 'INSTAGRAM' : 'META'
+  const appId = process.env[prefix + '_APP_ID'],
+    appSecret = process.env[prefix + '_APP_SECRET']
+  return appId && appSecret ? { appId, appSecret } : undefined
+}
+async function begin(c: Ctx, b: any) {
+  allowLive(c)
+  if (!origin.startsWith('https://')) fail('A public HTTPS address is required for OAuth')
+  const input = z
+    .object({
+      channel: oauthProvider,
+      appId: numeric.optional(),
+      appSecret: credential.optional(),
+      verifyToken,
+    })
+    .parse(b)
+  const { channel, verifyToken: verify } = input
+  const pair =
+    input.appId && input.appSecret ? input : !input.appId && !input.appSecret ? managed(channel) : null
+  if (!pair) fail('Provide an application ID and secret')
+  const appId = numeric.parse(pair.appId),
+    appSecret = credential.parse(pair.appSecret)
+  const state = randomBytes(32).toString('base64url')
+  const [row] = await c.q(
+    'insert into channel_oauth(user_id,channel,state_hash,payload) values($1,$2,$3,$4) returning id,expires_at',
+    [c.uid, channel, hash(state), seal(JSON.stringify({ appId, appSecret, verifyToken: verify }))]
+  )
+  await c.job('channels.expire', { oauthId: row.id }, 'channels.expire/' + row.id, new Date(row.expires_at))
+  const insta = channel === 'instagram'
+  const query = new URLSearchParams({
+    client_id: appId,
+    redirect_uri: redirectUri,
+    state,
+    response_type: 'code',
+    scope: insta
+      ? 'instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments'
+      : 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement',
+    ...(insta ? { enable_fb_login: '0', force_authentication: '1' } : {}),
+  })
+  return {
+    url:
+      (insta
+        ? 'https://www.instagram.com/oauth/authorize?'
+        : 'https://www.facebook.com/v23.0/dialog/oauth?') + query,
+  }
+}
+
+async function exchange(provider: string, appId: string, appSecret: string, code: string) {
+  const params = { client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code }
+  if (provider === 'instagram') {
+    const boundary = randomBytes(32).toString('hex')
+    const body =
+      Object.entries({ ...params, grant_type: 'authorization_code' })
+        .map(
+          ([k, v]) =>
+            '--' + boundary + '\r\nContent-Disposition: form-data; name="' + k + '"\r\n\r\n' + v + '\r\n'
+        )
+        .join('') +
+      '--' +
+      boundary +
+      '--\r\n'
+    const short = await callProvider({
+      url: 'https://api.instagram.com/oauth/access_token',
+      method: 'POST',
+      headers: { 'Content-Type': 'multipart/form-data; boundary=' + boundary },
+      body,
+    })
+    const token = await callProvider({
+      url:
+        'https://graph.instagram.com/access_token?' +
+        new URLSearchParams({
+          grant_type: 'ig_exchange_token',
+          client_secret: appSecret,
+          access_token: credential.parse(short.access_token),
+        }),
+    })
+    const profile = await callProvider({
+      url: ig + '/me?fields=id,user_id,username',
+      headers: bearer(credential.parse(token.access_token)),
+    })
+    return [
+      {
+        account: numeric.parse(String(profile.user_id || profile.id)),
+        name: name.parse(profile.username),
+        token: token.access_token,
+        expiresAt: new Date(Date.now() + z.number().positive().parse(token.expires_in) * 1000).toISOString(),
+      },
+    ]
+  }
+  const short = await callProvider({ url: fb + '/oauth/access_token?' + new URLSearchParams(params) })
+  const long = await callProvider({
+    url:
+      fb +
+      '/oauth/access_token?' +
+      new URLSearchParams({
+        grant_type: 'fb_exchange_token',
+        client_id: appId,
+        client_secret: appSecret,
+        fb_exchange_token: credential.parse(short.access_token),
+      }),
+  })
+  const pages = await callProvider({
+    url: fb + '/me/accounts?fields=id,name,access_token&limit=100',
+    headers: bearer(credential.parse(long.access_token)),
+  })
+  return z
+    .array(z.object({ id: numeric, name, access_token: credential }))
+    .parse(pages.data)
+    .map((p) => ({ account: p.id, name: p.name, token: p.access_token }))
+}
+export async function callback(c: Ctx, query: any) {
+  allowLive(c)
+  const { state, code } = z
+    .object({
+      state: z.string().regex(/^[\w-]{43}$/),
+      code: z
+        .string()
+        .max(4096)
+        .regex(/^[\x21-\x7E]+$/)
+        .optional(),
+    })
+    .parse(query)
+  const [row] = await c.q(
+    'select * from channel_oauth where workspace_id=$1 and user_id=$2 and state_hash=$3 and not consumed and expires_at>now() for update',
+    [c.wid, c.uid, hash(state)]
+  )
+  if (!row) fail('Authorization request has expired or is invalid', 403)
+  const { appId, appSecret, verifyToken } = JSON.parse(unseal(row.payload))
+  let payload: any
+  if (!code) payload = { error: 'Authorization was cancelled' }
+  else {
+    try {
+      const accounts = await exchange(row.channel, appId, appSecret, code)
+      payload = accounts.length
+        ? { accounts, appSecret, verifyToken }
+        : { error: 'No eligible accounts were granted' }
+    } catch {
+      payload = {
+        error: 'Could not exchange the authorization code. Check the app settings and permissions.',
+      }
+    }
+  }
+  await c.q('update channel_oauth set payload=$3,consumed=true where workspace_id=$1 and id=$2', [
+    c.wid,
+    row.id,
+    seal(JSON.stringify(payload)),
+  ])
+}
+async function choose(c: Ctx, b: any) {
+  allowLive(c)
+  const { requestId, account } = z.object({ requestId: z.uuid(), account: numeric.optional() }).parse(b)
+  const [row] = await c.q(
+    'delete from channel_oauth where workspace_id=$1 and user_id=$2 and id=$3 and consumed and expires_at>now() returning *',
+    [c.wid, c.uid, requestId]
+  )
+  if (!row) fail('Authorization expired. Start again.', 410)
+  if (!account) return { ok: true }
+  const payload = JSON.parse(unseal(row.payload))
+  const selection = payload.accounts?.find((v: any) => v.account === account)
+  if (!selection) fail('Choose an account returned by the provider')
+  return register(
+    c,
+    row.channel,
+    account,
+    selection.name,
+    { token: selection.token, appSecret: payload.appSecret, verifyToken: payload.verifyToken },
+    { oauth: true, expiresAt: selection.expiresAt }
+  )
+}
+
+async function subscribe(c: Ctx, b: any) {
+  allowLive(c)
+  const row = await getConnection(c, b, true)
+  const k = credentials(row)
+  if (row.channel === 'telegram') {
+    const result = await callProvider(
+      jsonPost(telegram + k.token + '/setWebhook', {
+        url: hook(c, row.channel, row.id),
+        secret_token: k.webhookSecret,
+        allowed_updates: ['message', 'callback_query'],
+      })
+    )
+    if (!result.ok) fail('The bot webhook could not be registered')
+  } else if (metaProviders.includes(row.channel)) {
+    const fields =
+      row.channel === 'instagram'
+        ? 'comments,messages,messaging_postbacks,messaging_seen'
+        : row.channel === 'messenger'
+          ? 'messages,messaging_postbacks,messaging_referrals,message_deliveries,message_reads'
+          : ''
+    const response = await callProvider(
+      jsonPost(
+        graph(row.channel) + '/' + (k.waba || row.account) + '/subscribed_apps',
+        fields ? { subscribed_fields: fields } : {},
+        bearer(k.token)
+      )
+    )
+    if (!response.success) fail('The provider did not confirm webhook registration')
+  } else fail('Configure this webhook in the provider dashboard')
+  await c.q(
+    'update connections set config=config||$3::jsonb,updated_at=now() where workspace_id=$1 and id=$2',
+    [c.wid, row.id, { subscribedAt: new Date().toISOString() }]
+  )
+  await c.emit('channel.subscribed', { connectionId: row.id })
+  return { ok: true }
+}
+
+async function icebreakers(c: Ctx, b: any) {
+  allowLive(c)
+  const row = await getConnection(c, b, true)
+  if (!['instagram', 'messenger'].includes(row.channel))
+    fail('Conversation starters are available for Instagram and Messenger')
+  const { questions } = z.object({ questions: z.array(z.string().trim().min(1).max(80)).max(4) }).parse(b)
+  const items = questions.map((question) => ({ question, payload: question }))
+  const endpoint = graph(row.channel) + '/' + row.account + '/messenger_profile'
+  const headers = bearer(credentials(row).token)
+  const payload = questions.length
+    ? { ice_breakers: row.channel === 'instagram' ? [{ locale: 'default', call_to_actions: items }] : items }
+    : { fields: ['ice_breakers'] }
+  const response = await callProvider({
+    ...jsonPost(endpoint, payload, headers),
+    method: questions.length ? 'POST' : 'DELETE',
+  })
+  if (response.result !== 'success' && !response.success)
+    fail('The provider did not confirm conversation starters')
+  await c.q(
+    'update connections set config=config||$3::jsonb,updated_at=now() where workspace_id=$1 and id=$2',
+    [c.wid, row.id, { questions }]
+  )
+  await c.emit('channel.starters', { connectionId: row.id })
+  return { ok: true }
+}
+
+export async function saveTemplate(c: Ctx, connectionId: string, t: ReturnType<typeof templateRow>) {
+  await c.q(
+    `insert into whatsapp_templates(connection_id,provider_id,name,language,status,category,body,usable)
+    values($1,$2,$3,$4,$5,$6,$7,$8) on conflict(workspace_id,connection_id,name,language)
+    do update set provider_id=excluded.provider_id,status=excluded.status,category=excluded.category,body=excluded.body,usable=excluded.usable,updated_at=now()`,
+    [connectionId, t.provider_id, t.name, t.language, t.status, t.category, t.body, t.usable]
+  )
+}
+async function sync(c: Ctx, b: any) {
+  allowLive(c)
+  const row = await getConnection(c, b, true)
+  if (row.channel !== 'whatsapp') fail('Select a WhatsApp number')
+  const k = credentials(row)
+  let next = ''
+  let count = 0
+  const found: string[] = []
+  for (let page = 0; page < 10; page++) {
+    const params = new URLSearchParams({
+      fields: 'id,name,category,status,language,components',
+      limit: '100',
+      ...(next ? { after: next } : {}),
+    })
+    const response = await callProvider({
+      url: fb + '/' + k.waba + '/message_templates?' + params,
+      headers: bearer(k.token),
+    })
+    if (!Array.isArray(response.data)) fail('Unexpected WhatsApp template list')
+    for (const item of response.data) {
+      const t = templateRow(item)
+      await saveTemplate(c, row.id, t)
+      found.push(t.provider_id)
+      count++
+    }
+    next = response.paging?.next && response.paging?.cursors?.after
+    if (!next) break
+  }
+  if (!next)
+    await c.q(
+      "update whatsapp_templates set status='REMOVED',usable=false,updated_at=now() where workspace_id=$1 and connection_id=$2 and not(provider_id=any($3::text[]))",
+      [c.wid, row.id, found]
+    )
+  await c.emit('channel.templates', { connectionId: row.id, count })
+  return { count, partial: !!next }
+}
+async function submit(c: Ctx, b: any) {
+  allowLive(c)
+  const { name, language, body, category } = z
+    .object({
+      name: z.string().regex(/^[a-z0-9_]{1,512}$/),
+      language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/),
+      category: z.enum(['MARKETING', 'UTILITY']),
+      body: z
+        .string()
+        .trim()
+        .min(1)
+        .max(1024)
+        .regex(/^[^{}]+$/),
+    })
+    .parse(b)
+  const row = await getConnection(c, b, true)
+  if (row.channel !== 'whatsapp') fail('Select a WhatsApp number')
+  const k = credentials(row)
+  const response = await callProvider(
+    jsonPost(
+      fb + '/' + k.waba + '/message_templates',
+      { name, language, category, components: [{ type: 'BODY', text: body }] },
+      bearer(k.token)
+    )
+  )
+  await saveTemplate(c, row.id, {
+    name,
+    language,
+    body,
+    category: response.category || category,
+    provider_id: numeric.parse(String(response.id)),
+    status: response.status || 'PENDING',
+    usable: true,
+  })
+  await c.emit('channel.templates', { connectionId: row.id })
+  return { status: response.status || 'PENDING' }
+}
+
+export const actions: Record<string, Action> = {
+  'channels/list': {
+    role: 'viewer',
+    read: true,
+    run: async (c) =>
+      c.q(
+        `select k.id,k.name,k.account,k.channel,k.status,k.updated_at,k.config->>'checkedAt' as checked_at,
+    k.config->>'expiresAt' as expires_at,k.config->>'subscribedAt' as subscribed_at,k.config->'questions' as questions,
+    k.config->>'verifiedName' as verified_name,
+    (select max(created_at) from channel_events where workspace_id=$1 and connection_id=k.id) as last_hook_at,
+    (select count(*)::int from channel_events where workspace_id=$1 and connection_id=k.id and processed_at is null) as pending
+    from connections k where k.workspace_id=$1 order by k.created_at`,
+        [c.wid]
+      ),
+  },
+  'channels/setup': {
+    role: 'admin',
+    read: true,
+    run: async (c) => {
+      const requests = await c.q(
+        'select id,channel,payload from channel_oauth where workspace_id=$1 and user_id=$2 and consumed and expires_at>now() order by created_at desc',
+        [c.wid, c.uid]
+      )
+      return {
+        redirectUri,
+        baseHook: origin + '/api/v1/channels/hooks/' + c.wid + '/',
+        managed: { instagram: !!managed('instagram'), messenger: !!managed('messenger') },
+        pending: requests.map((r) => {
+          const data = JSON.parse(unseal(r.payload))
+          return {
+            id: r.id,
+            channel: r.channel,
+            error: data.error,
+            accounts: data.accounts?.map((a: any) => ({ account: a.account, name: a.name })),
+          }
+        }),
+      }
+    },
+  },
+  'channels/connect': {
+    role: 'admin',
+    run: async (c, b) => {
+      const { channel, account, name, ...k } = directInput.parse(b)
+      return register(c, channel, account, name, k)
+    },
+  },
+  'channels/check': {
+    role: 'admin',
+    run: async (c, b) => {
+      allowLive(c)
+      const row = await getConnection(c, b, true)
+      if (row.channel === 'tiktok')
+        fail('Send a signed test event in TikTok Developer Portal to check this webhook')
+      let verifiedName, error
+      try {
+        verifiedName = await checkedName(row.channel, row.account, credentials(row))
+      } catch (e: any) {
+        if (!e.permanent) throw e
+        error = e.message
+      }
+      await c.q(
+        'update connections set config=config||$3::jsonb,status=$4,updated_at=now() where workspace_id=$1 and id=$2',
+        [c.wid, row.id, { verifiedName, checkedAt: new Date().toISOString() }, error ? 'error' : 'connected']
+      )
+      await c.emit('channel.checked', { connectionId: row.id })
+      return { ok: !error, error }
+    },
+  },
+  'channels/disconnect': {
+    role: 'admin',
+    run: async (c, b) => {
+      allowLive(c)
+      const row = await getConnection(c, b, true)
+      await c.q(
+        "update connections set secret='', status='disconnected',config='{}',updated_at=now() where workspace_id=$1 and id=$2",
+        [c.wid, row.id]
+      )
+      await c.q(
+        "update channel_events set payload='',processed_at=now() where workspace_id=$1 and connection_id=$2 and processed_at is null",
+        [c.wid, row.id]
+      )
+      await c.emit('channel.disconnected', { connectionId: row.id })
+      return { ok: true }
+    },
+  },
+  'channels/subscribe': { role: 'admin', run: subscribe },
+  'channels/starters': { role: 'admin', run: icebreakers },
+  'channels/oauth': { role: 'admin', run: begin },
+  'channels/select': { role: 'admin', run: choose },
+  'channels/refresh': {
+    role: 'admin',
+    run: async (c, b) => {
+      allowLive(c)
+      return refresh(c, await getConnection(c, b, true))
+    },
+  },
+  'channels/templates': {
+    role: 'agent',
+    read: true,
+    run: async (c, b) => {
+      const { connectionId } = z.object({ connectionId: z.uuid().optional() }).parse(b)
+      return c.q(
+        `select t.* from whatsapp_templates t join connections k on k.workspace_id=t.workspace_id and k.id=t.connection_id
+    where t.workspace_id=$1 and ($2::uuid is null or t.connection_id=$2) and k.status='connected' order by t.name,t.language`,
+        [c.wid, connectionId]
+      )
+    },
+  },
+  'channels/sync': { role: 'admin', run: sync },
+  'channels/submit': { role: 'admin', run: submit },
+}

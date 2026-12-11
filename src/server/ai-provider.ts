@@ -1,0 +1,249 @@
+import type { Provider, Task } from '../shared/ai'
+import type { Ctx } from './core'
+import { tenant, unseal } from './core'
+import { safeFetch } from './safe'
+
+export type Route = { provider: Provider; model: string; compact: string; secret: string }
+type Request = { url: string; headers: Record<string, string>; body: string; local: boolean }
+type Transport = (request: Request) => Promise<{ status: number; body: string }>
+type Operation = Task | 'generate'
+
+export const monthStart = "date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'"
+const compactTasks = new Set(['classify', 'qualify', 'sentiment', 'intent', 'extract'])
+
+/** Only a deployment operator can set the destination for private inference. */
+export function localEndpoint() {
+  try {
+    const url = new URL(process.env.AI_LOCAL_URL || '')
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.search)
+      return ''
+    return url.href
+  } catch {
+    return ''
+  }
+}
+
+export function providerRequest(
+  provider: Provider,
+  model: string,
+  key: string,
+  system: string,
+  user: string,
+  limit: number
+): Request {
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  let url: string
+  let body: unknown
+  switch (provider) {
+    case 'anthropic':
+      url = 'https://api.anthropic.com/v1/messages'
+      headers['anthropic-version'] = '2023-06-01'
+      headers['x-api-key'] = key
+      body = { model, system, max_tokens: limit, messages: [{ role: 'user', content: user }] }
+      break
+    case 'gemini':
+      url =
+        'https://generativelanguage.googleapis.com/v1beta/models/' +
+        encodeURIComponent(model) +
+        ':generateContent'
+      headers['x-goog-api-key'] = key
+      body = {
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: user }] }],
+        generationConfig: { maxOutputTokens: limit },
+      }
+      break
+    default:
+      url =
+        provider === 'local'
+          ? localEndpoint()
+          : provider === 'openai'
+            ? 'https://api.openai.com/v1/chat/completions'
+            : 'https://api.x.ai/v1/chat/completions'
+      if (!url) throw Error('Local inference is unavailable')
+      if (key) headers.authorization = 'Bearer ' + key
+      body = {
+        model,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+        ...(provider === 'openai' ? { max_completion_tokens: limit, store: false } : { max_tokens: limit }),
+      }
+  }
+  return { url, headers, body: JSON.stringify(body), local: provider === 'local' }
+}
+
+export function providerResult(provider: Provider, data: any) {
+  let text: unknown
+  let tokens: unknown
+  let stopped = false
+  switch (provider) {
+    case 'anthropic':
+      text = data?.content
+        ?.filter((p: any) => p.type === 'text')
+        .map((p: any) => p.text)
+        .join('')
+      tokens =
+        data?.usage?.input_tokens +
+        data?.usage?.output_tokens +
+        (data?.usage?.cache_creation_input_tokens || 0) +
+        (data?.usage?.cache_read_input_tokens || 0)
+      stopped = Boolean(data?.stop_reason && !['end_turn', 'stop_sequence'].includes(data.stop_reason))
+      break
+    case 'gemini': {
+      const first = data?.candidates?.[0]
+      text = first?.content?.parts
+        ?.filter((p: any) => !p.thought)
+        .map((p: any) => p.text)
+        .join('')
+      tokens = data?.usageMetadata?.totalTokenCount
+      stopped = Boolean(
+        data?.promptFeedback?.blockReason || (first?.finishReason && first.finishReason !== 'STOP')
+      )
+      break
+    }
+    default: {
+      const first = data?.choices?.[0]
+      text = first?.message?.content
+      tokens = data?.usage?.total_tokens
+      stopped = Boolean(
+        first?.message?.refusal ||
+        first?.message?.tool_calls ||
+        (first?.finish_reason && first.finish_reason !== 'stop')
+      )
+    }
+  }
+  return {
+    text: typeof text === 'string' && !stopped ? text.trim() : '',
+    stopped,
+    tokens:
+      typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens > 0 && tokens < 1_000_000_000
+        ? tokens
+        : null,
+  }
+}
+
+async function request({ url, headers, body, local }: Request) {
+  const limit = 256 * 1024
+  const timeout = 12_000
+  if (!local) return safeFetch(url, { method: 'POST', headers, body, limit, timeout })
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body,
+    redirect: 'error',
+    signal: AbortSignal.timeout(timeout),
+  })
+  const reader = res.body?.getReader()
+  if (!reader) throw Error('Empty response')
+  const data: Buffer[] = []
+  let size = 0
+  try {
+    while (true) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      size += chunk.value.length
+      if (size > limit) throw Error('Oversized response')
+      data.push(Buffer.from(chunk.value))
+    }
+  } finally {
+    await reader.cancel()
+  }
+  return { status: res.status, body: Buffer.concat(data).toString('utf8') }
+}
+
+/**
+ * Commit a reservation before any paid request. A worker crash, timeout or
+ * outer transaction rollback retains the upper estimate in the ledger.
+ * The single gateway row serializes reservations per workspace only.
+ */
+async function reserve(wid: string, route: Route, task: Operation, model: string, estimate: number) {
+  return tenant(wid, async (c) => {
+    if (c.demo) return null
+    const [config] = await c.q('select * from ai_gateways where workspace_id=$1 for update', [wid])
+    if (
+      !config?.enabled ||
+      !config.providers.some(
+        (p: Route) =>
+          p.provider === route.provider &&
+          p.secret === route.secret &&
+          p.model === route.model &&
+          p.compact === route.compact
+      )
+    )
+      return null
+    const [spent] = await c.q(
+      `select coalesce(sum(tokens),0)::bigint as total from ai_usage
+      where workspace_id=$1 and created_at>=${monthStart}`,
+      [wid]
+    )
+    const allowed = Number(spent.total) + estimate <= config.monthly_limit
+    const [row] = await c.q(
+      `insert into ai_usage(workspace_id,provider,model,task,tokens,status)
+      values ($1,$2,$3,$4,$5,$6) returning id`,
+      [wid, route.provider, model, task, allowed ? estimate : 0, allowed ? 'reserved' : 'blocked']
+    )
+    return allowed ? (row.id as string) : null
+  })
+}
+
+type Outcome = { provider: Provider; text: string } | null
+export async function complete(
+  c: Ctx,
+  task: Operation,
+  system: string,
+  user: string,
+  transport: Transport = request
+): Promise<Outcome> {
+  if (c.demo) return null
+  const [config] = await c.q('select providers from ai_gateways where workspace_id=$1 and enabled', [c.wid])
+  if (!config) return null
+  const maxOutput = task === 'generate' ? 1750 : compactTasks.has(task) ? 450 : 1000
+  const estimate = Buffer.byteLength(system) + Buffer.byteLength(user) + maxOutput + 256
+  for (const route of config.providers as Route[]) {
+    if (route.provider === 'local' && !localEndpoint()) continue
+    const model = (compactTasks.has(task) && route.compact) || route.model
+    let attempt: string | null
+    try {
+      attempt = await reserve(c.wid, route, task, model, estimate)
+    } catch {
+      return null
+    }
+    if (!attempt) return null
+    let tokens = estimate
+    let status = 'failed'
+    let stopped = false
+    let text = ''
+    try {
+      const key = route.secret ? unseal(route.secret) : ''
+      const res = await transport(providerRequest(route.provider, model, key, system, user, maxOutput))
+      if (res.status >= 200 && res.status < 300) {
+        const parsed = providerResult(route.provider, JSON.parse(res.body))
+        tokens = parsed.tokens ?? estimate
+        stopped = parsed.stopped
+        text = parsed.text
+        if (text) status = parsed.tokens ? 'ok' : 'estimated'
+      } else if ([400, 401, 403, 404, 429].includes(res.status)) {
+        status = 'rejected'
+        tokens = 0
+      }
+    } catch {
+      // Never log credentials, model data or provider errors.
+    }
+    try {
+      await tenant(c.wid, (x) =>
+        x.q(
+          `update ai_usage set status=$3,tokens=$4
+        where workspace_id=$1 and id=$2 and status='reserved'`,
+          [x.wid, attempt, status, tokens]
+        )
+      )
+    } catch {
+      return null
+    }
+    if (stopped) return null
+    if (text) return { provider: route.provider, text }
+  }
+  return null
+}

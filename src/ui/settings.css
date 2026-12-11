@@ -1,0 +1,73 @@
+.ov-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: auto;
+  padding: 3px;
+  border-bottom: 1px solid var(--line);
+}
+.ov-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  color: var(--nav);
+  font-size: 13px;
+  border-radius: 8px;
+  white-space: nowrap;
+  font-weight: 520;
+}
+.ov-tabs button[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--primary);
+}
+.settings-pair,
+.int-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(350px, 100%), 1fr));
+  gap: 18px;
+  align-items: start;
+}
+.int-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+  align-items: stretch;
+}
+.ov-block {
+  padding: 23px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ov-block .ov-badge {
+  align-self: flex-start;
+}
+.ov-rule {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.ov-rule > div:first-of-type,
+.ov-rule > span:only-of-type {
+  flex: 1;
+  min-width: 120px;
+}
+.ov-rule time {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.int-grid .muted {
+  flex: 1;
+  margin-top: -7px;
+}
+.ov-int-icon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--tint);
+  color: var(--primary);
+}

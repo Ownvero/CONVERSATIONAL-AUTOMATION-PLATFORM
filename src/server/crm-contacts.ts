@@ -1,0 +1,457 @@
+import { z } from 'zod'
+import { type Action, type Ctx, fail, id } from './core'
+import { profile, filters, parseCsv, exportCsv, type Filters, type Profile } from '../shared/crm'
+import { trigger, mergeRuns } from './engine'
+
+export const uuid = z.uuid()
+const evidence = z.string().trim().min(3).max(500)
+const label = z.string().trim().min(1).max(120)
+export function selection(wid: string, f: Filters) {
+  const params: any[] = [wid]
+  function param(value: unknown) {
+    params.push(value)
+    return '$' + params.length
+  }
+  const where = ['p.workspace_id=$1']
+  if (f.q) {
+    const a = param('%' + f.q.replace(/[\\%_]/g, '\\$&') + '%')
+    where.push(
+      `(p.name ilike ${a} or p.email ilike ${a} or p.phone ilike ${a} or exists(select from identities i where i.workspace_id=$1 and i.contact_id=p.id and i.address ilike ${a}))`
+    )
+  }
+  if (f.tag) where.push(`p.tags @> array[${param(f.tag)}]::text[]`)
+  if (f.stage) where.push('p.stage=' + param(f.stage))
+  if (f.source) where.push('p.source=' + param(f.source))
+  if (f.minScore != null) where.push('p.score>=' + param(f.minScore))
+  if (f.suppressed != null) where.push('p.suppressed=' + param(f.suppressed))
+  if (f.field) where.push(`p.fields ->> ${param(f.field)}::text = ${param(f.equals || '')}`)
+  // Keep identity lookups correlated even immediately after a large, unanalyzed import.
+  if (f.channel || f.recentDays)
+    where.push(
+      'exists(select from identities i where i.workspace_id=$1 and i.contact_id=p.id' +
+        (f.channel ? ' and i.channel=' + param(f.channel) : '') +
+        (f.recentDays ? ' and i.last_inbound>=now()-make_interval(days=>' + param(f.recentDays) + ')' : '') +
+        ' offset 0)'
+    )
+  if (f.conversion)
+    where.push(
+      'exists(select from conversions v where v.workspace_id=$1 and v.contact_id=p.id and v.name=' +
+        param(f.conversion) +
+        ' offset 0)'
+    )
+  if (f.duplicates)
+    where.push(
+      `(lower(p.email) in (select lower(d.email) from contacts d where d.workspace_id=$1 and d.email<>'' group by lower(d.email) having count(*)>1) or p.phone in (select d.phone from contacts d where d.workspace_id=$1 and d.phone<>'' group by d.phone having count(*)>1))`
+    )
+  return { where: where.join(' and '), params }
+}
+export async function getPerson(c: Ctx, personId: string, lock = false) {
+  const [p] = await c.q(
+    'select * from contacts where workspace_id=$1 and id=$2' + (lock ? ' for update' : ''),
+    [c.wid, uuid.parse(personId)]
+  )
+  if (!p) fail('Contact not found', 404)
+  return p
+}
+export async function activity(
+  c: Ctx,
+  contactId: string,
+  action: string,
+  detail = '',
+  flow = false,
+  formId?: string
+) {
+  const eventId = id()
+  await c.q('insert into crm_activity (id,contact_id,user_id,action,detail) values($1,$2,$3,$4,$5)', [
+    eventId,
+    contactId,
+    c.uid || null,
+    action,
+    detail,
+  ])
+  await c.emit('contact.changed', { contactId, action })
+  if (flow)
+    await trigger(c, {
+      type: formId ? 'form' : 'contact',
+      eventId,
+      contactId,
+      text: formId ? detail : action,
+      meta: { action, formId, source: formId || action },
+    })
+}
+
+async function record(c: Ctx, contactId: string, identity: string | null, status: string, source: string) {
+  await c.q('insert into consents(contact_id,identity_id,status,source,user_id) values($1,$2,$3,$4,$5)', [
+    contactId,
+    identity,
+    status,
+    source,
+    c.uid || null,
+  ])
+}
+export async function suppressContact(c: Ctx, contactId: string, source: string) {
+  await getPerson(c, contactId, true)
+  await c.q('update contacts set suppressed=true, updated_at=now() where workspace_id=$1 and id=$2', [
+    c.wid,
+    contactId,
+  ])
+  const addresses = await c.q(
+    "update identities set consent='revoked' where workspace_id=$1 and contact_id=$2 returning *",
+    [c.wid, contactId]
+  )
+  for (const a of addresses) await record(c, contactId, a.id, 'revoked', source)
+  await record(c, contactId, null, 'suppressed', source)
+  await c.emit('contact.suppressed', { contactId })
+}
+
+export async function insertContact(c: Ctx, v: Profile) {
+  const [p] = await c.q(
+    'insert into contacts(name,email,phone,tags,fields,score,stage,source) values($1,$2,$3,$4,$5,$6,$7,$8) returning id',
+    [v.name, v.email, v.phone, v.tags, v.fields, v.score, v.stage, v.source]
+  )
+  await c.emit('contact.created', { contactId: p.id })
+  return p.id as string
+}
+
+async function detail(c: Ctx, personId: string, portable = false) {
+  const person = await getPerson(c, personId)
+  const args = [c.wid, person.id]
+  const identities = await c.q(
+    'select i.*,x.name account from identities i left join connections x on x.workspace_id=i.workspace_id and x.id=i.connection_id where i.workspace_id=$1 and i.contact_id=$2 order by created_at desc',
+    args
+  )
+  const consents = await c.q(
+    'select * from consents where workspace_id=$1 and contact_id=$2 order by created_at desc',
+    args
+  )
+  const history = await c.q(
+    'select * from crm_activity where workspace_id=$1 and contact_id=$2 order by created_at desc' +
+      (portable ? '' : ' limit 100'),
+    args
+  )
+  const conversions = await c.q(
+    'select v.*,a.name campaign from conversions v left join campaigns a on a.workspace_id=v.workspace_id and a.id=v.campaign_id where v.workspace_id=$1 and v.contact_id=$2 order by v.created_at desc',
+    args
+  )
+  const forms = await c.q(
+    'select e.*,f.name,f.consent from crm_entries e join crm_forms f on f.workspace_id=e.workspace_id and f.id=e.form_id where e.workspace_id=$1 and e.contact_id=$2',
+    args
+  )
+  const conversations = await c.q('select * from conversations where workspace_id=$1 and contact_id=$2', args)
+  const messages = await c.q(
+    'select m.id,m.created_at,m.direction,m.body,m.status,m.media,m.conversation_id,m.campaign_id from messages m join conversations x on x.id=m.conversation_id and x.workspace_id=m.workspace_id where m.workspace_id=$1 and x.contact_id=$2 order by m.created_at desc' +
+      (portable ? '' : ' limit 100'),
+    args
+  )
+  const duplicates = portable
+    ? []
+    : await c.q(
+        `select id,name,email,phone from contacts where workspace_id=$1 and id<>$2 and (($3<>'' and lower(email)=lower($3)) or ($4<>'' and phone=$4)) limit 10`,
+        [...args, person.email, person.phone]
+      )
+  return { person, identities, consents, history, conversions, forms, conversations, messages, duplicates }
+}
+
+const reader = { role: 'viewer', read: true } as const
+export const contacts: Record<string, Action> = {
+  'contacts/list': {
+    ...reader,
+    run: async (c, b) => {
+      const { where, params } = selection(c.wid, filters.parse(b.filters || {}))
+      const offset = z.number().int().min(0).max(100000000).default(0).parse(b.offset)
+      const [{ count }] = await c.q('select count(*)::int count from contacts p where ' + where, params)
+      const rows = await c.q(
+        `select p.id,p.name,p.email,p.phone,p.tags,p.stage,p.source,p.score,p.suppressed,p.created_at,
+  array(select distinct channel from identities i where i.workspace_id=$1 and i.contact_id=p.id) channels,
+  (select max(last_inbound) from identities i where i.workspace_id=$1 and i.contact_id=p.id) last_inbound
+  from contacts p where ${where} order by p.created_at desc,p.id limit 30 offset $${params.length + 1}`,
+        [...params, offset]
+      )
+      return { rows, count }
+    },
+  },
+  'contacts/options': {
+    ...reader,
+    run: async (c) => ({
+      segments: await c.q('select * from segments where workspace_id=$1 order by name', [c.wid]),
+      accounts: await c.q(
+        "select id,name,channel from connections where workspace_id=$1 and status='connected' order by name",
+        [c.wid]
+      ),
+    }),
+  },
+  'contacts/segment': {
+    role: 'editor',
+    run: async (c, b) => {
+      const [row] = await c.q('insert into segments(name,filters) values ($1,$2) returning id', [
+        label.parse(b.name),
+        filters.parse(b.filters),
+      ])
+      await c.emit('segment.saved', row)
+      return row
+    },
+  },
+  'contacts/removeSegment': {
+    role: 'editor',
+    run: async (c, b) => {
+      await c.q('delete from segments where workspace_id=$1 and id=$2', [c.wid, uuid.parse(b.id)])
+      await c.emit('segment.removed', { id: b.id })
+      return { ok: true }
+    },
+  },
+  'contacts/detail': { ...reader, run: async (c, b) => detail(c, b.id) },
+  'contacts/portable': { role: 'admin', run: async (c, b) => detail(c, b.id, true) },
+  'contacts/add': {
+    role: 'agent',
+    run: async (c, b) => {
+      const contactId = await insertContact(c, profile.parse(b))
+      await activity(c, contactId, 'Created', '', true)
+      return { id: contactId }
+    },
+  },
+  'contacts/update': {
+    role: 'agent',
+    run: async (c, b) => {
+      const prev = await getPerson(c, b.id, true)
+      const v = profile.parse(b)
+      if (!b.updated_at || new Date(prev.updated_at).toISOString() !== b.updated_at)
+        fail('This contact changed. Reopen the contact first.', 409)
+      await c.q(
+        'update contacts set name=$3,email=$4,phone=$5,tags=$6,fields=$7,score=$8,stage=$9,source=$10,updated_at=clock_timestamp() where workspace_id=$1 and id=$2',
+        [c.wid, b.id, v.name, v.email, v.phone, v.tags, v.fields, v.score, v.stage, v.source]
+      )
+      const changes = Object.keys(v).filter(
+        (k) => JSON.stringify(prev[k]) !== JSON.stringify(v[k as keyof Profile])
+      )
+      await activity(c, b.id, 'Updated', changes.join(', '), true)
+      return { id: b.id }
+    },
+  },
+  'contacts/link': {
+    role: 'admin',
+    run: async (c, b) => {
+      const p = await getPerson(c, b.id, true)
+      const [x] = await c.q(
+        "select * from connections where workspace_id=$1 and id=$2 and status='connected' and channel in ('sms','email')",
+        [c.wid, uuid.parse(b.connectionId)]
+      )
+      if (!x) fail('Select a connected email or SMS account')
+      const address =
+        x.channel === 'email'
+          ? z.email().parse(p.email.toLowerCase())
+          : z
+              .string()
+              .regex(/^\+[1-9]\d{6,14}$/)
+              .parse(p.phone)
+      const [i] = await c.q(
+        'insert into identities(contact_id,channel,address,connection_id) values($1,$2,$3,$4) on conflict do nothing returning *',
+        [p.id, x.channel, address, x.id]
+      )
+      if (!i) fail('This address already has an identity on that account. Review the existing contact.', 409)
+      await record(c, p.id, i.id, i.consent, evidence.parse(b.source))
+      await activity(c, p.id, 'Identity added', x.channel)
+      return { id: i.id }
+    },
+  },
+  'contacts/suppress': {
+    role: 'agent',
+    run: async (c, b) => {
+      await suppressContact(c, b.id, evidence.parse(b.source))
+      return { ok: true }
+    },
+  },
+  'contacts/restore': {
+    role: 'admin',
+    run: async (c, b) => {
+      const p = await getPerson(c, b.id, true)
+      await c.q('update contacts set suppressed=false,updated_at=now() where workspace_id=$1 and id=$2', [
+        c.wid,
+        p.id,
+      ])
+      await record(c, p.id, null, 'restored', evidence.parse(b.source))
+      await c.emit('contact.restored', { contactId: p.id })
+      return { ok: true }
+    },
+  },
+  'contacts/consent': {
+    role: 'admin',
+    run: async (c, b) => {
+      const p = await getPerson(c, b.id, true),
+        status = z.enum(['granted', 'revoked']).parse(b.status)
+      if (p.suppressed && status === 'granted') fail('Review global suppression before recording consent')
+      const args = [c.wid, p.id, uuid.parse(b.identityId)]
+      if (status === 'granted')
+        await c.q(
+          'delete from crm_suppressions s using identities i where i.workspace_id=$1 and i.contact_id=$2 and i.id=$3 and s.workspace_id=$1 and s.fingerprint=crm_fingerprint(i.workspace_id,i.channel,i.address)',
+          args
+        )
+      const [i] = await c.q(
+        'update identities set consent=$4 where workspace_id=$1 and contact_id=$2 and id=$3 returning id,consent',
+        [...args, status]
+      )
+      if (!i || i.consent !== status) fail('Unable to update this identity')
+      await record(c, p.id, i.id, status, evidence.parse(b.source))
+      await c.emit('contact.consent', { contactId: p.id, status })
+      return { ok: true }
+    },
+  },
+  'contacts/merge': {
+    role: 'admin',
+    run: async (c, b) => {
+      const keep = uuid.parse(b.id),
+        other = uuid.parse(b.from)
+      if (keep === other) fail('Choose two different contacts')
+      const rows = await c.q(
+        'select * from contacts where workspace_id=$1 and id in ($2,$3) order by id for update',
+        [c.wid, keep, other]
+      )
+      if (rows.length !== 2) fail('Both contacts must be in this workspace')
+      const a = rows.find((x) => x.id === keep),
+        d = rows.find((x) => x.id === other)
+      if (b.confirm !== d.name) fail('Type the exact name of the second contact')
+      await mergeRuns(c, other, keep)
+      for (const table of [
+        'identities',
+        'conversations',
+        'consents',
+        'crm_activity',
+        'conversions',
+        'crm_entries',
+        'campaign_targets',
+      ]) {
+        await c.q(`update ${table} set contact_id=$3 where workspace_id=$1 and contact_id=$2`, [
+          c.wid,
+          other,
+          keep,
+        ])
+      }
+      await c.q(
+        'update contacts set email=$3,phone=$4,fields=$5,tags=$6,updated_at=now() where workspace_id=$1 and id=$2',
+        [
+          c.wid,
+          keep,
+          a.email || d.email,
+          a.phone || d.phone,
+          { ...d.fields, ...a.fields },
+          [...new Set([...a.tags, ...d.tags])],
+        ]
+      )
+      if (a.suppressed || d.suppressed)
+        await suppressContact(c, keep, 'Suppression retained during contact merge')
+      await c.q('delete from contacts where workspace_id=$1 and id=$2', [c.wid, other])
+      await activity(c, keep, 'Merged', 'Secondary contact ' + other)
+      return { id: keep }
+    },
+  },
+  'contacts/delete': {
+    role: 'admin',
+    run: async (c, b) => {
+      const p = await getPerson(c, b.id, true)
+      if (b.confirm !== p.name) fail('Type the contact name to delete this profile')
+      await c.q('delete from contacts where workspace_id=$1 and id=$2', [c.wid, p.id])
+      await c.emit('contact.deleted', { contactId: p.id })
+      return { ok: true }
+    },
+  },
+  'contacts/retention': {
+    role: 'admin',
+    run: async (c, b) => {
+      const days = z.number().int().min(30).max(36500).parse(b.days)
+      const rows = await c.q(
+        `select p.id from contacts p where p.workspace_id=$1 and p.updated_at<now()-make_interval(days=>$2)
+ and not exists(select from conversations x where x.workspace_id=$1 and x.contact_id=p.id and (x.status='open' or x.updated_at>=now()-make_interval(days=>$2)))
+ and not exists(select from campaign_targets t join campaigns a on a.id=t.campaign_id and a.workspace_id=t.workspace_id where t.workspace_id=$1 and t.contact_id=p.id and a.status in ('scheduled','running'))
+ and not exists(select from flow_runs r where r.workspace_id=$1 and r.contact_id=p.id and r.status in ('running','sleeping','waiting','paused'))
+ and not exists(select from crm_activity a where a.workspace_id=$1 and a.contact_id=p.id and a.created_at>=now()-make_interval(days=>$2))
+ and not exists(select from consents s where s.workspace_id=$1 and s.contact_id=p.id and s.created_at>=now()-make_interval(days=>$2))
+ order by p.updated_at,p.id limit 500 for update`,
+        [c.wid, days]
+      )
+      const ids = rows.map((x) => x.id)
+      if (b.ids) {
+        if (b.confirm !== 'DELETE' || JSON.stringify(b.ids) !== JSON.stringify(ids))
+          fail('The list changed. Preview retention again.', 409)
+        await c.q('delete from contacts where workspace_id=$1 and id=any($2::uuid[])', [c.wid, ids])
+        await c.emit('contacts.pruned', { count: ids.length })
+        return { deleted: ids.length }
+      }
+      return { ids }
+    },
+  },
+  'contacts/convert': {
+    role: 'agent',
+    run: async (c, b) => {
+      const p = await getPerson(c, b.id, true)
+      const v = z
+        .object({
+          name: label,
+          value: z.number().nonnegative().max(1e12),
+          currency: z.string().regex(/^[A-Z]{3}$/),
+          externalId: label.optional(),
+          attribute: z.boolean().default(true),
+        })
+        .parse(b)
+      const [touch] = v.attribute
+        ? await c.q(
+            `select t.campaign_id,t.variant from campaign_targets t join campaigns a on a.workspace_id=t.workspace_id and a.id=t.campaign_id join messages m on m.workspace_id=t.workspace_id and m.id=t.message_id where t.workspace_id=$1 and t.contact_id=$2 and not a.test and m.created_at>now()-interval '30 days' and m.status in ('sent','delivered','read','demo') order by m.created_at desc,t.id desc limit 1`,
+            [c.wid, p.id]
+          )
+        : []
+      const [r] = await c.q(
+        'insert into conversions(contact_id,campaign_id,variant,name,value,currency,source,external_id) values($1,$2,$3,$4,$5,$6,$7,$8) on conflict do nothing returning *',
+        [p.id, touch?.campaign_id, touch?.variant, v.name, v.value, v.currency, p.source, v.externalId]
+      )
+      if (!r) fail('This conversion ID is already recorded', 409)
+      await activity(c, p.id, 'Conversion', v.name, true)
+      await c.emit('conversion.created', { contactId: p.id, id: r.id, campaignId: r.campaign_id })
+      return r
+    },
+  },
+  'contacts/import': {
+    role: 'editor',
+    run: async (c, b) => {
+      let profiles
+      try {
+        profiles = parseCsv(z.string().min(1).max(5000000).parse(b.csv))
+      } catch (e) {
+        return fail((e as Error).message)
+      }
+      if (b.confirm === true) await c.q('select pg_advisory_xact_lock(hashtextextended($1, 7))', [c.wid])
+      const existing = await c.q(
+        `select lower(email) email,phone from contacts where workspace_id=$1 and (lower(email)=any($2::text[]) or phone=any($3::text[]))`,
+        [c.wid, profiles.map((p) => p.email).filter(Boolean), profiles.map((p) => p.phone).filter(Boolean)]
+      )
+      const emails = new Set(existing.map((e) => e.email)),
+        phones = new Set(existing.map((e) => e.phone))
+      const fresh = profiles.filter((p) => {
+        if ((p.email && emails.has(p.email)) || (p.phone && phones.has(p.phone))) return false
+        emails.add(p.email)
+        phones.add(p.phone)
+        return true
+      })
+      if (b.confirm === true) {
+        await c.q(
+          'insert into contacts(name,email,phone,source,stage,score,tags,fields) select * from jsonb_to_recordset($1) as r(name text,email text,phone text,source text,stage text,score int,tags text[],fields jsonb)',
+          [JSON.stringify(fresh)]
+        )
+        await c.emit('contacts.imported', { count: fresh.length })
+      }
+      return { count: fresh.length, skipped: profiles.length - fresh.length, sample: fresh.slice(0, 3) }
+    },
+  },
+  'contacts/export': {
+    role: 'admin',
+    run: async (c, b) => {
+      const { where, params } = selection(c.wid, filters.parse(b.filters || {}))
+      const offset = z.number().int().nonnegative().default(0).parse(b.offset)
+      const rows = await c.q(
+        'select name,email,phone,tags,stage,score,source,fields from contacts p where ' +
+          where +
+          ' order by p.created_at desc,p.id limit 5001 offset $' +
+          (params.length + 1),
+        [...params, offset]
+      )
+      return { csv: exportCsv(rows.slice(0, 5000), b.format === 'ovelio'), more: rows.length > 5000 }
+    },
+  },
+}

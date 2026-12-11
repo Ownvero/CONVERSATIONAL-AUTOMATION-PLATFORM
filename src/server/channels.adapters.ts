@@ -1,0 +1,351 @@
+import { createHash } from 'node:crypto'
+import { z } from 'zod'
+import type { Provider } from '../shared/channels'
+import { safeFetch, secureURL } from './safe'
+
+export type Keys = {
+  token?: string
+  appSecret?: string
+  verifyToken?: string
+  webhookSecret?: string
+  sid?: string
+  waba?: string
+}
+export type Endpoint = {
+  url: string
+  method?: 'GET' | 'POST' | 'DELETE'
+  headers?: Record<string, string>
+  body?: string
+}
+export const digest = (s: string) => createHash('sha256').update(s).digest('hex')
+export const permanent = (message: string) => Object.assign(new Error(message), { permanent: true })
+export const retry = (message: string) => Object.assign(new Error(message), { retry: true })
+export const fb = 'https://graph.facebook.com/v23.0'
+export const ig = 'https://graph.instagram.com/v23.0'
+export const resend = 'https://api.resend.com'
+export const twilio = 'https://api.twilio.com/2010-04-01/Accounts'
+export const telegram = 'https://api.telegram.org/bot'
+export const graph = (channel: string) => (channel === 'instagram' ? ig : fb)
+export const bearer = (token?: string) => ({ Authorization: 'Bearer ' + token })
+export const basic = (k: Keys) => ({
+  Authorization: 'Basic ' + Buffer.from(k.sid + ':' + k.token).toString('base64'),
+})
+export const jsonPost = (url: string, body: any, headers: Record<string, string> = {}): Endpoint => ({
+  url,
+  method: 'POST',
+  headers: { ...headers, 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+export const formPost = (
+  url: string,
+  params: Record<string, string>,
+  headers: Record<string, string> = {}
+): Endpoint => ({
+  url,
+  method: 'POST',
+  headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+  body: new URLSearchParams(params).toString(),
+})
+
+// Never propagate provider response bodies, credentials, URLs, or fetch exceptions to logs.
+export async function callProvider(
+  request: Endpoint,
+  sending = false,
+  transport: typeof safeFetch = safeFetch
+) {
+  let response
+  try {
+    response = await transport(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      limit: 3 * 1024 * 1024,
+    })
+  } catch {
+    throw sending
+      ? new Error('Delivery outcome unknown after a network error')
+      : retry('Provider temporarily unreachable')
+  }
+  const { status, body } = response
+  if (status === 429) throw retry('Provider rate limit reached')
+  if (status === 401 || status === 403)
+    throw permanent('Provider access denied. Check the credentials and granted permissions.')
+  if (status >= 400 && status < 500 && status !== 408)
+    throw permanent(
+      'Provider rejected the request (HTTP ' +
+        status +
+        '). Check the account, destination and message format.'
+    )
+  if (status < 200 || status >= 300)
+    throw sending
+      ? new Error('Provider outcome unknown (HTTP ' + status + ')')
+      : retry('Provider unavailable (HTTP ' + status + ')')
+  let result
+  try {
+    result = JSON.parse(body)
+  } catch {
+    throw sending ? new Error('Unrecognized delivery response') : retry('Invalid provider response')
+  }
+  if (result?.ok === false || result?.error) throw permanent('Provider declined the request')
+  return result
+}
+
+const url = z
+  .url({ protocol: /^https$/ })
+  .max(4096)
+  .refine((s) => {
+    if (/[<>\s]/.test(s)) return false
+    try {
+      secureURL(s)
+      return true
+    } catch {
+      return false
+    }
+  })
+const title = z.string().trim().min(1).max(20)
+const choices = z
+  .array(title)
+  .min(1)
+  .max(13)
+  .refine((a) => new Set(a).size === a.length)
+const carousel = z
+  .array(
+    z
+      .object({
+        title: z.string().min(1).max(80),
+        subtitle: z.string().max(80).optional(),
+        image: url.optional(),
+        url: url.optional(),
+      })
+      .refine((a) => a.image || a.subtitle)
+  )
+  .min(1)
+  .max(10)
+const mediaSchema = z.object({
+  type: z.enum(['image', 'video', 'audio', 'file']),
+  url,
+  name: z.string().trim().min(1).max(200).optional(),
+})
+const template = z.object({
+  name: z.string().regex(/^[a-z0-9_]{1,512}$/),
+  language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/),
+})
+const textLimits = {
+  instagram: 1000,
+  messenger: 2000,
+  whatsapp: 4096,
+  telegram: 4096,
+  email: 100000,
+  sms: 1600,
+  tiktok: 0,
+}
+
+export function buildRequest(
+  channel: Provider,
+  account: string,
+  keys: Keys,
+  address: string,
+  message: any,
+  callback: string
+): Endpoint {
+  const { body: text = '', meta = {} } = message
+  const media =
+    message.media && Object.keys(message.media).length ? mediaSchema.parse(message.media) : undefined
+  const buttons = meta.buttons?.length ? choices.parse(meta.buttons) : undefined
+  const replies = meta.quickReplies?.length ? choices.parse(meta.quickReplies) : undefined
+  const cards = meta.carousel?.length ? carousel.parse(meta.carousel) : undefined
+  const waTemplate = meta.template ? template.parse(meta.template) : undefined
+  const labels = buttons || replies
+  if (channel === 'tiktok') throw permanent('TikTok business messaging is unavailable')
+  if (
+    typeof text !== 'string' ||
+    (!text.trim() && !media && !cards && !waTemplate) ||
+    text.length > textLimits[channel]
+  )
+    throw permanent('Invalid message length for this channel')
+  if ([media, buttons, replies, cards, waTemplate].filter(Boolean).length > 1)
+    throw permanent('Use one message format at a time')
+  if (
+    (waTemplate && channel !== 'whatsapp') ||
+    (cards && (!['messenger', 'instagram'].includes(channel) || text)) ||
+    (labels && ['email', 'sms'].includes(channel)) ||
+    (buttons && buttons.length > 3)
+  )
+    throw permanent('Unsupported message format for this channel')
+  if (
+    meta.commentId &&
+    (channel !== 'instagram' || cards || labels || media || !/^\d+$/.test(meta.commentId))
+  )
+    throw permanent('A private comment reply must contain only text')
+  if (channel === 'email') {
+    z.email().parse(address)
+    const headers: Record<string, string> = {}
+    if (meta.unsubscribeUrl) {
+      headers['List-Unsubscribe'] = '<' + url.parse(meta.unsubscribeUrl) + '>'
+      headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click'
+    }
+    const subject = z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .regex(/^[^\r\n]+$/)
+      .parse(meta.subject || 'A message from ' + account)
+    return jsonPost(
+      resend + '/emails',
+      {
+        from: account,
+        to: [address],
+        subject,
+        text: text || 'See attached file.',
+        headers,
+        attachments: media
+          ? [{ path: media.url, filename: (media.name || 'attachment').replace(/[^a-zA-Z0-9_.-]/g, '_') }]
+          : undefined,
+      },
+      { ...bearer(keys.token), 'Idempotency-Key': 'ownvero-' + message.id }
+    )
+  }
+  if (channel === 'sms') {
+    if (!/^\+[1-9]\d{6,14}$/.test(address)) throw permanent('Use an E.164 number')
+    return formPost(
+      twilio + '/' + keys.sid + '/Messages.json',
+      {
+        From: account,
+        To: address,
+        StatusCallback: callback,
+        ...(text ? { Body: text } : {}),
+        ...(media ? { MediaUrl: media.url } : {}),
+      },
+      basic(keys)
+    )
+  }
+  if (channel === 'telegram') {
+    if (!/^[1-9]\d{0,18}$/.test(address)) throw permanent('Only private Telegram chats are supported')
+    const field = media
+      ? ({ image: 'photo', video: 'video', audio: 'audio', file: 'document' } as const)[media.type]
+      : 'message'
+    if (media && text.length > 1024) throw permanent('Telegram captions are limited to 1024 characters')
+    if (buttons?.some((b) => Buffer.byteLength(b) > 64))
+      throw permanent('Telegram button payloads are limited to 64 bytes')
+    const reply_markup = buttons
+      ? { inline_keyboard: buttons.map((b) => [{ text: b, callback_data: b }]) }
+      : replies
+        ? { keyboard: replies.map((b) => [{ text: b }]), resize_keyboard: true, one_time_keyboard: true }
+        : undefined
+    return jsonPost(telegram + keys.token + '/send' + field[0].toUpperCase() + field.slice(1), {
+      chat_id: address,
+      ...(media ? { [field]: media.url, caption: text || undefined } : { text }),
+      reply_markup,
+    })
+  }
+  const endpoint = graph(channel) + '/' + account + '/messages'
+  if (channel === 'whatsapp') {
+    if (!/^\+?[1-9]\d{6,14}$/.test(address)) throw permanent('Use an international WhatsApp number')
+    const type = waTemplate
+      ? 'template'
+      : labels
+        ? 'interactive'
+        : media
+          ? media.type === 'file'
+            ? 'document'
+            : media.type
+          : 'text'
+    if (
+      (labels && (labels.length > 3 || text.length > 1024)) ||
+      (media && (text.length > 1024 || (type === 'audio' && text)))
+    )
+      throw permanent('Unsupported WhatsApp caption or button count')
+    const payload = waTemplate
+      ? { name: waTemplate.name, language: { code: waTemplate.language } }
+      : labels
+        ? {
+            type: 'button',
+            body: { text },
+            action: { buttons: labels.map((title) => ({ type: 'reply', reply: { id: title, title } })) },
+          }
+        : media
+          ? {
+              link: media.url,
+              caption: text || undefined,
+              filename: type === 'document' ? media.name : undefined,
+            }
+          : { body: text }
+    return jsonPost(
+      endpoint,
+      { messaging_product: 'whatsapp', to: address.replace(/^\+/, ''), type, [type]: payload },
+      bearer(keys.token)
+    )
+  }
+  if (!/^\d+$/.test(address)) throw permanent('Expected a scoped Meta recipient ID')
+  if (media && (text || (channel === 'instagram' && media.type === 'file')))
+    throw permanent('Use a separate text message and supported media type')
+  if (buttons && text.length > 640) throw permanent('Button prompts are limited to 640 characters')
+  const recipient = meta.commentId ? { comment_id: meta.commentId } : { id: address }
+  let content: any = { text }
+  if (media) content = { attachment: { type: media.type, payload: { url: media.url } } }
+  if (buttons)
+    content = {
+      attachment: {
+        type: 'template',
+        payload: {
+          template_type: 'button',
+          text,
+          buttons: buttons.map((title) => ({ type: 'postback', title, payload: title })),
+        },
+      },
+    }
+  if (replies)
+    content.quick_replies = replies.map((title) => ({ content_type: 'text', title, payload: title }))
+  if (cards)
+    content = {
+      attachment: {
+        type: 'template',
+        payload: {
+          template_type: 'generic',
+          elements: cards.map((c) => ({
+            title: c.title,
+            subtitle: c.subtitle,
+            image_url: c.image,
+            default_action: c.url ? { type: 'web_url', url: c.url } : undefined,
+          })),
+        },
+      },
+    }
+  return jsonPost(
+    endpoint,
+    { recipient, message: content, ...(channel === 'messenger' ? { messaging_type: 'RESPONSE' } : {}) },
+    bearer(keys.token)
+  )
+}
+
+export function deliveryId(channel: Provider, result: any) {
+  const value =
+    channel === 'telegram'
+      ? result?.result?.message_id
+      : channel === 'whatsapp'
+        ? result?.messages?.[0]?.id
+        : channel === 'email'
+          ? result?.id
+          : channel === 'sms'
+            ? result?.sid
+            : result?.message_id
+  if (!value || !['string', 'number'].includes(typeof value))
+    throw new Error('Provider did not return a delivery identifier')
+  return String(value)
+}
+
+export function templateRow(item: any) {
+  const body = item?.components?.find((c: any) => c.type === 'BODY')?.text || ''
+  const usable =
+    !!body && item.components.length === 1 && !/[{}]/.test(body) && item.category !== 'AUTHENTICATION'
+  return {
+    name: item.name,
+    language: item.language,
+    provider_id: String(item.id),
+    category: item.category,
+    status: item.status,
+    body,
+    usable,
+  }
+}
