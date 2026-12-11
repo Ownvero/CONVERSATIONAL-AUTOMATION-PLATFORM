@@ -33,3 +33,24 @@ test('template preview and local reply walk through a seeded draft without publi
     .click()
   await expect(page.getByLabel('Message', { exact: true })).toHaveValue(/Thanks for requesting/)
 })
+
+test('the seeded Facebook workflow waits for a Messenger reply before saving a quote request', async ({
+  page,
+}) => {
+  await page.goto('/#automations')
+  await page.getByText('Facebook comment to lead', { exact: true }).first().click()
+  await expect(page.locator('.react-flow__node')).toHaveCount(7)
+  await page.getByRole('button', { name: 'Test', exact: true }).click()
+  const simulator = page.getByRole('complementary', { name: 'Simulator' })
+  await simulator.getByLabel('Trigger text').fill('QUOTE')
+  await simulator.getByRole('button', { name: 'Start preview' }).click()
+  await expect(simulator.getByText(/What would you like help with/)).toBeVisible()
+  await expect(simulator.getByText('Waiting for a reply')).toBeVisible()
+  await expect(simulator.getByText(/saved your project details/)).toHaveCount(0)
+  await simulator.getByLabel('Test reply', { exact: true }).fill('A shop redesign')
+  await simulator.getByRole('button', { name: 'Send test reply' }).click()
+  await expect(simulator.getByText(/saved your project details/)).toBeVisible()
+  await simulator.getByRole('button', { name: 'Trace', exact: true }).click()
+  await expect(simulator.getByText('fields.project updated · next')).toBeVisible()
+  await expect(simulator.getByText('Tag added · next')).toBeVisible()
+})

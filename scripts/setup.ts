@@ -67,18 +67,13 @@ async function seed(c: Ctx) {
     [links.whatsapp]
   )
   const fs: Record<string, { id: string; graph: any }[]> = {}
-  for (const [i, t] of templates.entries()) {
+  const activeExamples = new Set(['guide', 'facebook-page', 'concierge', 'booking', 'finder', 'story'])
+  for (const t of templates) {
     if (validateGraph(t.graph).length) throw Error('Invalid seed template ' + t.name)
     const channel = t.graph.nodes[0].data.channel
-    const active = i < 5
+    const active = activeExamples.has(t.id)
     const [f] = await c.q('insert into flows(name,draft,status,version) values($1,$2,$3,$4) returning id', [
-      [
-        'Comment to DM',
-        'Website welcome',
-        'Appointment requests',
-        'Product recommendations',
-        'Story reply follow-up',
-      ][i] || t.name,
+      t.name,
       t.graph,
       active ? 'live' : 'draft',
       active ? 1 : 0,
