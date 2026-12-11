@@ -1,0 +1,15 @@
+*
+!src
+!src/**
+!public
+!public/**
+!scripts
+!scripts/**
+!migrations
+!migrations/**
+!package.json
+!package-lock.json
+!tsconfig.json
+!postcss.config.mjs
+!next.config.mjs
+scripts/bench-*.ts

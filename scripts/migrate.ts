@@ -47,6 +47,10 @@ try {
     await db.query('commit')
     console.log('Applied', f)
   }
+  if (process.env.RUNTIME_PASSWORD) {
+    if (!/^[a-f0-9]{64}$/.test(process.env.RUNTIME_PASSWORD)) throw Error('Invalid runtime password format')
+    await db.query(`alter role ownvero_server login password '${process.env.RUNTIME_PASSWORD}'`)
+  }
 } finally {
   await db.end()
 }

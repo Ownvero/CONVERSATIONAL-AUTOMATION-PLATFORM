@@ -1,0 +1,101 @@
+name: ownvero
+x-runtime: &runtime
+  image: ${OWNVERO_IMAGE:-ownvero:local}
+  restart: unless-stopped
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: [/tmp]
+x-env: &env
+  APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+  PREVIEW: ${PREVIEW:-false}
+  TRUST_PROXY: ${TRUST_PROXY:-0}
+  MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY in .env}
+  DATABASE_URL: postgres://ownvero_server:${RUNTIME_PASSWORD:?Generate credentials with deploy/init.sh}@db:5432/${DB_NAME:-ownvero}
+  AI_LOCAL_URL: ${AI_LOCAL_URL:-}
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_REGION: ${S3_REGION:-}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+  INSTAGRAM_APP_ID: ${INSTAGRAM_APP_ID:-}
+  INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
+  TIKTOK_APP_ID: ${TIKTOK_APP_ID:-}
+  TIKTOK_APP_SECRET: ${TIKTOK_APP_SECRET:-}
+  META_APP_ID: ${META_APP_ID:-}
+  META_APP_SECRET: ${META_APP_SECRET:-}
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ownvero
+      POSTGRES_DB: ownvero
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate credentials with deploy/init.sh}
+    volumes:
+      - records:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U ownvero -d ownvero"]
+      interval: 5s
+      timeout: 4s
+      retries: 18
+  migrate:
+    <<: *runtime
+    build: .
+    restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      <<: *env
+      DATABASE_URL: postgres://ownvero:${POSTGRES_PASSWORD}@db:5432/${DB_NAME:-ownvero}
+      RUNTIME_PASSWORD: ${RUNTIME_PASSWORD}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Set administrator email}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set an initial password}
+      ADMIN_NAME: ${ADMIN_NAME:-Workspace owner}
+      WORKSPACE_NAME: ${WORKSPACE_NAME:-My workspace}
+    command: ["sh","-ec","node --import tsx scripts/migrate.ts && node --import tsx scripts/setup.ts"]
+  api:
+    <<: *runtime
+    environment:
+      <<: *env
+      API_HOST: 0.0.0.0
+      API_PORT: "3101"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    command: ["node","--import","tsx","src/server/api.ts"]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3101/api/v1/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  worker:
+    <<: *runtime
+    environment: *env
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    command: ["node","--import","tsx","src/server/worker.ts"]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://api:3101/api/v1/health').then(r=>r.json()).then(r=>process.exit(r.worker?0:1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+  web:
+    <<: *runtime
+    environment:
+      INTERNAL_API: http://api:3101
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/api/v1/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+volumes:
+  records:
