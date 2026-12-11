@@ -120,7 +120,17 @@ function Brand() {
     </div>
   )
 }
-function Login({ error, preview, load }: { error: string; preview: boolean; load: () => Promise<void> }) {
+function Login({
+  error,
+  preview,
+  load,
+  invite,
+}: {
+  error: string
+  preview: boolean
+  load: () => Promise<void>
+  invite?: string
+}) {
   const [err, setErr] = useState(error),
     [busy, setBusy] = useState(false)
   return (
@@ -132,9 +142,10 @@ function Login({ error, preview, load }: { error: string; preview: boolean; load
           setBusy(true)
           try {
             await api(
-              'auth/login',
-              preview ? { demo: true } : Object.fromEntries(new FormData(e.currentTarget))
+              invite ? 'auth/accept' : 'auth/login',
+              preview ? { demo: true } : { ...Object.fromEntries(new FormData(e.currentTarget)), invite }
             )
+            if (invite) location.replace('#channels')
             await load()
           } catch (e: any) {
             setErr(e.message)
@@ -144,9 +155,13 @@ function Login({ error, preview, load }: { error: string; preview: boolean; load
         }}
       >
         <Brand />
-        <h1>Welcome back</h1>
+        <h1>{invite ? 'Join your workspace' : 'Welcome back'}</h1>
         <p className="muted">
-          {preview ? 'Explore a sample workspace with local delivery.' : 'Sign in to your workspace.'}
+          {invite
+            ? 'Enter the invited email address and choose a password of at least 12 characters.'
+            : preview
+              ? 'Explore a sample workspace with local delivery.'
+              : 'Sign in to your workspace.'}
         </p>
         <ErrorBox error={err} />
         {!preview && (
@@ -157,12 +172,24 @@ function Login({ error, preview, load }: { error: string; preview: boolean; load
             </label>
             <label className="field">
               Password
-              <input type="password" name="password" autoComplete="current-password" required />
+              <input
+                type="password"
+                name="password"
+                minLength={invite ? 12 : undefined}
+                autoComplete={invite ? 'new-password' : 'current-password'}
+                required
+              />
             </label>
           </>
         )}
         <Button type="submit" disabled={busy}>
-          {busy ? 'Signing in…' : preview ? 'Open sample workspace' : 'Sign in'}
+          {busy
+            ? 'Signing in…'
+            : invite
+              ? 'Accept invitation'
+              : preview
+                ? 'Open sample workspace'
+                : 'Sign in'}
           <ArrowRight size={16} />
         </Button>
       </form>
@@ -668,7 +695,12 @@ export default function Home() {
           <Loading />
         </div>
       ) : !account ? (
-        <Login error={error} preview={preview} load={load} />
+        <Login
+          error={error}
+          preview={preview}
+          load={load}
+          invite={!preview && page === 'invite' ? selectedId : undefined}
+        />
       ) : (
         <AppContext.Provider value={{ ...account, go, selectedId, refresh: load }}>
           <Shell

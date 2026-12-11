@@ -107,6 +107,12 @@ export const actions: Record<string, Action> = {
           reference: z.string().trim().min(1).max(300),
         })
         .parse(b)
+      if (
+        s.status === 'sent' &&
+        (await c.q("select 1 from instagram_activity where message_id=$1 and status='uncertain'", [s.id]))
+          .length
+      )
+        fail('Only a confirmed Instagram response can mark this message as sent.', 409)
       const [row] = await c.q(
         "update messages set status=$2,provider_id=case when $2='sent' then $3 else provider_id end,meta=meta||jsonb_build_object('reconciled',true,'reference',$3::text) where id=$1 and status='uncertain' returning id",
         [s.id, s.status, s.reference]

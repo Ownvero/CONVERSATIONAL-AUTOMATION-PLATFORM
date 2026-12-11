@@ -1,5 +1,16 @@
 # Release report
 
+## Self-hosted Instagram pilot
+
+Open [START-HERE.html](START-HERE.html) after extraction. [Installation and acceptance](docs/instagram-live.md) covers the dedicated local and HTTPS server modes. The installer generates private settings on the target host. No provider credentials, populated database or prebuilt container images ship with the source archive.
+
+- TypeScript, 65 unit tests and 55 PostgreSQL integration tests passed. Both the Next.js production build and the demo build compiled. The server build packaged the Node API, worker and frontend. Two separate demo processes reproduced and then resolved the 404 and unread reset.
+- Real, isolated tests used PostgreSQL 17, an initially empty installation, real password authentication and Chromium. An invited administrator set their own password and logged in after the database and application processes restarted. A separate local HTTPS browser test used a simulated Meta login and API. Three duplicate signed comment notices led to one mock request containing the link, an activity entry and a working chat after reload.
+- The host lacked room for a second copy of the PostgreSQL Docker image using its VFS driver. The dedicated runtime check used Node processes and a separate on-disk PostgreSQL cluster. Compose configuration was checked separately. A fresh end-to-end installation on a customer server, public TLS issuance and native ARM deployment of this revision remain unverified.
+- No actual Meta account, app subscription, message, public comment or live approval was used. Sending is disabled by default. Real acceptance and external customer onboarding remain open. The earlier report below describes a different revision.
+
+---
+
 **11 December 2026 · application commit `614d749` · 1.0.0-dev.1**
 
 **Decision — NO-GO for stable production release.** The build is available for controlled evaluation with synthetic data. The local suite passed. Live delivery, native dual-architecture deployment, independent assurance and the product gaps below prevent sign-off for customer traffic. No stable tag or managed provider approval is claimed.

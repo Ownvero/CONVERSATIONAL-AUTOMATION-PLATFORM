@@ -8,6 +8,7 @@ import {
   revokeTikTok,
 } from './channels.tiktok'
 import { youtubeId, blueskyHandle, publicProfile, readPublicFeed } from './channels.public'
+import * as instagram from './instagram-meta'
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { type Action, type Ctx, fail, seal, unseal, origin, hash, id } from './core'
@@ -193,6 +194,8 @@ async function register(
   allowLive(c)
   if (!origin.startsWith('https://'))
     fail('Set APP_ORIGIN to a public HTTPS address before connecting a provider')
+  if (provider === 'instagram' && instagram.unified())
+    fail('Use Connect with Meta for this Instagram installation.')
   const verifiedName = await checkedName(provider, account, keys)
   if (provider === 'viber') keys.senderName = verifiedName
   const config = {
@@ -219,6 +222,8 @@ async function scheduleRefresh(c: Ctx, connectionId: string, generation: string,
   await c.job('channels.refresh', { connectionId, generation }, 'channels.refresh/' + generation, due)
 }
 async function refresh(c: Ctx, row: any) {
+  if (row.channel === 'instagram' && row.config.unified)
+    fail('Reconnect Instagram through Meta to renew this token.')
   if (row.channel === 'tiktok') {
     const k = credentials(row)
     if (!k.clientKey || !k.appSecret || !k.refreshToken || row.status !== 'connected')
@@ -296,6 +301,15 @@ async function begin(c: Ctx, b: any) {
     })
     .parse(b)
   const { channel, verifyToken: verify } = input
+  if (channel === 'instagram' && instagram.unified()) {
+    const state = randomBytes(32).toString('base64url')
+    const [row] = await c.q(
+      'insert into channel_oauth(user_id,channel,state_hash,payload) values($1,$2,$3,$4) returning id,expires_at',
+      [c.uid, channel, hash(state), seal(JSON.stringify({ login: instagram.loginParams() }))]
+    )
+    await c.job('channels.expire', { oauthId: row.id }, 'channels.expire/' + row.id, new Date(row.expires_at))
+    return { url: instagram.loginURL(state) }
+  }
   const pair =
     input.appId && input.appSecret ? input : !input.appId && !input.appSecret ? managed(channel) : null
   if (!pair) fail('Provide an application ID and secret')
@@ -412,15 +426,23 @@ export async function callback(c: Ctx, query: any) {
     [c.wid, c.uid, hash(state)]
   )
   if (!row) fail('Authorization request has expired or is invalid', 403)
-  const { appId, appSecret, verifyToken } = JSON.parse(unseal(row.payload))
+  const { appId, appSecret, verifyToken, login } = JSON.parse(unseal(row.payload))
   let payload: any
   if (!code) payload = { error: 'Authorization was cancelled' }
   else {
     try {
-      const accounts = await exchange(row.channel, appId, appSecret, code)
-      payload = accounts.length
-        ? { accounts, appSecret, verifyToken }
-        : { error: 'No eligible accounts were granted' }
+      if (row.channel === 'instagram' && login) {
+        payload = await instagram.exchangeUnified(code, login)
+        if (!payload.accounts.length)
+          payload = {
+            error: 'No Instagram professional accounts were shared. Reconnect and select an account.',
+          }
+      } else {
+        const accounts = await exchange(row.channel, appId, appSecret, code)
+        payload = accounts.length
+          ? { accounts, appSecret, verifyToken }
+          : { error: 'No eligible accounts were granted' }
+      }
     } catch {
       payload = {
         error: 'Could not exchange the authorization code. Check the app settings and permissions.',
@@ -445,6 +467,8 @@ async function choose(c: Ctx, b: any) {
   const payload = JSON.parse(unseal(row.payload))
   const selection = payload.accounts?.find((v: any) => v.account === account)
   if (!selection) fail('Choose an account returned by the provider')
+  if (row.channel === 'instagram' && payload.unified)
+    return instagram.connectUnified(c, selection, payload.unified)
   return register(
     c,
     row.channel,
@@ -465,7 +489,9 @@ async function subscribe(c: Ctx, b: any) {
   allowLive(c)
   const row = await getConnection(c, b, true)
   const k = credentials(row)
-  if (row.channel === 'viber') {
+  if (row.channel === 'instagram' && row.config.unified) {
+    await instagram.subscribeAccount(row.account, instagram.tokenOf(row))
+  } else if (row.channel === 'viber') {
     await callProvider(
       jsonPost(
         viber + '/set_webhook',
@@ -514,6 +540,8 @@ async function subscribe(c: Ctx, b: any) {
 async function icebreakers(c: Ctx, b: any) {
   allowLive(c)
   const row = await getConnection(c, b, true)
+  if (row.channel === 'instagram' && row.config.unified)
+    fail('Conversation starters are unavailable with this login.')
   if (!['instagram', 'messenger'].includes(row.channel))
     fail('Conversation starters are available for Instagram and Messenger')
   const { questions } = z.object({ questions: z.array(z.string().trim().min(1).max(80)).max(4) }).parse(b)
@@ -625,7 +653,7 @@ export const actions: Record<string, Action> = {
     read: true,
     run: async (c) =>
       c.q(
-        `select k.id,k.name,k.account,k.channel,k.status,k.updated_at,k.config->>'checkedAt' as checked_at,
+        `select k.id,k.name,k.account,k.channel,k.status,k.updated_at,k.config->'unified' as unified,k.config->>'checkedAt' as checked_at,
     k.config->>'expiresAt' as expires_at,k.config->>'subscribedAt' as subscribed_at,k.config->'questions' as questions,
     k.config->>'verifiedName' as verified_name,
     (select max(created_at) from channel_events where workspace_id=$1 and connection_id=k.id) as last_hook_at,
@@ -644,6 +672,9 @@ export const actions: Record<string, Action> = {
       )
       return {
         redirectUri,
+        unified: instagram.unified(),
+        instagramReady: !!instagram.settings() && origin.startsWith('https://'),
+        sendsEnabled: instagram.approved(),
         baseHook: origin + '/api/v1/channels/hooks/' + c.wid + '/',
         managed: {
           instagram: !!managed('instagram'),
@@ -678,8 +709,19 @@ export const actions: Record<string, Action> = {
         fail('Send a signed test event in TikTok Developer Portal to check this webhook')
       let verifiedName, error
       try {
-        verifiedName = await checkedName(row.channel, row.account, credentials(row))
+        if (row.channel === 'instagram' && row.config.unified) {
+          const profile = await instagram.graphCall(
+            instagram.tokenOf(row),
+            row.account + '?fields=id,username'
+          )
+          if (profile.id !== row.account) fail('Instagram did not confirm this account.')
+          verifiedName = '@' + profile.username
+        } else verifiedName = await checkedName(row.channel, row.account, credentials(row))
       } catch (e: any) {
+        if (e instanceof instagram.MetaError) {
+          if (e.outcome === 'reconnect') await instagram.revoke(c, row)
+          return { ok: false, error: e.message }
+        }
         if (!e.permanent) throw e
         error = e.message
       }
@@ -718,6 +760,13 @@ export const actions: Record<string, Action> = {
     run: async (c, b) => {
       allowLive(c)
       const row = await getConnection(c, b, true)
+      if (row.channel === 'instagram' && row.config.unified) {
+        await c.q('delete from instagram_routes where connection_id=$1', [row.id])
+        await c.q(
+          'update instagram_rules set enabled_at=null,revision=gen_random_uuid() where connection_id=$1',
+          [row.id]
+        )
+      }
       let revocationFailed = false
       if (row.channel === 'tiktok' && row.config.oauth)
         await revokeTikTok(credentials(row)).catch(() => {

@@ -1,5 +1,12 @@
 # Defects and outstanding work
 
+## Instagram pilot update
+
+- The hosted sample Inbox returned 404 across replicas because a session was associated with different synthetic row IDs. Source now derives those IDs from the browser session and carries bounded read marks. Two independent servers returned 200 and the same unread count on retest. Other sample edits remain temporary. This fix has not been redeployed to the public demo.
+- Real Unified Login approval, live events, recipient-specific Meta errors, delivery and public replies remain unverified. A public HTTPS hostname, approved business setup, real link and consenting test participant are required. See the [pilot acceptance steps](docs/instagram-live.md).
+
+---
+
 Reviewed 11 December 2026 against application commit `614d749`. **Blocker** prevents a production recommendation for the stated scope. **High** means significant product or operational risk. **Medium** describes a narrower limitation. Local tests are recorded in the [release report](RELEASE-REPORT.md).
 
 ## Product and operations

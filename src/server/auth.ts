@@ -103,6 +103,30 @@ export const actions: Record<string, Action> = {
         [c.wid]
       ),
   },
+  'team/invite': {
+    role: 'owner',
+    run: async (c, b) => {
+      if (c.demo || preview) fail('Invitations are available on live installations only.', 403)
+      const p = z
+        .object({
+          email,
+          name,
+          role: z.enum(['admin', 'editor', 'agent', 'viewer']),
+          team: z.string().max(50).default(''),
+        })
+        .parse(b)
+      const invite = randomBytes(32).toString('base64url')
+      if ((await pool.query('select id from users where email=$1', [p.email])).rowCount)
+        fail('This user already has a login. Choose Add member and leave the password blank.')
+      await c.q(
+        `insert into workspace_invites(invited_by,digest,email,name,role,team) values($1,$2,$3,$4,$5,$6)
+        on conflict(workspace_id,email) do update set digest=excluded.digest,invited_by=excluded.invited_by,role=excluded.role,
+        name=excluded.name,team=excluded.team,expires_at=excluded.expires_at`,
+        [c.uid, hash(invite), p.email, p.name, p.role, p.team]
+      )
+      return { url: origin + '/#invite/' + invite }
+    },
+  },
   'team/add': {
     role: 'admin',
     run: async (c, b) => {
@@ -183,6 +207,46 @@ export const actions: Record<string, Action> = {
   },
 }
 export function authRoutes(app: FastifyInstance) {
+  app.post('/api/v1/auth/accept', async (req, reply) => {
+    checkOrigin(req)
+    if (preview || req.headers.authorization) fail('Open this invitation in a live workspace.', 403)
+    const p = z
+      .object({ email, password: strong, invite: z.string().regex(/^[a-zA-Z0-9_-]{43}$/) })
+      .parse(req.body)
+    const session = randomBytes(32).toString('base64url')
+    await transaction(async (db) => {
+      const digest = hash(p.invite)
+      await db.query("select set_config('app.invite',$1,true)", [digest])
+      const [invitation] = (
+        await db.query(
+          `delete from workspace_invites i using workspaces w,members m
+        where i.digest=$1 and i.email=$2 and i.expires_at>now() and w.id=i.workspace_id and not w.demo
+        and m.workspace_id=w.id and m.user_id=i.invited_by and m.role='owner' returning i.*`,
+          [digest, p.email]
+        )
+      ).rows
+      if (!invitation) fail('This invitation has expired, was used or is for another email address.', 403)
+      const [newUser] = (
+        await db.query('insert into users(name,email,password) values($1,$2,$3) returning id', [
+          invitation.name,
+          p.email,
+          await password(p.password),
+        ])
+      ).rows
+      await db.query('insert into members(workspace_id,user_id,role,team) values($1,$2,$3,$4)', [
+        invitation.workspace_id,
+        newUser.id,
+        invitation.role,
+        invitation.team,
+      ])
+      await db.query(
+        "insert into sessions(id,user_id,workspace_id,expires_at) values($1,$2,$3,now()+interval '12 hours')",
+        [hash(session), newUser.id, invitation.workspace_id]
+      )
+    })
+    setCookie(reply, session)
+    return { ok: true }
+  })
   app.post('/api/v1/auth/login', async (req, reply) => {
     checkOrigin(req)
     const input = z

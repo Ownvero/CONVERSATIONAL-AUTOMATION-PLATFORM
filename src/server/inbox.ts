@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { type Ctx, type Action, fail, id, hash } from './core'
+import { matchRule } from './instagram'
 import { queueMessage } from './deliveries'
 import { pauseConversation, trigger } from './engine'
 import { suppressContact } from './crm-contacts'
@@ -68,7 +69,7 @@ export async function inbound(c: Ctx, e: Incoming) {
   const address = normalizeAddress(e.channel, e.address)
   if (!address || !e.eventId || !channels.includes(e.channel)) fail('Incomplete inbound message')
   const [connection] = await c.q(
-    "select id from connections where workspace_id=$1 and id=$2 and channel=$3 and status='connected'",
+    "select id,config from connections where workspace_id=$1 and id=$2 and channel=$3 and status='connected'",
     [c.wid, e.connectionId, e.channel]
   )
   if (!connection) return { ignored: true }
@@ -146,7 +147,12 @@ export async function inbound(c: Ctx, e: Incoming) {
       c.wid,
       contactId,
     ])
-    if (!person.suppressed)
+    // A Unified Login account has one comment rule. Do not also fire the
+    // legacy flow template, whose opening DM may omit the requested link.
+    if (!person.suppressed && type === 'comment' && e.channel === 'instagram' && connection.config?.unified) {
+      const reply = await matchRule(c, connection.id, text, meta)
+      if (reply) await queueMessage(c, { identityId, ...reply })
+    } else if (!person.suppressed)
       await trigger(c, {
         type,
         eventId: digest,

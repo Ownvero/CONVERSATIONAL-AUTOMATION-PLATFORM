@@ -1,5 +1,13 @@
 # API capabilities
 
+## Instagram with Unified Login
+
+In the [separate installation](docs/instagram-live.md), an administrator starts `POST channels/oauth` with channel `instagram`, returns to `GET /api/v1/channels/oauth` with one-use state and selects an assigned account using `channels/select`. Meta's app callback is `GET|POST /api/v1/instagram/webhook`. Account subscription uses the selected Instagram ID with comments and messages only.
+
+Within `/api/v1`, `POST instagram/summary` reads the rule and attempts for `connectionId` with optional `offset`. `instagram/save` accepts `connectionId`, `keyword`, `message`, `link`, optional `publicReply` and boolean `enabled`. `instagram/pause` invalidates a revision. These require an administrator. Owners create a one-use invitation via `team/invite`. The recipient posts the private invite, matching email and new password to `auth/accept`. Do not log the secret, URL or body.
+
+---
+
 The public application origin serves `/api/v1`. The [channel matrix](docs/channels.md#capabilities) covers inbound events, outbound formats, approval requirements and unsupported actions by provider. The [release report](RELEASE-REPORT.md) separates local tests from external validation.
 
 ## Authentication and authorization

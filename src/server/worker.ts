@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pool, tenant, type Ctx } from './core'
-import { dispatch } from './deliveries'
+import { dispatch, dispatchPublic } from './deliveries'
 import { cleanupFiles } from './inbox-files'
 export async function runJob(c: Ctx, kind: string, b: any) {
   if (kind.startsWith('flow.')) return (await import('./engine')).handleJob(c, kind, b)
@@ -10,6 +10,7 @@ export async function runJob(c: Ctx, kind: string, b: any) {
   if (kind === 'integration') return (await import('./integrations')).deliverEvent(c, b)
   if (kind === 'maintenance') {
     await cleanupFiles(c)
+    await c.q('delete from workspace_invites where expires_at<now()')
     await c.q('delete from channel_oauth where expires_at<now()')
     await c.q("delete from private_replies where created_at<now()-interval '10 days'")
     await c.q("delete from rate_slots where next_at<now()-interval '1 day'")
@@ -44,14 +45,21 @@ export async function tick(onlyWorkspace?: string) {
   if (!job) return false
   const { id, lease, kind, payload, workspace_id: wid, attempts } = job
   try {
-    const defer = kind === 'send' ? await dispatch(wid, payload.messageId, attempts) : undefined
+    const defer =
+      kind === 'send'
+        ? await dispatch(wid, payload.messageId, attempts)
+        : kind === 'instagram.public'
+          ? await dispatchPublic(wid, payload.messageId)
+          : undefined
     await tenant(wid, async (c) => {
       if (!(await c.q('select id from jobs where id=$1 and lease=$2 for update', [id, lease])).length) return
-      if (kind !== 'send') await runJob(c, kind, payload)
-      if (defer)
+      const processed =
+        kind !== 'send' && kind !== 'instagram.public' ? await runJob(c, kind, payload) : undefined
+      const scheduled = processed instanceof Date ? processed : defer
+      if (scheduled)
         await c.q("update jobs set status='pending',attempts=attempts-1,due_at=$2,lease=null where id=$1", [
           id,
-          defer,
+          scheduled,
         ])
       else await c.q("update jobs set status='done',lease=null,last_error='',payload='{}' where id=$1", [id])
     })

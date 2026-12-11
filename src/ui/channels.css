@@ -371,3 +371,46 @@
     grid-template-columns: 1fr 1fr;
   }
 }
+.ig-rule,
+.ig-event {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.ig-detail h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.ig-event {
+  display: grid;
+  gap: 7px;
+  justify-items: start;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.ig-event .ch-bottom {
+  width: 100%;
+}
+.ig-event .btn {
+  color: var(--primary);
+  padding-left: 0;
+}
+.ig-preview {
+  border-radius: 16px 16px 4px 16px;
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+  padding: 14px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.ig-preview div {
+  white-space: pre-wrap;
+}
+.ig-preview span {
+  color: var(--primary);
+}
+.ig-preview small {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}

@@ -21,7 +21,9 @@ export default {
         },
       }
     : {}),
-  ...(process.env.OWNVERO_STANDALONE === '1' ? { output: 'standalone' } : {}),
+  ...(process.env.OWNVERO_STANDALONE === '1'
+    ? { output: 'standalone', outputFileTracingRoot: process.cwd() }
+    : {}),
   devIndicators: false,
   experimental: { cpus: 2 },
   allowedDevOrigins: ['*.preview.chatgpt.site'],

@@ -391,6 +391,9 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
           !v?.id ||
           !v.from?.id ||
           String(v.from.id) === account ||
+          v.is_self ||
+          v.from?.is_self ||
+          v.is_echo ||
           String(v.media?.media_product_type).toUpperCase() === 'LIVE'
         )
           continue
@@ -406,6 +409,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
           at,
           meta: {
             commentId: String(v.id),
+            ...(!v.timestamp ? { checkCreatedAt: true } : {}),
             commentAt: at,
             mediaId: v.media?.id,
             source: v.media?.id,
@@ -418,6 +422,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
       if (
         !address ||
         address === account ||
+        (channel === 'instagram' && (m.is_self || m.message?.is_self || m.sender?.is_self)) ||
         m.message?.is_echo ||
         m.message?.is_deleted ||
         String(m.recipient?.id) !== account

@@ -1,5 +1,13 @@
 # Ownvero
 
+## Self-host the Instagram pilot
+
+Download the ZIP and open **[START-HERE.html](START-HERE.html)** after extracting it. Run `sh install.sh` in that folder for an empty, sign-in-only installation. Choose **local** for a private laptop check or **server** for HTTPS with a worker and PostgreSQL. Follow the [Instagram operator guide](docs/instagram-live.md) for Unified Login, one-use invitations, the GUIDE rule, costs and the real-account acceptance test. Sending starts disabled. The browser and database tests used a mocked Meta service. Real delivery is still unverified.
+
+The older sample walkthroughs and general installation commands below describe separate configurations.
+
+---
+
 Self-hosted conversations and marketing automation for teams and agencies. Collect a lead from a social post, follow up in a permitted channel, route the conversation to an agent and see the result in one workspace.
 
 **Development build · 1.0.0-dev.1** — Available for isolated evaluation. External delivery, provider approvals, several commercial features and native deployment checks are still open. Read the [release report](RELEASE-REPORT.md) before using customer data.

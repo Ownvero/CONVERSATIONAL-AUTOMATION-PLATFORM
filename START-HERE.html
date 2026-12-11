@@ -1,0 +1,614 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Install Ownvero Conversations</title>
+    <style>
+      :root {
+        font:
+          16px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          sans-serif;
+        color: #191a30;
+        background: #f7f8fc;
+        --ink: #191a30;
+        --violet: #5540d8;
+        --rule: #e2e4ee;
+        --muted: #565d72;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      header {
+        background: white;
+        border-bottom: 1px solid var(--rule);
+      }
+      .wrap {
+        width: min(960px, 92%);
+        margin: auto;
+      }
+      .bar,
+      .logo,
+      .switch,
+      .line {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .bar,
+      .line {
+        justify-content: space-between;
+      }
+      .bar {
+        min-height: 76px;
+      }
+      .logo {
+        font-size: 20px;
+        font-weight: 750;
+        letter-spacing: -0.7px;
+      }
+      .badge {
+        padding: 5px 10px;
+        font-size: 12px;
+        background: #efedff;
+        border-radius: 7px;
+        color: var(--violet);
+        font-weight: 650;
+      }
+      h1 {
+        font-size: clamp(34px, 5.2vw, 52px);
+        letter-spacing: -0.045em;
+        line-height: 1.09;
+        margin: 10px 0 16px;
+      }
+      h2 {
+        font-size: 22px;
+        line-height: 1.24;
+        margin: 0 0 14px;
+        letter-spacing: -0.035em;
+      }
+      h3 {
+        font-size: 16px;
+        margin: 20px 0 6px;
+      }
+      p {
+        margin: 0 0 14px;
+        color: var(--muted);
+      }
+      strong,
+      b {
+        color: var(--ink);
+      }
+      a {
+        color: var(--violet);
+        text-underline-offset: 3px;
+      }
+      small {
+        color: var(--muted);
+      }
+      .kicker {
+        color: var(--violet);
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.13em;
+      }
+      .intro {
+        padding: 44px 0 20px;
+      }
+      .intro p {
+        max-width: 735px;
+        font-size: 17px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.55fr 1fr;
+        align-items: start;
+        gap: 20px;
+      }
+      article,
+      aside,
+      details {
+        border: 1px solid var(--rule);
+        background: white;
+        border-radius: 16px;
+        padding: 26px;
+        box-shadow: 0 3px 9px #1c1e4404;
+      }
+      details {
+        padding: 18px 22px;
+        margin-top: 12px;
+        font-size: 15px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 650;
+      }
+      details[open] summary {
+        margin-bottom: 18px;
+      }
+      details p:last-child,
+      aside p:last-child {
+        margin-bottom: 0;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        border: none;
+        cursor: pointer;
+        font-weight: 600;
+        border-radius: 8px;
+        font-size: 14px;
+        padding: 0.65em 0.9em;
+        background: #eeecff;
+        color: var(--violet);
+      }
+      button:hover {
+        background: #e3e0ff;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid #9991ff;
+        outline-offset: 2px;
+      }
+      .switch {
+        padding: 4px;
+        background: #f3f4f9;
+        gap: 4px;
+        border-radius: 11px;
+        margin: 16px 0 18px;
+      }
+      .switch button {
+        width: 50%;
+        color: var(--muted);
+        background: none;
+      }
+      .switch [aria-pressed='true'] {
+        color: white;
+        background: var(--violet);
+      }
+      label {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      input[type='email'],
+      input[type='text'] {
+        width: 100%;
+        margin: 5px 0 12px;
+        padding: 10px 12px;
+        border: 1px solid #d2d5df;
+        border-radius: 8px;
+        font-size: 15px;
+        background: white;
+      }
+      code {
+        font:
+          0.9em/1.55 ui-monospace,
+          SFMono-Regular,
+          Consolas,
+          monospace;
+        overflow-wrap: anywhere;
+        color: #403893;
+        background: #f1f1fc;
+        border-radius: 5px;
+        padding: 2px 4px;
+      }
+      pre {
+        background: #17192c;
+        color: #f2f2ff;
+        line-height: 1.68;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        padding: 15px 16px;
+        border-radius: 10px;
+        margin: 8px 0 12px;
+        font-size: 13px;
+      }
+      pre code {
+        padding: 0;
+        color: inherit;
+        background: none;
+        font-size: inherit;
+      }
+      li {
+        margin: 0.5em 0;
+      }
+      ol,
+      ul {
+        padding-left: 22px;
+      }
+      aside {
+        font-size: 15px;
+      }
+      aside label {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin: 12px 0;
+        font-weight: 500;
+      }
+      input[type='checkbox'] {
+        accent-color: var(--violet);
+        flex: none;
+        margin: 4px 0 0;
+        width: 16px;
+        height: 16px;
+      }
+      .note {
+        padding: 13px 15px;
+        background: #fff6de;
+        border-radius: 10px;
+        font-size: 14px;
+        color: #664807;
+      }
+      .sep {
+        border-top: 1px solid var(--rule);
+        padding-top: 16px;
+        margin-top: 18px;
+      }
+      .sub {
+        margin: 36px 0 18px;
+      }
+      .line button {
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+      .url {
+        margin: 10px 0 16px;
+        display: block;
+        padding: 9px 12px;
+      }
+      .end {
+        margin: 30px 0 54px;
+        font-size: 14px;
+      }
+      .short {
+        font-size: 14px;
+      }
+      .hidden,
+      [hidden] {
+        display: none !important;
+      }
+      .guide {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      @media (max-width: 740px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        .bar {
+          min-height: 65px;
+        }
+        .logo {
+          font-size: 18px;
+        }
+        .badge {
+          font-size: 11px;
+        }
+        article,
+        aside {
+          padding: 20px;
+        }
+        .intro {
+          padding-top: 30px;
+        }
+      }
+      @media print {
+        .switch,
+        button,
+        .end {
+          display: none;
+        }
+        .grid {
+          display: block;
+        }
+        article,
+        aside,
+        details {
+          break-inside: avoid;
+          box-shadow: none;
+        }
+        .intro {
+          padding: 12px 0;
+        }
+        pre {
+          color: black;
+          background: #f4f4f4;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <div class="logo"><img width="33" height="33" alt="" src="src/app/icon.svg" />Ownvero</div>
+        <span class="badge">Self-hosted · Instagram pilot</span>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <div class="kicker">Conversations / Installation</div>
+        <h1>Set up your workspace</h1>
+        <p>
+          Start with a private laptop check or install on your own server. Both start empty, with a real
+          sign-in and Instagram sending switched off.
+        </p>
+      </div>
+      <div class="grid">
+        <article>
+          <h2>1. Choose where to run it</h2>
+          <div class="switch" role="group" aria-label="Installation type">
+            <button id="local" aria-pressed="true">My laptop</button
+            ><button id="server" aria-pressed="false">Public server</button>
+          </div>
+          <p class="short" id="intro">
+            Use Docker Desktop on macOS or Windows with WSL, or Docker Engine on Linux. Only this computer can
+            open the app. Meta cannot reach localhost.
+          </p>
+          <label for="email">Owner email</label>
+          <input type="email" id="email" autocomplete="off" placeholder="owner@yourbusiness.com" />
+          <div id="host" hidden>
+            <label for="domain">Public hostname</label
+            ><input type="text" id="domain" autocomplete="off" placeholder="chat.yourbusiness.com" />
+          </div>
+          <p class="guide">
+            This file runs offline. Your entries stay on this page. Never enter a password or a token here.
+          </p>
+          <h2 class="sep">2. Run the installer</h2>
+          <p class="short">
+            Unzip on the target machine. Open a terminal in the folder containing <code>install.sh</code>.
+            Copy this command. With no details entered, it will prompt you.
+          </p>
+          <div class="line"><strong>Terminal</strong><button data-copy="command">Copy command</button></div>
+          <pre><code id="command">sh install.sh local</code></pre>
+          <p id="invalid" class="note" hidden>
+            Check the email and hostname. Use a plain hostname without a protocol or path.
+          </p>
+          <p class="short">
+            The first build downloads container images and packages. It can take several minutes. If it stops,
+            keep the generated settings and follow the restart steps below.
+          </p>
+          <h2 class="sep">3. Sign in</h2>
+          <p class="short">
+            Open <strong id="signIn">http://localhost:3700</strong>. In the install folder, show hidden files
+            and open <code>.env.instagram</code> privately. Use the owner email and the generated
+            <code>ADMIN_PASSWORD</code>. Change it under <b>Settings → General</b>.
+          </p>
+          <div class="note">
+            Share only the original ZIP. Anyone with the installed folder could have database access and the
+            key that protects your Instagram credentials.
+          </div>
+        </article>
+        <aside>
+          <h2>Before starting</h2>
+          <p>
+            Use Docker Compose v2, a POSIX shell, OpenSSL and an internet connection for the build. A Linux
+            server with 2 CPUs, 4–8 GB RAM and persistent storage is a sensible pilot starting point.
+          </p>
+          <p>
+            There is no Vercel dependency. Hosting, DNS and off-site backups can cost money. This installer
+            creates no hosting accounts.
+          </p>
+          <h2 class="sep">Launch checklist</h2>
+          <p class="short">Tick these off as you go. Your checks reset when you close the file.</p>
+          <label><input type="checkbox" />Owner signed in to the empty workspace</label>
+          <label><input type="checkbox" />Database and worker healthy</label>
+          <label><input type="checkbox" />Private settings and encrypted backup stored separately</label>
+          <label
+            ><input type="checkbox" />HTTPS domain, privacy notice and deletion instructions checked</label
+          >
+          <label><input type="checkbox" />Meta app Live, three permissions, both webhook fields</label>
+          <label
+            ><input type="checkbox" />Partner signed in and connected the right professional account</label
+          >
+          <label><input type="checkbox" />Test approved and restricted to the consenting commenter</label>
+          <label><input type="checkbox" />One DM received, activity ID checked and Inbox reloaded</label>
+          <h3 class="sep">Hand over access</h3>
+          <p>
+            In <b>Settings → Team → Invite by link</b>, enter the partner’s name and email, select
+            <b>admin</b> and click <b>Create invitation</b>. Share the one-use link privately. It expires in
+            24 hours.
+          </p>
+        </aside>
+      </div>
+      <h2 class="sub">Connect Instagram and look after the server</h2>
+      <details id="addresses">
+        <summary>Meta URLs for this installation</summary>
+        <p id="addressHint">
+          Select Public server above and enter the real hostname to generate the addresses. Do not paste
+          localhost or a demo address into Meta.
+        </p>
+        <div id="urls" hidden></div>
+      </details>
+      <details>
+        <summary>Configure Meta Unified Login and the tester</summary>
+        <ol>
+          <li>
+            Open
+            <a href="https://developers.facebook.com/apps/" rel="noreferrer" target="_blank"
+              >Meta for Developers</a
+            >
+            and choose the business-owned app. Open
+            <b
+              >Use cases → Manage messaging &amp; content on Instagram → Customize → API setup with Unified
+              login</b
+            >.
+          </li>
+          <li>
+            Under <b>Configure your app</b>, create an Instagram-compatible configuration. Choose
+            <b>Edit permissions</b>. Keep only <code>instagram_basic</code>,
+            <code>instagram_manage_comments</code> and <code>instagram_manage_messages</code>. Remove ad
+            access and publishing. Choose <b>Use this configuration</b> and save the exact redirect URI above.
+          </li>
+          <li>
+            In <b>Generate access tokens → Add account</b>, invite the professional account as an Instagram
+            Tester. Accept on Instagram’s website in
+            <b>Settings → Website permissions → Apps and websites → Tester Invites</b>. No manually generated
+            token is needed.
+          </li>
+          <li>
+            In <b>App settings → Basic</b>, copy the Meta app ID and secret. Store them and the configuration
+            ID privately in <code>.env.instagram</code> under <code>INSTAGRAM_META_APP_ID</code>,
+            <code>INSTAGRAM_META_APP_SECRET</code> and <code>INSTAGRAM_META_CONFIG_ID</code>. Set
+            <code>PRIVACY_OPERATOR</code> and <code>PRIVACY_EMAIL</code> and review the privacy page before
+            use.
+          </li>
+          <li>
+            Apply the settings using the restart command below. Enter the domain, privacy policy and deletion
+            instructions in Meta. Under <b>Configure webhooks</b>, paste the callback URL and use the local
+            <code>INSTAGRAM_VERIFY_TOKEN</code> value. Select <b>Verify and save</b> and subscribe to
+            <b>comments</b> and <b>messages</b>.
+          </li>
+          <li>
+            Meta requires the app to be published or Live for account notifications. Standard Access supports
+            role-based testing. Outside customers require business verification, Advanced Access and App
+            Review. Read the <a href="docs/instagram-live.md">full setup guide</a> before publishing.
+          </li>
+        </ol>
+      </details>
+      <details>
+        <summary>Connect an account and test GUIDE</summary>
+        <ol>
+          <li>
+            In Ownvero, open <b>Channels → Instagram → Connect with Meta</b>. Choose the business portfolio
+            and professional account on Meta. Allow message access. Back in Ownvero, select the account.
+            Registration subscribes it to comments and messages.
+          </li>
+          <li>
+            Enter <b>GUIDE</b> and a real public HTTPS link under <b>Comment to DM</b>. Save a draft. Leave
+            the optional public reply empty unless it is wanted. A blocked DM may trigger a public request to
+            message the account.
+          </li>
+          <li>
+            Only after approval, set <code>INSTAGRAM_TEST_USERNAME</code> to the second, consenting Instagram
+            username and <code>INSTAGRAM_LIVE_SENDS=true</code>. Apply the settings and choose
+            <b>Turn on automation</b>.
+          </li>
+          <li>
+            Use the second account to comment GUIDE once on a post. Verify the single link in Inbox or
+            Requests, check the private reply in <b>Activity</b>, then <b>Open chat</b> and reload. Pause the
+            automation and return sending to false after the test.
+          </li>
+        </ol>
+      </details>
+      <details>
+        <summary>Restart, check health or upgrade without losing records</summary>
+        <p>Run from the installation directory. After changing private settings, apply them with</p>
+        <pre>sh deploy/instagram/compose.sh up -d --wait</pre>
+        <p>Check the running installation without contacting Meta with</p>
+        <pre>sh deploy/instagram/compose.sh exec -T api node scripts/check-instagram.mjs</pre>
+        <p>
+          After an interrupted build or a verified backup, build the new version and start it with the
+          existing private settings and Docker volume.
+        </p>
+        <pre>
+sh deploy/instagram/compose.sh build migrate
+sh deploy/instagram/compose.sh up -d --no-build --wait --wait-timeout 240</pre>
+        <p>
+          Use <code>sh deploy/instagram/compose.sh stop</code> to stop services. Avoid volume deletion. Never
+          run two workers against separate copies of live jobs. See
+          <a href="docs/instagram-live.md">backup and recovery instructions</a>.
+        </p>
+      </details>
+      <p class="end">
+        Read the <a href="docs/instagram-live.md">operator guide</a> and
+        <a href="RELEASE-REPORT.md">verification limits</a>. Meta delivery requires a real, approved account
+        test.
+      </p>
+    </main>
+    <script>
+      const byId = (id) => document.getElementById(id)
+      let server = false
+      const urls = [
+        ['Redirect URI', '/api/v1/channels/oauth'],
+        ['Webhook callback URL', '/api/v1/instagram/webhook'],
+        ['Privacy policy URL', '/privacy'],
+        ['Data deletion instructions URL', '/data-deletion'],
+      ]
+      function refresh() {
+        const email = byId('email').value.trim()
+        const host = byId('domain').value.trim().toLowerCase()
+        const goodEmail = /^[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)
+        const goodHost = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)
+        const valid = goodEmail && (!server || goodHost)
+        byId('invalid').hidden = !((email && !goodEmail) || (server && host && !goodHost))
+        byId('host').hidden = !server
+        byId('local').setAttribute('aria-pressed', String(!server))
+        byId('server').setAttribute('aria-pressed', String(server))
+        byId('intro').textContent = server
+          ? 'Use a Linux server you control. Point the hostname at its public IP. Allow inbound TCP ports 80 and 443 for Caddy to obtain an HTTPS certificate. Keep the database private.'
+          : 'Use Docker Desktop on macOS or Windows with WSL, or Docker Engine on Linux. Only this computer can open the app. Meta cannot reach localhost.'
+        byId('command').textContent =
+          'sh install.sh ' +
+          (server ? 'server' : 'local') +
+          (valid ? ' ' + email + (server ? ' ' + host : '') : '')
+        const origin = 'https://' + host
+        byId('signIn').textContent = server
+          ? goodHost
+            ? origin
+            : 'your public HTTPS address'
+          : 'http://localhost:3700'
+        byId('urls').hidden = !(server && goodHost)
+        byId('addressHint').hidden = server && goodHost
+        byId('urls').replaceChildren()
+        if (server && goodHost)
+          urls.forEach(([label, path], i) => {
+            const line = document.createElement('div'),
+              name = document.createElement('strong'),
+              button = document.createElement('button'),
+              code = document.createElement('code')
+            line.className = 'line'
+            name.textContent = label
+            button.textContent = 'Copy'
+            button.dataset.copy = code.id = 'address' + i
+            code.className = 'url'
+            code.textContent = origin + path
+            line.append(name, button)
+            byId('urls').append(line, code)
+          })
+      }
+      for (const mode of ['local', 'server'])
+        byId(mode).onclick = () => {
+          server = mode === 'server'
+          byId('addresses').open = server
+          refresh()
+        }
+      for (const id of ['email', 'domain']) byId(id).oninput = refresh
+      document.addEventListener('click', async (e) => {
+        const id = e.target.dataset.copy
+        if (!id) return
+        const value = byId(id),
+          original = e.target.textContent
+        try {
+          await navigator.clipboard.writeText(value.textContent)
+          e.target.textContent = 'Copied'
+        } catch {
+          const range = document.createRange()
+          range.selectNodeContents(value)
+          const sel = window.getSelection()
+          sel.removeAllRanges()
+          sel.addRange(range)
+          e.target.textContent = 'Selected · copy now'
+        }
+        setTimeout(() => {
+          e.target.textContent = original
+        }, 2000)
+      })
+      refresh()
+    </script>
+  </body>
+</html>

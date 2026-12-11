@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import pg from 'pg'
 import { ZodError } from 'zod'
 import { id, fail, type Action, PublicError, pool, seal, origin, preview } from './core'
+import * as instagram from './instagram'
 import * as auth from './auth'
 import * as metrics from './metrics'
 import * as engine from './engine'
@@ -15,6 +16,7 @@ import * as integrations from './integrations'
 
 export const actions: Record<string, Action> = {
   ...auth.actions,
+  ...instagram.actions,
   ...metrics.actions,
   ...engine.actions,
   ...inbox.actions,
@@ -41,7 +43,7 @@ export async function buildAPI({ realtime = true } = {}) {
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
     })
-    const login = req.routeOptions.url === '/api/v1/auth/login'
+    const login = ['/api/v1/auth/login', '/api/v1/auth/accept'].includes(req.routeOptions.url || '')
     const ip = (process.env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.ip
     const key = String(ip) + (login ? 'login' : '')
     const total = (rates.get(key) || 0) + 1

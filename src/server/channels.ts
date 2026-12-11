@@ -2,6 +2,9 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import sanitizeHtml from 'sanitize-html'
 import { type Ctx, fail, origin, seal, tenant, unseal, hash } from './core'
+import { instagramHook, settings, sendInstagram, unified } from './instagram-meta'
+import { pool } from './core'
+import { prepareComment } from './instagram'
 import { authenticated } from './auth'
 import { safeFetch } from './safe'
 import { inbound } from './inbox'
@@ -70,6 +73,11 @@ export async function send(
     (identity.connection_id && identity.connection_id !== connection.id)
   )
     throw permanent('A matching live account is required')
+  if (connection.channel === 'instagram') {
+    if (connection.config?.unified) return sendInstagram(connection, identity, message)
+    if (unified() || process.env.INSTAGRAM_LIVE_SENDS === 'false')
+      throw permanent('Connect through Meta and enable Instagram sending first.')
+  }
   if (connection.config?.expiresAt && Date.parse(connection.config.expiresAt) <= Date.now())
     throw permanent('Credentials expired. Reconnect this account.')
   const k = credentials(connection)
@@ -247,7 +255,7 @@ async function processEvent(c: Ctx, row: any, e: NormalEvent) {
   }
 }
 
-export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
+export async function handleJob(c: Ctx, kind: string, b: any): Promise<void | Date> {
   if (kind === 'channels.expire') {
     await c.q('delete from channel_oauth where workspace_id=$1 and id=$2 and expires_at<=clock_timestamp()', [
       c.wid,
@@ -264,8 +272,14 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
   )
   if (!row) return
   if (row.status === 'error') throw new Error('Channel requires reconnection')
-  if (!c.demo && row.status === 'connected' && row.secret)
-    await processEvent(c, row, JSON.parse(unseal(row.payload)))
+  if (!c.demo && row.status === 'connected' && row.secret) {
+    const e: NormalEvent = JSON.parse(unseal(row.payload))
+    if (row.channel === 'instagram' && row.config.unified && e.kind === 'in' && e.type === 'comment') {
+      const decision = await prepareComment(c, row, e)
+      if (decision instanceof Date) return decision
+      if (decision) await processEvent(c, row, e)
+    } else await processEvent(c, row, e)
+  }
   await c.q("update channel_events set payload='',processed_at=now() where workspace_id=$1 and id=$2", [
     c.wid,
     b.eventId,
@@ -338,6 +352,53 @@ async function mediaBytes(c: Ctx, messageId: string) {
 }
 
 export function routes(app: FastifyInstance) {
+  app.get(instagramHook, async (req, reply) => {
+    const p = req.query as Record<string, string>
+    if (
+      p['hub.mode'] !== 'subscribe' ||
+      !equal(settings()?.INSTAGRAM_VERIFY_TOKEN, p['hub.verify_token']) ||
+      typeof p['hub.challenge'] !== 'string'
+    )
+      fail('Verification failed', 403)
+    return reply.type('text/plain').send(p['hub.challenge'])
+  })
+  app.post(instagramHook, { bodyLimit: 2 * 1024 * 1024 }, async (req) => {
+    const raw = (req as any).rawBody
+    const body = req.body as any
+    const appSecret = settings()?.INSTAGRAM_META_APP_SECRET
+    if (
+      !appSecret ||
+      !Buffer.isBuffer(raw) ||
+      !verifySignature('instagram', { appSecret }, raw, req.headers, instagramHook, body)
+    )
+      fail('Invalid webhook signature', 403)
+    if (
+      body?.object !== 'instagram' ||
+      !Array.isArray(body.entry) ||
+      !req.headers['content-type']?.startsWith('application/json')
+    )
+      fail('Invalid Instagram payload')
+    const accounts = [
+      ...new Set(body.entry.map((e: any) => String(e?.id)).filter((v: string) => /^\d{1,40}$/.test(v))),
+    ]
+    const { rows } = await pool.query('select * from instagram_routes where account=any($1::text[])', [
+      accounts,
+    ])
+    for (const route of rows)
+      await tenant(route.workspace_id, async (c) => {
+        const [n] = await c.q(
+          `select k.id,k.name from connections k join instagram_routes r on r.connection_id=k.id and r.workspace_id=k.workspace_id
+        where k.id=$1 and k.account=$2 and r.account=k.account and k.channel='instagram' and k.config->>'unified'='true' and k.status='connected'`,
+          [route.connection_id, route.account]
+        )
+        if (c.demo || !n) return
+        const events = normalize('instagram', route.account, {}, body).filter(
+          (e) => e.kind !== 'in' || !e.name || '@' + e.name.toLowerCase() !== n.name.toLowerCase()
+        )
+        await ingest(c, n.id, events)
+      })
+    return { ok: true }
+  })
   app.get('/api/v1/channels/oauth', async (req, reply) => {
     await authenticated(req, 'admin', (c) => callback(c, req.query))
     return reply

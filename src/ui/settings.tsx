@@ -148,6 +148,7 @@ function Team() {
     { data, error, reload } = useData('team/list'),
     { busy, submit } = useSubmit()
   const [edit, set] = useState<any>(null)
+  const [invite, setInvite] = useState('')
   const roles = user.role === 'owner' ? ['admin', 'editor', 'agent', 'viewer'] : ['editor', 'agent', 'viewer']
   return (
     <Block
@@ -175,24 +176,66 @@ function Team() {
       {workspace.demo ? (
         <p className="muted">Member changes are restricted in the sample workspace.</p>
       ) : (
-        <div>
-          <Button onClick={() => set({})}>
+        <div className="row">
+          {user.role === 'owner' && (
+            <Button onClick={() => set({ inviting: true })}>
+              <UserPlus size={16} />
+              Invite by link
+            </Button>
+          )}
+          <Button variant="outline" onClick={() => set({})}>
             <UserPlus size={16} />
             Add member
           </Button>
         </div>
       )}
+      {invite && (
+        <Modal open title="Share this private invitation" onClose={() => setInvite('')}>
+          <div className="stack">
+            <p>
+              Share this link privately with the invited person. It works once for the email address you
+              entered and expires in 24 hours. Creating a new link for the same email cancels this one.
+            </p>
+            <label className="field">
+              Invitation link
+              <input readOnly value={invite} onFocus={(e) => e.target.select()} />
+            </label>
+            <Button
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(invite)
+                  toast.success('Invitation copied')
+                } catch {
+                  toast.error('Select the link and copy it manually.')
+                }
+              }}
+            >
+              <Copy size={15} />
+              Copy link
+            </Button>
+          </div>
+        </Modal>
+      )}
       {edit && (
-        <Modal title={edit.id ? edit.name : 'Add member'} open onClose={() => set(null)}>
+        <Modal
+          title={edit.inviting ? 'Invite a new member' : edit.id ? edit.name : 'Add member'}
+          open
+          onClose={() => set(null)}
+        >
           <form
             className="stack"
             onSubmit={(e) => {
               const b = fields(e)
               if (!b.password) delete b.password
-              submit(edit.id ? 'team/change' : 'team/add', { id: edit.id, ...b }, () => {
-                set(null)
-                reload()
-              })
+              submit(
+                edit.inviting ? 'team/invite' : edit.id ? 'team/change' : 'team/add',
+                { id: edit.id, ...b },
+                (result) => {
+                  if (edit.inviting) setInvite(result.url)
+                  set(null)
+                  reload()
+                }
+              )
             }}
           >
             {!edit.id && (
@@ -205,14 +248,20 @@ function Team() {
                   Email
                   <input type="email" name="email" required />
                 </label>
-                <label className="field">
-                  Initial password
-                  <input name="password" type="password" minLength={12} autoComplete="new-password" />
-                </label>
-                <small className="muted">
-                  New accounts need at least 12 characters. Leave blank for an existing account. Share access
-                  through a secure channel.
-                </small>
+                {edit.inviting ? (
+                  <small className="muted">Your teammate will choose their password.</small>
+                ) : (
+                  <>
+                    <label className="field">
+                      Initial password
+                      <input name="password" type="password" minLength={12} autoComplete="new-password" />
+                    </label>
+                    <small className="muted">
+                      New accounts need at least 12 characters. Leave blank for an existing account. Share
+                      access through a secure channel.
+                    </small>
+                  </>
+                )}
               </>
             )}
             <label className="field">
@@ -229,7 +278,7 @@ function Team() {
             </label>
             <div className="row">
               <Button type="submit" disabled={busy}>
-                Save member
+                {edit.inviting ? 'Create invitation' : 'Save member'}
               </Button>
               {edit.id && (
                 <Button

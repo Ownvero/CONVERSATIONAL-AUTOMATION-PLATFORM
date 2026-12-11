@@ -1,4 +1,5 @@
 'use client'
+import { InstagramRule } from './instagram'
 import { SocialLinks, Videos, PublicFeed } from './social'
 import { useState, type FormEvent } from 'react'
 import {
@@ -35,6 +36,7 @@ import './channels.css'
 
 type Channel = Provider | 'webchat'
 type Account = {
+  unified?: boolean
   id: string
   channel: Channel
   account: string
@@ -55,6 +57,8 @@ type Choice = {
   accounts?: { name: string; account: string }[]
 }
 type Setup = {
+  unified: boolean
+  instagramReady: boolean
   managed: Partial<Record<Provider, boolean>>
   baseHook: string
   redirectUri: string
@@ -274,6 +278,39 @@ function ConnectForm({
       }
     })
   }
+  if (provider === 'instagram' && setup.unified)
+    return (
+      <form className="stack ch-form" onSubmit={submit}>
+        <div className="ch-sheet stack">
+          <h3>Connect an Instagram professional account</h3>
+          <p>
+            Sign in on Meta and choose the business and Instagram account you manage. Ownvero uses your
+            profile to identify the account, reads comments to match the keyword and uses messaging to send
+            the link and receive replies.
+          </p>
+          <p>
+            Grant basic Instagram access, comments and messages only. If you see ads or publishing
+            permissions, cancel and ask the owner to update the Meta configuration.
+          </p>
+        </div>
+        {!setup.instagramReady && (
+          <ErrorBox error="The installation owner needs to finish Meta setup and configure the HTTPS address." />
+        )}
+        <ErrorBox error={error} />
+        <Button type="submit" disabled={busy || !setup.instagramReady}>
+          Connect with Meta <ArrowUpRight size={16} />
+        </Button>
+        <p>
+          Use your Instagram or Facebook login on Meta’s website. Ownvero never asks for your Instagram
+          password.
+        </p>
+        <CopyValue label="OAuth redirect URI" value={setup.redirectUri} />
+        <CopyValue
+          label="Webhook callback URL"
+          value={new URL(setup.redirectUri).origin + '/api/v1/instagram/webhook'}
+        />
+      </form>
+    )
   return (
     <form className="stack ch-form" onSubmit={submit} autoComplete="off">
       <div className="ch-callout">
@@ -675,7 +712,11 @@ function AccountPanel({
           </dl>
         )}
       </div>
-      <p className="muted">{channels[provider].limits}</p>
+      {account.unified && edit ? (
+        <InstagramRule connectionId={account.id} reconnect={() => open('connect', account.id)} />
+      ) : (
+        <p className="muted">{channels[provider].limits}</p>
+      )}
       {publicFeed && edit && account.status === 'connected' && (
         <PublicFeed id={account.id} network={channels[provider].name} />
       )}
@@ -702,7 +743,8 @@ function AccountPanel({
                     Check access
                   </Button>
                 )}
-                {(provider === 'instagram' || (provider === 'tiktok' && !!account.expires_at)) && (
+                {((provider === 'instagram' && !account.unified) ||
+                  (provider === 'tiktok' && !!account.expires_at)) && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -713,7 +755,7 @@ function AccountPanel({
                     Refresh token
                   </Button>
                 )}
-                {['messenger', 'instagram'].includes(provider) && (
+                {!account.unified && ['messenger', 'instagram'].includes(provider) && (
                   <Button size="sm" variant="outline" onClick={() => open('starters', account.id)}>
                     Conversation starters
                   </Button>
@@ -722,12 +764,26 @@ function AccountPanel({
               {!publicFeed && (
                 <CopyValue
                   label="Webhook callback URL"
-                  value={setup.baseHook + (meta ? 'meta' : provider === 'email' ? 'email' : account.id)}
+                  value={
+                    account.unified
+                      ? new URL(setup.redirectUri).origin + '/api/v1/instagram/webhook'
+                      : setup.baseHook + (meta ? 'meta' : provider === 'email' ? 'email' : account.id)
+                  }
                 />
               )}
               <p className="ch-callout">
-                {tips[provider]}{' '}
-                <a href={channels[provider].docs} rel="noreferrer" target="_blank">
+                {account.unified
+                  ? 'Subscribe to comments and messages in the Meta App Dashboard. This account is registered during login.'
+                  : tips[provider]}{' '}
+                <a
+                  href={
+                    account.unified
+                      ? 'https://developers.facebook.com/documentation/instagram-platform/webhooks/setup'
+                      : channels[provider].docs
+                  }
+                  rel="noreferrer"
+                  target="_blank"
+                >
                   Provider guide <ExternalLink size={12} />
                 </a>
               </p>
@@ -771,7 +827,7 @@ function AccountPanel({
           ) : (
             <div className="ch-bottom ch-divider">
               <Button size="sm" variant="outline" onClick={() => open('connect', account.id)}>
-                {live ? 'Replace credentials' : 'Reconnect'}
+                {account.unified ? 'Reconnect with Meta' : live ? 'Replace credentials' : 'Reconnect'}
               </Button>
               {live && (
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDisconnect(true)}>
@@ -926,7 +982,10 @@ export function Channels() {
                   </div>
                   <div className="ch-card-footer">
                     <span title={live.map((a) => a.name).join(', ')}>
-                      {live.length > 1 ? live.length + ' accounts' : live[0]?.name || data.product}
+                      {live.length > 1
+                        ? live.length + ' accounts'
+                        : live[0]?.name ||
+                          (key === 'instagram' && setup.data?.unified ? 'Meta Unified Login' : data.product)}
                     </span>
                     <Button
                       aria-label={button + ' · ' + data.name}

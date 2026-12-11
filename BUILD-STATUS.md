@@ -1,5 +1,11 @@
 # Build status
 
+## Instagram pilot update
+
+A [separate installer](docs/instagram-live.md) provides empty local and HTTPS server setups. The private app and worker used a dedicated PostgreSQL cluster with demo mode off. Sign-in survived database and service restarts. A signed comment reached the activity log and Inbox in a Chromium test with mocked Meta requests. No live Instagram connection or delivery was verified. This update supersedes older Instagram and hosted Inbox status below.
+
+---
+
 **11 December 2026 · 1.0.0-dev.1 · Staging evaluation only**
 
 The authorized destination is [kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM](https://github.com/kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM) on `main`. The initial checkout and remote were empty. The initial comparison and architecture plan preceded code. The application is an independent implementation.

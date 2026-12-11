@@ -1,5 +1,11 @@
 # Feature parity and release gates
 
+## Instagram pilot update
+
+The dedicated Unified Login path supports one active keyword rule per account, a link in the first private reply, optional public acknowledgement, recipient-block fallback, test audience restriction and attempt history. It handles post and reel comments. Live broadcasts are excluded. The live Meta acceptance gate remains open. See the [operator guide](docs/instagram-live.md).
+
+---
+
 Initial comparison before implementation. Source links and licensing are in [Research](docs/RESEARCH.md). Rows specify acceptance criteria, not completed features. Final results follow below.
 
 | Product area | Reference capability or requested extension | Required evidence |

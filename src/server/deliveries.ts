@@ -1,4 +1,5 @@
 import { type Ctx, fail, tenant, hash } from './core'
+import * as instagram from './instagram'
 import { allowed } from '../shared/policy'
 import { freshMedia } from './inbox-files'
 type Outgoing = {
@@ -83,6 +84,16 @@ function deny(row: any) {
     meta: m.meta,
   })
 }
+function isUnified(row: any) {
+  return row.i.channel === 'instagram' && row.n?.config?.unified === true
+}
+function kindOf(m: any) {
+  return m.meta.commentId ? 'private' : 'message'
+}
+async function block(c: Ctx, row: any, status: string, detail: string) {
+  if (isUnified(row)) await instagram.record(c, row.n, row.m, kindOf(row.m), status, detail)
+  await settle(c, row.m, status, detail)
+}
 async function slot(c: Ctx, key: string, ms: number) {
   const ok = await c.q(
     `insert into rate_slots(key,next_at) values($1,clock_timestamp()+$2::int * interval '1 millisecond')
@@ -103,10 +114,10 @@ export async function dispatch(
     if (!row) return
     const { m, i, n } = row
     if (m.status === 'sending')
-      return settle(c, m, 'uncertain', 'Delivery was interrupted. Check the provider before reconciling.')
+      return block(c, row, 'uncertain', 'Delivery was interrupted. Check the provider before reconciling.')
     if (m.status !== 'queued') return
-    const reason = deny(row)
-    if (reason) return settle(c, m, 'blocked', reason)
+    const reason = deny(row) || (isUnified(row) && (await instagram.guard(c, n, m)))
+    if (reason) return block(c, row, 'blocked', reason)
     if (row.run === 'paused' || row.flow === 'paused') return new Date(Date.now() + 30000)
     if (m.campaign_id) {
       const defer = await slot(c, 'campaign:' + m.campaign_id, Math.ceil(60000 / row.rate))
@@ -127,7 +138,7 @@ export async function dispatch(
         [n.id, hash(String(m.meta.commentId)), mid]
       )
       if (record.message_id !== mid)
-        return settle(c, m, 'blocked', 'A private reply already exists for this comment.')
+        return block(c, row, 'blocked', 'A private reply already exists for this comment.')
     }
     if (m.meta.template) {
       const [tpl] = await c.q(
@@ -139,6 +150,7 @@ export async function dispatch(
       await c.q('update messages set body=$2 where id=$1', [mid, tpl.body])
     }
     if (c.demo || i.channel === 'webchat') return settle(c, m, c.demo ? 'demo' : 'sent')
+    if (isUnified(row)) await instagram.activity(c, n.id, m, kindOf(m), 'sending')
     await c.q("update messages set status='sending' where id=$1", [mid])
     return true
   })
@@ -147,9 +159,9 @@ export async function dispatch(
     const row = await load(c, mid)
     if (!row || row.m.status !== 'sending') return
     const { m, i, n } = row
-    const reason = deny(row)
+    const reason = deny(row) || (isUnified(row) && (await instagram.guard(c, n, m)))
     if (reason || row.run === 'paused' || row.flow === 'paused') {
-      await settle(c, m, 'blocked', reason || 'Paused')
+      await block(c, row, 'blocked', reason || 'Paused')
       return
     }
     try {
@@ -157,7 +169,21 @@ export async function dispatch(
       const send = provider || (await import('./channels')).send
       const { providerId } = await send(c, n, i, m)
       await settle(c, m, 'sent', '', providerId)
+      if (isUnified(row)) {
+        await instagram.record(c, n, m, kindOf(m), 'sent', '', undefined, providerId)
+        await instagram.queuePublic(c, m, 'public')
+      }
     } catch (e: any) {
+      if (isUnified(row)) {
+        const { retryAt, error } = await instagram.onError(c, n, m, kindOf(m), e)
+        if (retryAt) {
+          await c.q("update messages set status='queued' where id=$1", [mid])
+          return retryAt
+        }
+        await settle(c, m, error.outcome === 'uncertain' ? 'uncertain' : 'failed', error.message)
+        if (error.outcome === 'blocked') await instagram.queuePublic(c, m, 'fallback')
+        return
+      }
       if (e.retry && attempt < 5) {
         await c.q("update messages set status='queued' where id=$1", [mid])
         return 'retry' as const
@@ -167,7 +193,54 @@ export async function dispatch(
       else await settle(c, m, 'uncertain', 'Provider outcome unknown. Confirm delivery with the provider.')
     }
   }).then((result) => {
+    if (result instanceof Date) return result
     if (result === 'retry') throw Error('Retry delivery')
     return undefined
   })
+}
+
+// Commit the public reply reservation independently. If a worker is lost
+// after POST, a new lease marks the outcome unknown instead of posting twice.
+export async function dispatchPublic(wid: string, mid: string): Promise<Date | undefined> {
+  async function change(c: Ctx, status: string) {
+    await c.q('update instagram_public set status=$2 where message_id=$1', [mid, status])
+  }
+  async function stage(c: Ctx, send: boolean) {
+    const [job] = await c.q('select * from instagram_public where message_id=$1 for update', [mid])
+    if (!job || !['queued', 'sending'].includes(job.status) || c.demo) return
+    const row = await load(c, mid)
+    if (!row || !isUnified(row)) return
+    const { m, n } = row
+    const kind = job.kind
+    if (!send && job.status === 'sending') {
+      await instagram.record(c, n, m, kind, 'uncertain', 'Interrupted during public reply. Check Instagram.')
+      return change(c, 'uncertain')
+    }
+    const reason = deny(row) || (await instagram.guard(c, n, m))
+    if (reason) {
+      await instagram.record(c, n, m, kind, 'blocked', reason)
+      return change(c, 'blocked')
+    }
+    if (!send) {
+      const pause = await slot(c, instagram.channelKey(n), 200)
+      if (pause) return pause
+      await change(c, 'sending')
+      await instagram.activity(c, n.id, m, kind, 'sending')
+      return true
+    }
+    if (job.status !== 'sending') return
+    try {
+      const replyId = await instagram.postPublic(n, m, kind)
+      await instagram.record(c, n, m, kind, 'sent', '', undefined, replyId)
+      await change(c, 'sent')
+    } catch (e) {
+      const { retryAt, error } = await instagram.onError(c, n, m, kind, e)
+      await change(c, retryAt ? 'queued' : error.outcome)
+      return retryAt
+    }
+  }
+  const reserved = await tenant(wid, (c) => stage(c, false))
+  if (reserved !== true) return reserved || undefined
+  const outcome = await tenant(wid, (c) => stage(c, true))
+  return outcome instanceof Date ? outcome : undefined
 }

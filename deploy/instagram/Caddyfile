@@ -1,0 +1,7 @@
+{$SITE_HOST} {
+  # No access log. OAuth codes and webhook challenges can appear in URLs.
+  reverse_proxy web:3000 {
+    header_up X-Real-IP {remote_host}
+    flush_interval -1
+  }
+}

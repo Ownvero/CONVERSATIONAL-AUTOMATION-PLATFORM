@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 [[ "$2" =~ ^restore_[a-z0-9_]{1,48}$ ]] || { echo 'Invalid restore database name' >&2; exit 1; }
 sha256sum --check "$1.sha256"
 db=(docker compose exec -T db)
+if [ "${OWNVERO_INSTAGRAM:-}" = 1 ]; then db=(sh deploy/instagram/compose.sh exec -T db); fi
 "${db[@]}" createdb -U ownvero "$2"
 gpg --batch --decrypt --pinentry-mode loopback --passphrase-file "$OWNVERO_BACKUP_KEY_FILE" "$1" | "${db[@]}" pg_restore --exit-on-error --single-transaction -U ownvero -d "$2"
 "${db[@]}" psql -U ownvero -d "$2" -v ON_ERROR_STOP=1 -c 'select (select count(*) from migrations) migrations, (select count(*) from contacts) contacts, (select count(*) from messages) messages;'
