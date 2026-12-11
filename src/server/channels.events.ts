@@ -23,6 +23,20 @@ export function verifySignature(
   now = Date.now()
 ) {
   try {
+    if (channel === 'youtube' || channel === 'bluesky') return false
+    if (channel === 'line')
+      return (
+        !!keys.appSecret &&
+        equal(headers['x-line-signature'], createHmac('sha256', keys.appSecret).update(raw).digest('base64'))
+      )
+    if (channel === 'viber')
+      return (
+        !!keys.token &&
+        equal(
+          headers['x-viber-content-signature'],
+          createHmac('sha256', keys.token).update(raw).digest('hex')
+        )
+      )
     if (channel === 'telegram') return equal(headers['x-telegram-bot-api-secret-token'], keys.webhookSecret)
     if (channel === 'email') {
       if (!keys.webhookSecret) return false
@@ -97,7 +111,8 @@ type Status = {
   status: string
 }
 type Developer = { kind: 'app'; eventId: string; revoked: boolean }
-export type NormalEvent = Incoming | Receipt | Status | Developer
+export type NormalEvent =
+  Incoming | Receipt | Status | Developer | { kind: 'unfollow'; address: string; eventId: string }
 
 function time(raw: any) {
   const n = Number(raw)
@@ -148,9 +163,65 @@ function receipt(providerId: string, raw: string): Receipt[] {
 }
 export function normalize(channel: Provider, account: string, keys: Keys, b: any): NormalEvent[] {
   const events: NormalEvent[] = []
-  if (!b || typeof b !== 'object') return events
+  if (!b || typeof b !== 'object' || channel === 'youtube' || channel === 'bluesky') return events
+  if (channel === 'line') {
+    if (b.destination !== account) return events
+    for (const e of list(b.events)) {
+      const address = e.source?.userId,
+        eventId = e.webhookEventId,
+        at = time(e.timestamp)
+      if (
+        e.source?.type !== 'user' ||
+        !/^U[0-9a-f]{32}$/i.test(address) ||
+        !eventId ||
+        !at ||
+        e.mode !== 'active'
+      )
+        continue
+      if (e.type === 'unfollow') events.push({ kind: 'unfollow', address, eventId })
+      if (e.type === 'postback' && e.postback?.data)
+        events.push({ kind: 'in', address, eventId, at, text: e.postback.data, meta: { action: 'postback' } })
+      const m = e.message
+      if (e.type !== 'message' || !m?.id) continue
+      const media =
+        ['image', 'audio', 'video', 'file'].includes(m.type) && m.contentProvider?.type !== 'external'
+          ? readMedia({ type: m.type, file_name: m.fileName }, m.id)
+          : undefined
+      const text = m.type === 'text' ? m.text : media ? '' : '[' + m.type + ']'
+      if (text || media) events.push({ kind: 'in', address, eventId, at, text, media })
+    }
+    return events
+  }
+  if (channel === 'viber') {
+    const eventId = String(b.message_token || ''),
+      at = time(b.timestamp)
+    if (!/^\d{1,30}$/.test(eventId) || !at) return events
+    if (b.event === 'unsubscribed' && b.user_id) return [{ kind: 'unfollow', address: b.user_id, eventId }]
+    if (['delivered', 'seen', 'failed'].includes(b.event))
+      return receipt(eventId, b.event === 'seen' ? 'read' : b.event)
+    if (b.event === 'message' && b.sender?.id && b.message?.type) {
+      const m = b.message
+      const media = m.media
+        ? readMedia({ url: m.media, type: m.type === 'picture' ? 'image' : m.type, file_name: m.file_name })
+        : undefined
+      events.push({
+        kind: 'in',
+        address: b.sender.id,
+        eventId,
+        at,
+        name: b.sender.name,
+        text: m.text || (media ? '' : '[' + m.type + ']'),
+        media,
+      })
+    }
+    return events
+  }
   if (channel === 'tiktok') {
-    if (b.client_key === account && typeof b.event === 'string')
+    if (
+      b.client_key === (keys.clientKey || account) &&
+      (!keys.clientKey || b.user_openid === account) &&
+      typeof b.event === 'string'
+    )
       events.push({
         kind: 'app',
         eventId: digest(JSON.stringify(b)),
@@ -281,6 +352,37 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
   if (b.object !== (channel === 'instagram' ? 'instagram' : 'page')) return events
   for (const entry of list(b.entry)) {
     if (String(entry.id) !== account) continue
+    if (channel === 'messenger') {
+      for (const change of list(entry.changes)) {
+        const v = change?.value
+        if (
+          change?.field !== 'feed' ||
+          v?.item !== 'comment' ||
+          v.verb !== 'add' ||
+          !/^\d{1,40}(?:_\d{1,40})?$/.test(v.comment_id) ||
+          !/^\d{1,40}$/.test(v.from?.id) ||
+          String(v.from.id) === account ||
+          v.from.type === 'page' ||
+          v.is_hidden ||
+          typeof v.message !== 'string' ||
+          !v.message.trim()
+        )
+          continue
+        // A delayed feed delivery cannot extend the private reply window.
+        const at = time(v.created_time)
+        if (!at) continue
+        events.push({
+          kind: 'in',
+          type: 'comment',
+          eventId: 'comment/' + v.comment_id,
+          address: String(v.from.id),
+          name: v.from.name,
+          text: v.message,
+          at,
+          meta: { commentId: String(v.comment_id), commentAt: at, source: v.post_id, mediaId: v.post_id },
+        })
+      }
+    }
     if (channel === 'instagram')
       for (const change of list(entry.changes)) {
         const v = change.value

@@ -108,7 +108,11 @@ async function connections(c: Ctx, scope: Target) {
     )
   return c.q(
     "select * from connections where workspace_id=$1 and id=$2 and channel=any($3::text[]) and status='connected' and secret<>''",
-    [c.wid, scope.id, providers.filter((v) => !metaProviders.includes(v) && v !== 'email')]
+    [
+      c.wid,
+      scope.id,
+      providers.filter((v) => !metaProviders.includes(v) && !['email', 'youtube', 'bluesky'].includes(v)),
+    ]
   )
 }
 
@@ -189,6 +193,29 @@ async function processReceipt(
 
 async function processEvent(c: Ctx, row: any, e: NormalEvent) {
   const k = credentials(row)
+  if (e.kind === 'unfollow') {
+    // Use the inbox lock so an out-of-order unsubscribe survives even the first contact insert.
+    await c.q('select pg_advisory_xact_lock(hashtextextended($1,0))', [
+      JSON.stringify([c.wid, row.id, row.channel, e.address]),
+    ])
+    const result = await c.q(
+      "update identities set consent='revoked',last_inbound=null where workspace_id=$1 and connection_id=$2 and address=$3 returning contact_id,id",
+      [c.wid, row.id, e.address]
+    )
+    if (!result.length)
+      await c.q(
+        'insert into crm_suppressions(workspace_id,fingerprint,global_opt_out) values($1,crm_fingerprint($1,$2,$3),false) on conflict do nothing',
+        [c.wid, row.channel, e.address]
+      )
+    for (const i of result) {
+      await c.q("insert into consents(contact_id,identity_id,status,source) values($1,$2,'revoked',$3)", [
+        i.contact_id,
+        i.id,
+        row.channel + ' unsubscribe',
+      ])
+      await c.emit('contact.changed', { contactId: i.contact_id })
+    }
+  }
   if (e.kind === 'receipt')
     await processReceipt(c, row.id, e, Date.now() - new Date(row.received_at).getTime())
   if (e.kind === 'in') {
@@ -212,10 +239,10 @@ async function processEvent(c: Ctx, row: any, e: NormalEvent) {
   }
   if (e.kind === 'app') {
     if (e.revoked)
-      await c.q("update connections set status='error',updated_at=now() where workspace_id=$1 and id=$2", [
-        c.wid,
-        row.id,
-      ])
+      await c.q(
+        "update connections set secret='',config='{}',status='disconnected',updated_at=now() where workspace_id=$1 and id=$2",
+        [c.wid, row.id]
+      )
     await c.emit('channel.webhook', { connectionId: row.id, revoked: e.revoked })
   }
 }
@@ -268,6 +295,10 @@ async function mediaBytes(c: Ctx, messageId: string) {
     const file = await callProvider({ url: fb + '/' + mediaId + '?phone_number_id=' + row.account, headers })
     if (new URL(file.url).hostname !== 'lookaside.fbsbx.com') fail('Unexpected media host', 502)
     url = file.url
+  }
+  if (row.channel === 'line' && plainId.test(mediaId)) {
+    url = 'https://api-data.line.me/v2/bot/message/' + mediaId + '/content'
+    headers = bearer(k.token)
   }
   if (row.channel === 'telegram' && plainId.test(mediaId)) {
     const file = await callProvider({ url: telegram + k.token + '/getFile?file_id=' + mediaId })

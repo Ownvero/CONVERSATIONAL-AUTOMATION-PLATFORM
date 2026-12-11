@@ -368,13 +368,14 @@ function Shell({
             <X size={20} />
           </button>
         </div>
-        <button
-          className="workspace-select"
-          onClick={() => setModal('workspace')}
-          aria-label={workspace.name.charAt(0).toUpperCase() + ' ' + workspace.name + ' · Switch workspace'}
-        >
-          <span className="ws-logo">{workspace.name.charAt(0).toUpperCase()}</span>
-          <span>{workspace.name}</span>
+        <button className="workspace-select" onClick={() => setModal('workspace')} title="Switch workspace">
+          <span aria-hidden="true" className="ws-logo">
+            {workspace.name.charAt(0).toUpperCase()}
+          </span>
+          <span>
+            {workspace.name}
+            <span className="sr-only"> · Switch workspace</span>
+          </span>
           <ChevronsUpDown size={15} />
         </button>
         <nav aria-label="Workspace">

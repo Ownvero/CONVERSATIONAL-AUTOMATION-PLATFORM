@@ -1,4 +1,16 @@
-export const providers = ['instagram', 'messenger', 'whatsapp', 'telegram', 'email', 'sms', 'tiktok'] as const
+export const providers = [
+  'instagram',
+  'messenger',
+  'whatsapp',
+  'telegram',
+  'email',
+  'sms',
+  'tiktok',
+  'line',
+  'viber',
+  'youtube',
+  'bluesky',
+] as const
 export type Provider = (typeof providers)[number]
 export const metaProviders: readonly string[] = ['instagram', 'messenger', 'whatsapp']
 export const channels: Record<
@@ -24,12 +36,13 @@ export const channels: Record<
     docs: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/',
   },
   messenger: {
-    name: 'Messenger',
+    name: 'Facebook Messenger',
     product: 'Facebook Pages',
-    summary: 'Answer Page messages and respond to conversation starters.',
-    inbound: 'Messages, referrals, postbacks, delivery and read receipts',
-    outbound: 'Text, media, buttons, quick replies, carousel',
-    limits: 'Page permissions and an open 24-hour messaging window are required.',
+    summary: 'Turn Page comments into private replies and answer Messenger chats.',
+    inbound: 'Page comments, messages, referrals, postbacks, delivery and read receipts',
+    outbound: 'Text, private reply, media, buttons, quick replies, carousel',
+    limits:
+      'Page permissions required. One private text reply within 7 days of a comment. Wait for a reply before continuing in the 24-hour window.',
     docs: 'https://developers.facebook.com/docs/messenger-platform/',
   },
   whatsapp: {
@@ -70,15 +83,55 @@ export const channels: Record<
     limits: 'Confirm regional registration and opt-in requirements. MMS depends on carrier and destination.',
     docs: 'https://www.twilio.com/docs/messaging',
   },
+  youtube: {
+    name: 'YouTube',
+    product: 'Data API v3',
+    summary: 'Review video comments and open a thread on YouTube.',
+    inbound: 'Public top-level video comments on demand',
+    outbound: 'Open the original public thread to reply on YouTube',
+    limits:
+      'Read-only. Use a channel ID and a restricted YouTube Data API key. No DMs, community posts or automatic public replies.',
+    docs: 'https://developers.google.com/youtube/v3/docs/commentThreads/list',
+  },
+  bluesky: {
+    name: 'Bluesky',
+    product: 'Public AppView',
+    summary: 'Review recent public posts, likes and replies in one place.',
+    inbound: 'Public author posts and engagement on demand',
+    outbound: 'Open the original post to reply on Bluesky',
+    limits:
+      'Read-only. Enter a public handle without @. Reposts, labelled content, DMs and automatic replies are excluded.',
+    docs: 'https://docs.bsky.app/docs/api/app-bsky-feed-get-author-feed',
+  },
+  line: {
+    name: 'LINE',
+    product: 'Messaging API',
+    summary: 'Answer one-to-one chats and offer quick replies.',
+    inbound: 'Private messages, files, postbacks and unfollow events',
+    outbound: 'Text and quick replies',
+    limits:
+      'LINE Official Account required. Replies are limited here to 24 hours after a user message. No group chats or broadcasts.',
+    docs: 'https://developers.line.biz/en/reference/messaging-api/',
+  },
+  viber: {
+    name: 'Viber',
+    product: 'Bot API',
+    summary: 'Help subscribers and track delivery and read receipts.',
+    inbound: 'Bot messages, media links, unsubscribe, delivery and seen events',
+    outbound: 'Text',
+    limits:
+      'Active Viber bot required. Replies are limited here to 24 hours after a user message. No broadcasts or welcome messages.',
+    docs: 'https://developers.viber.com/docs/api/rest-bot-api/',
+  },
   tiktok: {
     name: 'TikTok',
-    product: 'Developer webhooks',
-    summary: 'Monitor signed app events. Business messaging is unavailable.',
-    inbound: 'Signed developer event count and authorization removal only',
+    product: 'Display API',
+    summary: 'Review videos and engagement, then track leads from your bio.',
+    inbound: 'Authorized profile, public videos, engagement and signed app events',
     outbound: 'Unavailable',
     limits:
       'The business messaging contract and partner access are unverified. Direct messages, campaigns and automations are disabled.',
-    docs: 'https://developers.tiktok.com/doc/webhooks-verification',
+    docs: 'https://developers.tiktok.com/doc/login-kit-web/',
   },
 }
 export const accountLabels: Record<Provider, string> = {
@@ -88,12 +141,19 @@ export const accountLabels: Record<Provider, string> = {
   telegram: 'Bot ID',
   email: 'Sending and receiving address',
   sms: 'Twilio number in E.164 format',
+  youtube: 'YouTube channel ID (starts with UC)',
+  bluesky: 'Bluesky handle',
+  line: 'Bot user ID (U followed by 32 hexadecimal characters)',
+  viber: 'Bot ID (pa: followed by digits)',
   tiktok: 'Client key',
 }
 export const tokenLabels: Partial<Record<Provider, string>> = {
   instagram: 'Instagram user access token',
   messenger: 'Page access token',
   whatsapp: 'System user access token',
+  youtube: 'YouTube Data API key',
+  line: 'Channel access token',
+  viber: 'Bot authentication token',
   telegram: 'Bot token',
   email: 'Resend API key',
   sms: 'Twilio auth token',

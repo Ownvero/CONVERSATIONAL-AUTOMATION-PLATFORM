@@ -425,8 +425,12 @@ async function message(c: Ctx, r: Run, n: Block) {
   }
   const privateReply = r.event.type === 'comment' && !r.event.replied
   if (privateReply) {
-    if (r.event.privateSent || !r.event.meta?.commentId || identity.channel !== 'instagram')
-      throw new Fault('policy', 'A valid, unused Instagram comment is required')
+    if (
+      r.event.privateSent ||
+      !r.event.meta?.commentId ||
+      !['instagram', 'messenger'].includes(identity.channel)
+    )
+      throw new Fault('policy', 'A valid, unused Instagram or Facebook comment is required')
     meta.commentId = r.event.meta.commentId
     meta.commentAt = r.event.meta.commentAt
     meta.live = !!r.event.meta.live

@@ -85,6 +85,36 @@ export const templates: AutomationTemplate[] = [
     ),
   },
   {
+    id: 'facebook-page',
+    name: 'Facebook comment to lead',
+    category: 'Agencies',
+    description:
+      'Respond to QUOTE on a Page post, ask for project details in Messenger and tag people who reply.',
+    graph: build(
+      [
+        'start',
+        'trigger',
+        { event: 'comment', channel: 'messenger', keyword: 'QUOTE', match: 'contains' },
+        0,
+        0,
+        'ask',
+      ],
+      [
+        'ask',
+        'message',
+        { text: 'Thanks for asking for a quote. What would you like help with?' },
+        1,
+        0,
+        'wait',
+      ],
+      ['wait', 'wait', { variable: 'project', seconds: 86400 }, 2, 0, { reply: 'save', timeout: 'end' }],
+      ['end', 'end', { label: 'No response' }, 3, 0.5],
+      ['save', 'update', { field: 'fields.project', value: '{{project}}' }, 3, -0.5, 'tag'],
+      ['tag', 'tag', { tag: 'Quote requested' }, 4, -0.5, 'confirm'],
+      ['confirm', 'message', { text: 'Thank you! We’ve saved your project details for our team.' }, 5, -0.5]
+    ),
+  },
+  {
     id: 'concierge',
     name: 'Support concierge',
     category: 'Services',

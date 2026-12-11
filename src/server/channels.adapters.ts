@@ -4,7 +4,11 @@ import type { Provider } from '../shared/channels'
 import { safeFetch, secureURL } from './safe'
 
 export type Keys = {
+  did?: string
+  senderName?: string
   token?: string
+  clientKey?: string
+  refreshToken?: string
   appSecret?: string
   verifyToken?: string
   webhookSecret?: string
@@ -24,6 +28,13 @@ export const fb = 'https://graph.facebook.com/v23.0'
 export const ig = 'https://graph.instagram.com/v23.0'
 export const resend = 'https://api.resend.com'
 export const twilio = 'https://api.twilio.com/2010-04-01/Accounts'
+export const line = 'https://api.line.me/v2/bot'
+export const viber = 'https://chatapi.viber.com/pa'
+export const viberHeaders = (k: Keys) => ({ 'X-Viber-Auth-Token': k.token! })
+// JSON message tokens from Viber can exceed Number.MAX_SAFE_INTEGER.
+export function preserveToken(key: string, value: any, context?: { source?: string }) {
+  return key === 'message_token' && typeof value === 'number' ? context?.source : value
+}
 export const telegram = 'https://api.telegram.org/bot'
 export const graph = (channel: string) => (channel === 'instagram' ? ig : fb)
 export const bearer = (token?: string) => ({ Authorization: 'Bearer ' + token })
@@ -80,13 +91,23 @@ export async function callProvider(
     throw sending
       ? new Error('Provider outcome unknown (HTTP ' + status + ')')
       : retry('Provider unavailable (HTTP ' + status + ')')
+  if (!body && request.url === 'https://open.tiktokapis.com/v2/oauth/revoke/') return {}
   let result
   try {
-    result = JSON.parse(body)
+    result = JSON.parse(body, preserveToken)
   } catch {
     throw sending ? new Error('Unrecognized delivery response') : retry('Invalid provider response')
   }
-  if (result?.ok === false || result?.error) throw permanent('Provider declined the request')
+  if (request.url.startsWith(viber + '/') && result.status !== 0) {
+    if (result.status === 12) throw retry('Viber rate limit reached')
+    throw permanent('Viber declined the request')
+  }
+  if (
+    result?.ok === false ||
+    (result?.error &&
+      !(request.url.startsWith('https://open.tiktokapis.com/v2/') && result.error.code === 'ok'))
+  )
+    throw permanent('Provider declined the request')
   return result
 }
 
@@ -137,7 +158,11 @@ const textLimits = {
   telegram: 4096,
   email: 100000,
   sms: 1600,
+  youtube: 0,
+  bluesky: 0,
   tiktok: 0,
+  line: 5000,
+  viber: 7000,
 }
 
 export function buildRequest(
@@ -156,6 +181,7 @@ export function buildRequest(
   const cards = meta.carousel?.length ? carousel.parse(meta.carousel) : undefined
   const waTemplate = meta.template ? template.parse(meta.template) : undefined
   const labels = buttons || replies
+  if (channel === 'youtube' || channel === 'bluesky') throw permanent('This public feed is read-only')
   if (channel === 'tiktok') throw permanent('TikTok business messaging is unavailable')
   if (
     typeof text !== 'string' ||
@@ -174,9 +200,49 @@ export function buildRequest(
     throw permanent('Unsupported message format for this channel')
   if (
     meta.commentId &&
-    (channel !== 'instagram' || cards || labels || media || !/^\d+$/.test(meta.commentId))
+    (!['instagram', 'messenger'].includes(channel) ||
+      cards ||
+      labels ||
+      media ||
+      !(channel === 'messenger' ? /^\d{1,40}(?:_\d{1,40})?$/ : /^\d+$/).test(meta.commentId))
   )
     throw permanent('A private comment reply must contain only text')
+  if (channel === 'line') {
+    if (media || buttons || !/^U[0-9a-f]{32}$/i.test(address))
+      throw permanent('Use text or quick replies for a LINE user')
+    return jsonPost(
+      line + '/message/push',
+      {
+        to: address,
+        messages: [
+          {
+            type: 'text',
+            text,
+            quickReply: replies
+              ? {
+                  items: replies.map((label) => ({
+                    type: 'action',
+                    action: { type: 'message', label, text: label },
+                  })),
+                }
+              : undefined,
+          },
+        ],
+      },
+      { ...bearer(keys.token), 'X-Line-Retry-Key': z.uuid().parse(message.id) }
+    )
+  }
+  if (channel === 'viber') {
+    if (media || labels || !/^[\w+\/=-]{3,128}$/.test(address) || !keys.senderName)
+      throw permanent('Use text for a Viber subscriber')
+    const result = jsonPost(
+      viber + '/send_message',
+      { receiver: address, type: 'text', text, sender: { name: keys.senderName } },
+      viberHeaders(keys)
+    )
+    if (Buffer.byteLength(result.body!) > 30000) throw permanent('Shorten the Viber message')
+    return result
+  }
   if (channel === 'email') {
     z.email().parse(address)
     const headers: Record<string, string> = {}
@@ -314,22 +380,30 @@ export function buildRequest(
     }
   return jsonPost(
     endpoint,
-    { recipient, message: content, ...(channel === 'messenger' ? { messaging_type: 'RESPONSE' } : {}) },
+    {
+      recipient,
+      message: content,
+      ...(channel === 'messenger' && !meta.commentId ? { messaging_type: 'RESPONSE' } : {}),
+    },
     bearer(keys.token)
   )
 }
 
 export function deliveryId(channel: Provider, result: any) {
   const value =
-    channel === 'telegram'
-      ? result?.result?.message_id
-      : channel === 'whatsapp'
-        ? result?.messages?.[0]?.id
-        : channel === 'email'
-          ? result?.id
-          : channel === 'sms'
-            ? result?.sid
-            : result?.message_id
+    channel === 'line'
+      ? result?.sentMessages?.[0]?.id
+      : channel === 'viber'
+        ? result?.message_token
+        : channel === 'telegram'
+          ? result?.result?.message_id
+          : channel === 'whatsapp'
+            ? result?.messages?.[0]?.id
+            : channel === 'email'
+              ? result?.id
+              : channel === 'sms'
+                ? result?.sid
+                : result?.message_id
   if (!value || !['string', 'number'].includes(typeof value))
     throw new Error('Provider did not return a delivery identifier')
   return String(value)

@@ -1,8 +1,21 @@
+import {
+  clientKey,
+  openId,
+  tikTokGrant,
+  tikTokLogin,
+  tikTokName,
+  tikTokVideos,
+  revokeTikTok,
+} from './channels.tiktok'
+import { youtubeId, blueskyHandle, publicProfile, readPublicFeed } from './channels.public'
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { type Action, type Ctx, fail, seal, unseal, origin, hash, id } from './core'
 import {
   type Keys,
+  line,
+  viber,
+  viberHeaders,
   fb,
   ig,
   graph,
@@ -35,6 +48,21 @@ const name = z.string().trim().min(1).max(100)
 const publicInput = { name }
 const meta = { ...publicInput, account: numeric, token: credential, appSecret: credential, verifyToken }
 export const directInput = z.discriminatedUnion('channel', [
+  z.object({
+    ...publicInput,
+    channel: z.literal('line'),
+    account: z.string().regex(/^U[0-9a-f]{32}$/i),
+    token: credential,
+    appSecret: credential,
+  }),
+  z.object({
+    ...publicInput,
+    channel: z.literal('viber'),
+    account: z.string().regex(/^pa:\d{1,32}$/),
+    token: credential,
+  }),
+  z.object({ ...publicInput, channel: z.literal('youtube'), account: youtubeId, token: credential }),
+  z.object({ ...publicInput, channel: z.literal('bluesky'), account: blueskyHandle }),
   z.object({ ...meta, channel: z.literal('instagram') }),
   z.object({ ...meta, channel: z.literal('messenger') }),
   z.object({ ...meta, channel: z.literal('whatsapp'), waba: numeric }),
@@ -120,6 +148,17 @@ export async function checkedName(provider: Provider, account: string, k: Keys) 
       profile = profile.data?.find((p: any) => String(p.id) === account)
       if (profile) return profile.verified_name || profile.display_phone_number || account
       break
+    case 'youtube':
+    case 'bluesky':
+      return publicProfile(provider, account, k)
+    case 'line':
+      profile = await callProvider({ url: line + '/info', headers: bearer(k.token) })
+      if (profile.userId === account) return profile.displayName || account
+      break
+    case 'viber':
+      profile = await callProvider(jsonPost(viber + '/get_account_info', {}, viberHeaders(k)))
+      if (profile.id === account && profile.name) return String(profile.name).slice(0, 28)
+      break
     case 'telegram':
       profile = await callProvider({ url: telegram + k.token + '/getMe' })
       if (String(profile.result?.id) === account) return profile.result.username || account
@@ -139,7 +178,7 @@ export async function checkedName(provider: Provider, account: string, k: Keys) 
       break
     }
     case 'tiktok':
-      return ''
+      return k.token ? tikTokName(account, k) : ''
   }
   throw permanent('Provider account does not match these credentials or lacks access')
 }
@@ -155,6 +194,7 @@ async function register(
   if (!origin.startsWith('https://'))
     fail('Set APP_ORIGIN to a public HTTPS address before connecting a provider')
   const verifiedName = await checkedName(provider, account, keys)
+  if (provider === 'viber') keys.senderName = verifiedName
   const config = {
     verifiedName,
     checkedAt: verifiedName ? new Date().toISOString() : null,
@@ -173,10 +213,36 @@ async function register(
   return { id: row.id }
 }
 async function scheduleRefresh(c: Ctx, connectionId: string, generation: string, expiresAt: string) {
-  const due = new Date(Math.max(Date.now() + 86400000, new Date(expiresAt).getTime() - 14 * 86400000))
+  const now = Date.now(),
+    ttl = Date.parse(expiresAt) - now
+  const due = new Date(now + Math.max(30000, ttl - Math.min(ttl * 0.2, 14 * 86400000)))
   await c.job('channels.refresh', { connectionId, generation }, 'channels.refresh/' + generation, due)
 }
 async function refresh(c: Ctx, row: any) {
+  if (row.channel === 'tiktok') {
+    const k = credentials(row)
+    if (!k.clientKey || !k.appSecret || !k.refreshToken || row.status !== 'connected')
+      fail('Reconnect through TikTok Login Kit')
+    const grant = await tikTokGrant(k.clientKey, k.appSecret, {
+      refresh: k.refreshToken,
+      account: row.account,
+    })
+    const config = {
+      ...row.config,
+      generation: id(),
+      expiresAt: grant.expiresAt,
+      checkedAt: new Date().toISOString(),
+    }
+    await c.q('update connections set secret=$3,config=$4,updated_at=now() where workspace_id=$1 and id=$2', [
+      c.wid,
+      row.id,
+      seal(JSON.stringify({ ...k, token: grant.token, refreshToken: grant.refreshToken })),
+      config,
+    ])
+    await scheduleRefresh(c, row.id, config.generation, grant.expiresAt)
+    await c.emit('channel.refreshed', { connectionId: row.id })
+    return { expiresAt: grant.expiresAt }
+  }
   if (row.channel !== 'instagram') fail('Reconnect through the provider to replace this credential')
   const keys = credentials(row)
   const next = await callProvider({
@@ -211,9 +277,9 @@ export async function refreshJob(c: Ctx, b: any) {
   }
 }
 
-const oauthProvider = z.enum(['instagram', 'messenger'])
+const oauthProvider = z.enum(['instagram', 'messenger', 'tiktok'])
 function managed(provider: string) {
-  const prefix = provider === 'instagram' ? 'INSTAGRAM' : 'META'
+  const prefix = provider === 'tiktok' ? 'TIKTOK' : provider === 'instagram' ? 'INSTAGRAM' : 'META'
   const appId = process.env[prefix + '_APP_ID'],
     appSecret = process.env[prefix + '_APP_SECRET']
   return appId && appSecret ? { appId, appSecret } : undefined
@@ -224,16 +290,17 @@ async function begin(c: Ctx, b: any) {
   const input = z
     .object({
       channel: oauthProvider,
-      appId: numeric.optional(),
+      appId: clientKey.or(numeric).optional(),
       appSecret: credential.optional(),
-      verifyToken,
+      verifyToken: verifyToken.optional(),
     })
     .parse(b)
   const { channel, verifyToken: verify } = input
   const pair =
     input.appId && input.appSecret ? input : !input.appId && !input.appSecret ? managed(channel) : null
   if (!pair) fail('Provide an application ID and secret')
-  const appId = numeric.parse(pair.appId),
+  if (channel !== 'tiktok' && !verify) fail('A verification token is required')
+  const appId = (channel === 'tiktok' ? clientKey : numeric).parse(pair.appId),
     appSecret = credential.parse(pair.appSecret)
   const state = randomBytes(32).toString('base64url')
   const [row] = await c.q(
@@ -241,6 +308,7 @@ async function begin(c: Ctx, b: any) {
     [c.uid, channel, hash(state), seal(JSON.stringify({ appId, appSecret, verifyToken: verify }))]
   )
   await c.job('channels.expire', { oauthId: row.id }, 'channels.expire/' + row.id, new Date(row.expires_at))
+  if (channel === 'tiktok') return { url: tikTokLogin(appId, redirectUri, state) }
   const insta = channel === 'instagram'
   const query = new URLSearchParams({
     client_id: appId,
@@ -249,7 +317,7 @@ async function begin(c: Ctx, b: any) {
     response_type: 'code',
     scope: insta
       ? 'instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments'
-      : 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement',
+      : 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement,pages_read_user_content',
     ...(insta ? { enable_fb_login: '0', force_authentication: '1' } : {}),
   })
   return {
@@ -261,6 +329,10 @@ async function begin(c: Ctx, b: any) {
 }
 
 async function exchange(provider: string, appId: string, appSecret: string, code: string) {
+  if (provider === 'tiktok') {
+    const grant = await tikTokGrant(appId, appSecret, { code, redirect: redirectUri })
+    return [{ ...grant, name: await tikTokName(grant.account, grant) }]
+  }
   const params = { client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code }
   if (provider === 'instagram') {
     const boundary = randomBytes(32).toString('hex')
@@ -363,7 +435,7 @@ export async function callback(c: Ctx, query: any) {
 }
 async function choose(c: Ctx, b: any) {
   allowLive(c)
-  const { requestId, account } = z.object({ requestId: z.uuid(), account: numeric.optional() }).parse(b)
+  const { requestId, account } = z.object({ requestId: z.uuid(), account: openId.optional() }).parse(b)
   const [row] = await c.q(
     'delete from channel_oauth where workspace_id=$1 and user_id=$2 and id=$3 and consumed and expires_at>now() returning *',
     [c.wid, c.uid, requestId]
@@ -378,7 +450,13 @@ async function choose(c: Ctx, b: any) {
     row.channel,
     account,
     selection.name,
-    { token: selection.token, appSecret: payload.appSecret, verifyToken: payload.verifyToken },
+    {
+      token: selection.token,
+      appSecret: payload.appSecret,
+      verifyToken: payload.verifyToken,
+      refreshToken: selection.refreshToken,
+      clientKey: selection.clientKey,
+    },
     { oauth: true, expiresAt: selection.expiresAt }
   )
 }
@@ -387,7 +465,20 @@ async function subscribe(c: Ctx, b: any) {
   allowLive(c)
   const row = await getConnection(c, b, true)
   const k = credentials(row)
-  if (row.channel === 'telegram') {
+  if (row.channel === 'viber') {
+    await callProvider(
+      jsonPost(
+        viber + '/set_webhook',
+        {
+          url: hook(c, row.channel, row.id),
+          event_types: ['delivered', 'seen', 'failed', 'unsubscribed'],
+          send_name: true,
+          send_photo: false,
+        },
+        viberHeaders(k)
+      )
+    )
+  } else if (row.channel === 'telegram') {
     const result = await callProvider(
       jsonPost(telegram + k.token + '/setWebhook', {
         url: hook(c, row.channel, row.id),
@@ -401,7 +492,7 @@ async function subscribe(c: Ctx, b: any) {
       row.channel === 'instagram'
         ? 'comments,messages,messaging_postbacks,messaging_seen'
         : row.channel === 'messenger'
-          ? 'messages,messaging_postbacks,messaging_referrals,message_deliveries,message_reads'
+          ? 'feed,messages,messaging_postbacks,messaging_referrals,message_deliveries,message_reads'
           : ''
     const response = await callProvider(
       jsonPost(
@@ -554,7 +645,11 @@ export const actions: Record<string, Action> = {
       return {
         redirectUri,
         baseHook: origin + '/api/v1/channels/hooks/' + c.wid + '/',
-        managed: { instagram: !!managed('instagram'), messenger: !!managed('messenger') },
+        managed: {
+          instagram: !!managed('instagram'),
+          messenger: !!managed('messenger'),
+          tiktok: !!managed('tiktok'),
+        },
         pending: requests.map((r) => {
           const data = JSON.parse(unseal(r.payload))
           return {
@@ -579,7 +674,7 @@ export const actions: Record<string, Action> = {
     run: async (c, b) => {
       allowLive(c)
       const row = await getConnection(c, b, true)
-      if (row.channel === 'tiktok')
+      if (row.channel === 'tiktok' && !row.config.oauth)
         fail('Send a signed test event in TikTok Developer Portal to check this webhook')
       let verifiedName, error
       try {
@@ -596,11 +691,38 @@ export const actions: Record<string, Action> = {
       return { ok: !error, error }
     },
   },
+  'channels/feed': {
+    role: 'admin',
+    read: true,
+    run: async (c, b) => {
+      allowLive(c)
+      const row = await getConnection(c, b)
+      if (!['youtube', 'bluesky'].includes(row.channel) || row.status !== 'connected')
+        fail('Choose a public feed.')
+      return readPublicFeed(row.channel, row.account, credentials(row), b.cursor)
+    },
+  },
+  'channels/videos': {
+    role: 'admin',
+    read: true,
+    run: async (c, b) => {
+      allowLive(c)
+      const row = await getConnection(c, b)
+      if (row.channel !== 'tiktok' || !row.config.oauth || row.status !== 'connected')
+        fail('Connect a TikTok account through Login Kit first.')
+      return tikTokVideos(credentials(row), z.int().positive().optional().parse(b.cursor))
+    },
+  },
   'channels/disconnect': {
     role: 'admin',
     run: async (c, b) => {
       allowLive(c)
       const row = await getConnection(c, b, true)
+      let revocationFailed = false
+      if (row.channel === 'tiktok' && row.config.oauth)
+        await revokeTikTok(credentials(row)).catch(() => {
+          revocationFailed = true
+        })
       await c.q(
         "update connections set secret='', status='disconnected',config='{}',updated_at=now() where workspace_id=$1 and id=$2",
         [c.wid, row.id]
@@ -609,8 +731,8 @@ export const actions: Record<string, Action> = {
         "update channel_events set payload='',processed_at=now() where workspace_id=$1 and connection_id=$2 and processed_at is null",
         [c.wid, row.id]
       )
-      await c.emit('channel.disconnected', { connectionId: row.id })
-      return { ok: true }
+      await c.emit('channel.disconnected', { connectionId: row.id, revocationFailed })
+      return { ok: true, revocationFailed }
     },
   },
   'channels/subscribe': { role: 'admin', run: subscribe },

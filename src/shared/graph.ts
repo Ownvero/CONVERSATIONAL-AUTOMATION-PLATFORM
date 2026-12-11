@@ -166,6 +166,8 @@ const channels = [
   'whatsapp',
   'telegram',
   'tiktok',
+  'line',
+  'viber',
   'email',
   'sms',
   'webchat',
@@ -326,7 +328,11 @@ export function messageError(d: Data, channel = '', privateReply = false): strin
   if (!text.trim() && !media && !cards) return 'Enter message text'
   if (!channel && rich) return 'Choose a trigger channel for rich messages'
   if (privateReply && rich) return 'A private comment reply must be text only'
-  if ((buttons || replies) && !['telegram', 'whatsapp', 'instagram', 'messenger'].includes(channel))
+  if (
+    (buttons || replies) &&
+    !(channel === 'line' && !buttons) &&
+    !['telegram', 'whatsapp', 'instagram', 'messenger'].includes(channel)
+  )
     return 'This channel cannot send interactive replies'
   if (channel === 'whatsapp' && replies > 3) return 'WhatsApp supports up to three replies'
   if (template && channel !== 'whatsapp') return 'Templates require WhatsApp'
@@ -340,6 +346,8 @@ export function messageError(d: Data, channel = '', privateReply = false): strin
   }
   const limits: Record<string, number> = {
     instagram: buttons ? 640 : 1000,
+    line: 5000,
+    viber: 7000,
     messenger: buttons ? 640 : 2000,
     whatsapp: buttons || replies || media ? 1024 : 4096,
     telegram: media ? 1024 : 4096,
@@ -395,8 +403,8 @@ export function validateGraph(g: Graph): Issue[] {
       }
       if (d.channel && ['story', 'mention'].includes(d.event) && d.channel !== 'instagram')
         add(n.id, 'Story and mention triggers require Instagram')
-      if (d.channel && d.event === 'comment' && d.channel !== 'instagram')
-        add(n.id, 'Comment triggers require Instagram')
+      if (d.channel && d.event === 'comment' && !['instagram', 'messenger'].includes(d.channel))
+        add(n.id, 'Comment triggers require Instagram or a Facebook Page')
     }
     if (
       ['form', 'contact'].includes(start?.data.event) &&

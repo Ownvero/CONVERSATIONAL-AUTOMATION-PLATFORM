@@ -164,7 +164,9 @@ function TriggerFields({ d, set }: Fields) {
           value={d.channel}
           options={
             ig
-              ? { instagram: 'Instagram' }
+              ? d.event === 'comment'
+                ? { instagram: 'Instagram', messenger: 'Facebook Page' }
+                : { instagram: 'Instagram' }
               : d.event === 'referral'
                 ? { messenger: 'Messenger' }
                 : d.event === 'schedule'
@@ -202,7 +204,8 @@ function TriggerFields({ d, set }: Fields) {
         <Text
           label={
             {
-              comment: 'Post or reel ID (optional)',
+              comment:
+                d.channel === 'messenger' ? 'Facebook post ID (optional)' : 'Post or reel ID (optional)',
               form: 'Form ID (optional)',
               referral: 'Referral code (optional)',
               webhook: 'Webhook name',
@@ -292,6 +295,7 @@ function MessageFields({
   const options: Record<string, string> = { text: 'Text' }
   if (supported) options.media = 'Attachment'
   if (interactive) Object.assign(options, { buttons: 'Buttons', quickReplies: 'Quick replies' })
+  if (channel === 'line' && !restricted) options.quickReplies = 'Quick replies'
   if (meta && !restricted) options.carousel = 'Carousel'
   if (channel === 'whatsapp') options.template = 'WhatsApp template'
   const limit = mode === 'buttons' || channel === 'whatsapp' ? 3 : 13

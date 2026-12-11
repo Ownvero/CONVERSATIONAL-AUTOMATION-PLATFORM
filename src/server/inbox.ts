@@ -381,8 +381,8 @@ async function send(c: Ctx, b: any) {
         and direction='in' and meta->>'type'='comment'`,
         [c.wid, p.id, p.comment]
       )
-      if (v.channel !== 'instagram' || !comment?.meta.commentId)
-        fail('Choose an Instagram comment in this conversation')
+      if (!['instagram', 'messenger'].includes(v.channel) || !comment?.meta.commentId)
+        fail('Choose an Instagram or Facebook comment in this conversation')
       const [used] = await c.q(
         `select id from messages where workspace_id=$1 and conversation_id=$2 and direction='out'
         and meta->>'commentId'=$3 limit 1`,

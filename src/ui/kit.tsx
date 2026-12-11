@@ -40,7 +40,7 @@ export async function api<T = any>(path: string, b: any = {}): Promise<T> {
   }
   return json
 }
-export function useData<T = any>(path: string, b: any = {}) {
+export function useData<T = any>(path: string, b: any = {}, live = true) {
   const [state, setState] = useState<{ data?: T; error: string; loading: boolean }>({
       error: '',
       loading: true,
@@ -64,12 +64,12 @@ export function useData<T = any>(path: string, b: any = {}) {
   useEffect(() => {
     setState({ error: '', loading: !!path })
     reload()
-    window.addEventListener('ownvero-change', reload)
+    if (live) window.addEventListener('ownvero-change', reload)
     return () => {
       version.current++
       window.removeEventListener('ownvero-change', reload)
     }
-  }, [reload, path])
+  }, [reload, path, live])
   return { ...state, data: state.data, reload }
 }
 const buttonVariants = cva('btn', {
@@ -236,6 +236,10 @@ export const channelNames: Record<string, string> = {
   telegram: 'Telegram',
   sms: 'SMS',
   email: 'Email',
+  youtube: 'YouTube',
+  bluesky: 'Bluesky',
+  line: 'LINE',
+  viber: 'Viber',
   tiktok: 'TikTok',
 }
 export const channelColors: Record<string, string> = {
@@ -246,6 +250,10 @@ export const channelColors: Record<string, string> = {
   telegram: '#28a8e9',
   sms: '#119eaa',
   email: '#ef9551',
+  youtube: '#ff0033',
+  bluesky: '#1683f5',
+  line: '#06b954',
+  viber: '#7661c7',
   tiktok: '#292c40',
 }
 export function ChannelIcon({ channel, size = 24 }: { channel: string; size?: number }) {
@@ -255,7 +263,16 @@ export function ChannelIcon({ channel, size = 24 }: { channel: string; size?: nu
       : channel === 'messenger'
         ? 'linear-gradient(20deg,#0789ff 10%,#7952ff 55%,#f941ad 82%,#fe8666)'
         : channelColors[channel] || '#707890'
-  const Icon = ({ webchat: MessagesSquare, sms: MessageSquare, email: Mail } as any)[channel] || Globe
+  const Icon =
+    (
+      {
+        line: MessageSquare,
+        viber: MessagesSquare,
+        webchat: MessagesSquare,
+        sms: MessageSquare,
+        email: Mail,
+      } as any
+    )[channel] || Globe
   return (
     <span
       role="img"
@@ -268,9 +285,43 @@ export function ChannelIcon({ channel, size = 24 }: { channel: string; size?: nu
         borderRadius: channel === 'instagram' ? size * 0.27 : '50%',
       }}
     >
-      {['instagram', 'whatsapp', 'messenger', 'telegram', 'tiktok'].includes(channel) ? (
+      {[
+        'instagram',
+        'whatsapp',
+        'messenger',
+        'telegram',
+        'tiktok',
+        'line',
+        'viber',
+        'youtube',
+        'bluesky',
+      ].includes(channel) ? (
         <svg viewBox="0 0 24 24" width="100%" height="100%" fill="white">
-          {channel === 'instagram' ? (
+          {channel === 'youtube' ? (
+            <>
+              <rect x="3" y="6" rx="3.3" width="18" height="12" />
+              <path d="M10 9l5 3-5 3z" fill="#ff0033" />
+            </>
+          ) : channel === 'bluesky' ? (
+            <path d="M12 11c-1.2-2.4-4.1-5.7-6.7-7Q3 3 3 6l.5 4.1q.4 2.8 5 2.7-5.1 1.3-2.2 4.7 3.5 3.9 5.7-2.5 2.2 6.4 5.7 2.5 2.9-3.4-2.2-4.7 4.6.1 5-2.7L21 6q0-3-2.3-2c-2.6 1.3-5.5 4.6-6.7 7" />
+          ) : channel === 'line' ? (
+            <>
+              <path d="M21 10.8c0 4.9-5.3 8.1-9.3 10q-.7.25-.45-.7l.27-1.59C6 18.2 3 15 3 10.8 3 6.65 7.1 3.7 12 3.7s9 2.95 9 7.1" />
+              <text x="12" y="13" textAnchor="middle" fontSize="5.4" fill="#059d47" fontWeight="900">
+                LINE
+              </text>
+            </>
+          ) : channel === 'viber' ? (
+            <g stroke="white" strokeWidth="1.25" strokeLinecap="round" fill="none">
+              <path d="M5 16Q2 3 12 3T20 16Q19 19 11 19L7 21V18Z" />
+              <path d="M13 7q4 0 4 4m-4-2q2 0 2 2" />
+              <path
+                fill="white"
+                stroke="none"
+                d="M8 7q1-.5 2.4 2l-.5 1.5 3.3 3 1.8-.8 2.2 2q-1 3.8-6.5-.5Q5 9 8 7"
+              />
+            </g>
+          ) : channel === 'instagram' ? (
             <>
               <rect
                 x="4.3"

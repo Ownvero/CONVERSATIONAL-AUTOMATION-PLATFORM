@@ -36,8 +36,10 @@ export const events: Record<string, string> = {
 export const channelNames: Record<string, string> = {
   '': 'Any channel',
   instagram: 'Instagram',
-  messenger: 'Messenger',
+  messenger: 'Facebook Messenger',
   whatsapp: 'WhatsApp',
+  line: 'LINE',
+  viber: 'Viber',
   telegram: 'Telegram',
   webchat: 'Web chat',
   email: 'Email',

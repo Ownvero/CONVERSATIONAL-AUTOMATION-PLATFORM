@@ -18,6 +18,8 @@ test('permission and time restrictions for every channel', () => {
     'telegram',
     'email',
     'tiktok',
+    'line',
+    'viber',
   ]) {
     assert.ok(allowed({ ...a, channel, suppressed: true, lastInbound: new Date() }))
     assert.ok(allowed({ ...a, channel, campaign: true, lastInbound: new Date() }))

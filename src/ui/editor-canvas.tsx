@@ -96,9 +96,17 @@ function WorkflowBlock({ data, isConnectable }: NodeProps<CanvasNode>) {
         <strong>{title(n)}</strong>
         {n.type === 'trigger' &&
           n.data.channel &&
-          ['instagram', 'messenger', 'webchat', 'sms', 'email', 'telegram', 'whatsapp'].includes(
-            n.data.channel
-          ) && <ChannelIcon channel={n.data.channel} size={17} />}
+          [
+            'instagram',
+            'messenger',
+            'webchat',
+            'sms',
+            'email',
+            'telegram',
+            'whatsapp',
+            'line',
+            'viber',
+          ].includes(n.data.channel) && <ChannelIcon channel={n.data.channel} size={17} />}
         {errors.length ? (
           <span title={errors.join('\n')}>
             <AlertCircle size={17} />

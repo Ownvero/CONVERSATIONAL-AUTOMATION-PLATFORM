@@ -18,6 +18,8 @@ export const channels = [
   'whatsapp',
   'telegram',
   'tiktok',
+  'line',
+  'viber',
   'email',
   'sms',
   'webchat',
@@ -28,6 +30,8 @@ export const channelNames = [
   'WhatsApp',
   'Telegram',
   'TikTok',
+  'LINE',
+  'Viber',
   'Email',
   'SMS',
   'Website chat',
@@ -42,6 +46,7 @@ export const defaultHours: TeamHours = {
   rules: [],
 }
 export function checkAttachment(channel: string, type: string, caption: string): string {
+  if (['line', 'viber'].includes(channel)) return 'Use a text link for attachments on this channel.'
   if (channel === 'instagram' && type === 'file') return 'Instagram supports images, audio and video only.'
   if (caption) {
     if (channel === 'messenger' || channel === 'instagram' || (channel === 'whatsapp' && type === 'audio'))
@@ -52,6 +57,8 @@ export function checkAttachment(channel: string, type: string, caption: string):
   return ''
 }
 export const textLimits: Record<string, number> = {
+  line: 5000,
+  viber: 7000,
   instagram: 1000,
   messenger: 2000,
   whatsapp: 4096,

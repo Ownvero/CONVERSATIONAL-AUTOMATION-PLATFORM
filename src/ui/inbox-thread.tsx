@@ -507,8 +507,18 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
           size="icon"
           variant="ghost"
           aria-label="Attach file"
-          title="Attach file up to 2 MB"
-          disabled={!!restricted || busy || !!template || !!comment}
+          title={
+            !note && ['line', 'viber'].includes(v.channel)
+              ? 'Use a text link for this channel'
+              : 'Attach file up to 2 MB'
+          }
+          disabled={
+            !!restricted ||
+            busy ||
+            !!template ||
+            !!comment ||
+            (!note && ['line', 'viber'].includes(v.channel))
+          }
           onClick={() => fileRef.current?.click()}
         >
           <Paperclip size={17} />

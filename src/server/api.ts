@@ -1,4 +1,5 @@
 import Fastify from 'fastify'
+import { preserveToken } from './channels.adapters'
 import { pathToFileURL } from 'node:url'
 import pg from 'pg'
 import { ZodError } from 'zod'
@@ -57,9 +58,9 @@ export async function buildAPI() {
         const text = buf.toString()
         const body = req.headers['content-type']?.startsWith('application/x-www-form-urlencoded')
           ? Object.fromEntries(new URLSearchParams(text))
-          : JSON.parse(text || '{}', (k, v) => {
+          : JSON.parse(text || '{}', (k, v, ctx?: { source?: string }) => {
               if (k === '__proto__' || k === 'constructor' || k === 'prototype') throw Error()
-              return v
+              return preserveToken(k, v, ctx)
             })
         done(null, body)
       } catch {

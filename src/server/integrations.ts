@@ -113,14 +113,17 @@ export const actions: Record<string, Action> = {
       if (!r || c.demo) fail('Configure a PACTORA connection first.')
       const res = await safeFetch(r.url, { headers: { Authorization: 'Bearer ' + unseal(r.secret) } })
       if (res.status !== 200) fail('Could not read templates. Check your PACTORA read key.')
-      return z
-        .object({
-          object: z.literal('list'),
-          data: z.array(z.object({ name: z.string(), roles: z.array(z.string()) })),
-        })
-        .parse(JSON.parse(res.body)).data
+      return pactoraTemplates(JSON.parse(res.body))
     },
   },
+}
+export function pactoraTemplates(payload: unknown) {
+  return z
+    .object({
+      object: z.literal('list'),
+      data: z.array(z.object({ name: z.string(), roles: z.array(z.string()) })),
+    })
+    .parse(payload).data
 }
 export function eventRequest(item: any, event: any, secret: string, contact?: any) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Idempotency-Key': event.id }

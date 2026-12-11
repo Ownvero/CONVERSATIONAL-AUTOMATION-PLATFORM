@@ -1,4 +1,5 @@
 'use client'
+import { SocialLinks, Videos, PublicFeed } from './social'
 import { useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
@@ -8,6 +9,7 @@ import {
   Copy,
   ExternalLink,
   KeyRound,
+  Link2,
   ListChecks,
   Plus,
   RefreshCw,
@@ -75,20 +77,28 @@ const catalog = { ...channels, webchat: widget }
 const order: Channel[] = [
   'instagram',
   'messenger',
+  'tiktok',
   'whatsapp',
   'webchat',
   'telegram',
+  'line',
+  'viber',
+  'youtube',
+  'bluesky',
   'email',
   'sms',
-  'tiktok',
 ]
 const tips: Record<Provider, string> = {
   instagram:
     'Subscribe to comments, messages, postbacks and seen events in your Instagram app dashboard. Register the account after the challenge succeeds.',
   messenger:
-    'Add the Page callback in your Meta app. Enable messages, postbacks, referrals, delivery and read events. Then register the Page here.',
+    'Add the Page callback in your Meta app. Enable feed, messages, postbacks, referrals, delivery and read events. Then register the Page here.',
   whatsapp:
     'In the WhatsApp product settings, configure this callback and subscribe to messages and template status updates. Then register your business account.',
+  youtube: 'Read published video comments. Reply directly on YouTube.',
+  bluesky: 'Read public posts. Open the original to respond.',
+  line: 'In the LINE Developers Console, open Messaging API, enter the callback, verify it and enable Use webhook. Disable conflicting auto-replies.',
+  viber: 'Registering replaces the webhook on this Viber bot. Enable the bot commercially with Viber first.',
   telegram:
     'Registering replaces the current webhook on this bot. Ownvero supplies the secret token directly to Telegram.',
   email:
@@ -183,7 +193,8 @@ function stateLabel(account: Account, demo: boolean) {
   if (account.expires_at && Date.parse(account.expires_at) <= Date.now())
     return <Badge tone="red">Expired</Badge>
   if (demo) return <Badge tone="purple">Demo</Badge>
-  if (account.channel === 'tiktok') return <Badge tone="amber">Events only</Badge>
+  if (['youtube', 'bluesky'].includes(account.channel)) return <Badge tone="purple">Read-only</Badge>
+  if (account.channel === 'tiktok' && !account.expires_at) return <Badge tone="amber">Events only</Badge>
   return <Badge tone="green">Connected</Badge>
 }
 function OAuthChoice({ pending, finish }: { pending: Choice; finish: (id?: string) => void }) {
@@ -241,7 +252,7 @@ function ConnectForm({
 }) {
   const { busy, error, run } = useAction()
   const meta = metaProviders.includes(provider)
-  const supportsOAuth = ['instagram', 'messenger'].includes(provider)
+  const supportsOAuth = ['instagram', 'messenger', 'tiktok'].includes(provider)
   const [oauth, setOAuth] = useState(supportsOAuth)
   const [managed, setManaged] = useState(!!setup.managed[provider])
   const [challenge] = useState(randomSecret)
@@ -282,7 +293,7 @@ function ConnectForm({
           </button>
           <button type="button" aria-pressed={!oauth} onClick={() => setOAuth(false)}>
             <KeyRound size={15} />
-            Access token
+            {provider === 'tiktok' ? 'Webhook only' : 'Access token'}
           </button>
         </div>
       )}
@@ -301,11 +312,20 @@ function ConnectForm({
                 Add this exact address to your developer app’s valid redirect URIs.
               </small>
               <label className="field">
-                {provider === 'instagram' ? 'Instagram' : 'Facebook'} app ID
-                <input name="appId" inputMode="numeric" pattern="[0-9]+" required />
+                {provider === 'tiktok'
+                  ? 'TikTok client key'
+                  : provider === 'instagram'
+                    ? 'Instagram app ID'
+                    : 'Facebook app ID'}
+                <input
+                  name="appId"
+                  inputMode={provider === 'tiktok' ? 'text' : 'numeric'}
+                  pattern={provider === 'tiktok' ? undefined : '[0-9]+'}
+                  required
+                />
               </label>
               <label className="field">
-                App secret
+                {provider === 'tiktok' ? 'Client secret' : 'App secret'}
                 <input type="password" autoComplete="new-password" minLength={8} name="appSecret" required />
               </label>
             </>
@@ -345,9 +365,13 @@ function ConnectForm({
               <input type="password" autoComplete="new-password" name="token" minLength={8} required />
             </label>
           )}
-          {(meta || provider === 'tiktok') && (
+          {(meta || provider === 'tiktok' || provider === 'line') && (
             <label className="field">
-              {provider === 'tiktok' ? 'Client secret' : 'App secret'}
+              {provider === 'tiktok'
+                ? 'Client secret'
+                : provider === 'line'
+                  ? 'Channel secret'
+                  : 'App secret'}
               <input type="password" autoComplete="new-password" name="appSecret" minLength={8} required />
             </label>
           )}
@@ -594,6 +618,7 @@ function AccountPanel({
   const { busy, error, run } = useAction()
   const [disconnect, setDisconnect] = useState(false)
   const meta = metaProviders.includes(provider)
+  const publicFeed = provider === 'youtube' || provider === 'bluesky'
   const live = account.status !== 'disconnected'
   const change = (action: string, message: string) =>
     run(async () => {
@@ -602,7 +627,9 @@ function AccountPanel({
         update()
         throw new Error(result.error)
       }
-      toast.success(message)
+      if (result.revocationFailed)
+        toast.warning('Disconnected locally. Revoke this app in TikTok settings as well.')
+      else toast.success(message)
       setDisconnect(false)
       update()
     })
@@ -621,14 +648,18 @@ function AccountPanel({
         </span>
         {!workspace.demo && live && (
           <dl className="ch-health">
-            {provider !== 'tiktok' && (
+            {(provider !== 'tiktok' || !!account.expires_at) && (
               <>
                 <dt>Last credential check</dt>
                 <dd>{formatDate(account.checked_at)}</dd>
               </>
             )}
-            <dt>Last webhook event</dt>
-            <dd>{formatDate(account.last_hook_at)}</dd>
+            {!publicFeed && (
+              <>
+                <dt>Last webhook event</dt>
+                <dd>{formatDate(account.last_hook_at)}</dd>
+              </>
+            )}
             {account.expires_at && (
               <>
                 <dt>Token expiry</dt>
@@ -645,6 +676,10 @@ function AccountPanel({
         )}
       </div>
       <p className="muted">{channels[provider].limits}</p>
+      {publicFeed && edit && account.status === 'connected' && (
+        <PublicFeed id={account.id} network={channels[provider].name} />
+      )}
+      {provider === 'tiktok' && account.expires_at && edit && live && <Videos id={account.id} />}
       {provider === 'whatsapp' && live && user.role !== 'viewer' && (
         <Button variant="outline" onClick={() => open('templates', account.id)}>
           Message templates
@@ -656,7 +691,7 @@ function AccountPanel({
           {live && (
             <>
               <div className="ch-controls">
-                {provider !== 'tiktok' && (
+                {(provider !== 'tiktok' || !!account.expires_at) && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -667,7 +702,7 @@ function AccountPanel({
                     Check access
                   </Button>
                 )}
-                {provider === 'instagram' && (
+                {(provider === 'instagram' || (provider === 'tiktok' && !!account.expires_at)) && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -684,17 +719,19 @@ function AccountPanel({
                   </Button>
                 )}
               </div>
-              <CopyValue
-                label="Webhook callback URL"
-                value={setup.baseHook + (meta ? 'meta' : provider === 'email' ? 'email' : account.id)}
-              />
+              {!publicFeed && (
+                <CopyValue
+                  label="Webhook callback URL"
+                  value={setup.baseHook + (meta ? 'meta' : provider === 'email' ? 'email' : account.id)}
+                />
+              )}
               <p className="ch-callout">
                 {tips[provider]}{' '}
                 <a href={channels[provider].docs} rel="noreferrer" target="_blank">
                   Provider guide <ExternalLink size={12} />
                 </a>
               </p>
-              {(meta || provider === 'telegram') && (
+              {(meta || provider === 'telegram' || provider === 'viber') && (
                 <div className="ch-controls">
                   <Button
                     size="sm"
@@ -757,6 +794,7 @@ export function Channels() {
   const accounts = useData<Account[]>('channels/list')
   const setup = useData<Setup>(edit ? 'channels/setup' : '')
   const [screen, setScreen] = useState<Screen>()
+  const [social, setSocial] = useState(false)
   const [compare, setCompare] = useState(false)
   const [filter, setFilter] = useState<'All channels' | 'Connected' | 'Available'>('All channels')
   const byChannel = (key: Channel) => (accounts.data || []).filter((a) => a.channel === key)
@@ -801,12 +839,18 @@ export function Channels() {
       title="Channels"
       description="Connect the accounts your customers use and manage how messages reach your inbox."
       actions={
-        <Button variant="outline" onClick={() => setCompare(true)}>
-          <ListChecks size={17} />
-          Compare capabilities
-        </Button>
+        <>
+          <Button variant="outline" onClick={() => setCompare(true)}>
+            <ListChecks size={17} />
+            Compare capabilities
+          </Button>
+          <Button onClick={() => setSocial(true)}>
+            <Link2 size={16} /> Social lead links
+          </Button>
+        </>
       }
     >
+      {social && <SocialLinks close={() => setSocial(false)} />}
       {compare && <Compare close={() => setCompare(false)} />}
       {setup.data?.pending.map((p) => (
         <OAuthChoice
@@ -861,17 +905,17 @@ export function Channels() {
                     ? 'Manage'
                     : !edit
                       ? 'View details'
-                      : key === 'tiktok'
-                        ? 'Set up events'
-                        : 'Connect'
+                      : 'Connect'
               return (
                 <article className="card ch-card" key={key}>
                   <div className="ch-top">
                     <ChannelIcon channel={key} size={42} />
                     {status ? (
                       stateLabel(status, workspace.demo)
+                    ) : ['youtube', 'bluesky'].includes(key) ? (
+                      <Badge tone="purple">Read-only</Badge>
                     ) : key === 'tiktok' ? (
-                      <Badge tone="amber">Events only</Badge>
+                      <Badge tone="purple">Video insights</Badge>
                     ) : (
                       <Badge>Available</Badge>
                     )}

@@ -144,46 +144,55 @@ test('duplicate and concurrent events, interrupted transaction, reclaimed lease 
     assert.equal((await q('select attempts from jobs where id=$1', [job.id]))[0].attempts, 2)
   }))
 
-test('local Instagram fixture covers inbound comment, private DM, wait, reply, CRM update and normal follow-up', () =>
-  fixture(async (wid, uid) => {
-    await pool.query('update workspaces set demo=true where id=$1', [wid])
-    const { publish, drain, call, q, tx } = await world(wid, uid)
-    const flow = await publish(templates.find((t) => t.id === 'guide')!.graph)
-    const [conn] = await q(
-      "insert into connections(channel,account,status) values('instagram','777','connected') returning id"
-    )
-    const author = { connectionId: conn.id, channel: 'instagram', address: '1234567', name: 'Maya' }
-    const comment = {
-      ...author,
-      type: 'comment',
-      eventId: 'post-32',
-      text: 'Guide',
-      meta: { commentId: '32', commentAt: new Date(Date.now() - 1000).toISOString() },
-    }
-    await Promise.all([tx((c) => inbound(c, comment)), tx((c) => inbound(c, comment))])
-    await drain()
-    const [waiting] = await call('runs', { id: flow.id, status: 'waiting' })
-    const [timer] = await q("select payload from jobs where kind='flow.step' and status='pending'")
-    const [first] = await q("select * from messages where direction='out'")
-    assert.equal(first.status, 'demo')
-    assert.equal(first.meta.commentId, '32')
-    const reply = { ...author, eventId: 'reply-1', text: 'More qualified leads' }
-    await Promise.all([tx((c) => inbound(c, reply)), tx((c) => inbound(c, reply))])
-    await tx((c) => handleJob(c, 'flow.step', timer.payload))
-    await drain()
-    const { run, steps } = await call('run', { id: waiting.id })
-    assert.equal(run.status, 'completed')
-    assert.equal(run.vars.goal, reply.text)
-    assert.equal(steps.filter((s: any) => s.port === 'reply').length, 1)
-    const out = await q("select meta,status from messages where direction='out' order by created_at")
-    assert.equal(out.length, 2)
-    assert.equal(out[1].meta.commentId, undefined)
-    assert.equal(out[1].status, 'demo')
-    const [lead] = await q("select * from contacts where name='Maya'")
-    assert.equal(lead.score, 5)
-    assert.equal(lead.fields.content_goal, reply.text)
-    assert.ok(lead.tags.includes('Content guide'))
-  }))
+for (const platform of ['instagram', 'messenger']) {
+  const fb = platform === 'messenger'
+  test(
+    'local ' +
+      platform +
+      ' fixture covers inbound comment, private DM, wait, reply, CRM update and normal follow-up',
+    () =>
+      fixture(async (wid, uid) => {
+        await pool.query('update workspaces set demo=true where id=$1', [wid])
+        const { publish, drain, call, q, tx } = await world(wid, uid)
+        const flow = await publish(templates.find((t) => t.id === (fb ? 'facebook-page' : 'guide'))!.graph)
+        const [conn] = await q(
+          "insert into connections(channel,account,status) values($1,'777','connected') returning id",
+          [platform]
+        )
+        const author = { connectionId: conn.id, channel: platform, address: '1234567', name: 'Maya' }
+        const comment = {
+          ...author,
+          type: 'comment',
+          eventId: 'post-32',
+          text: fb ? 'QUOTE' : 'Guide',
+          meta: { commentId: '32', commentAt: new Date(Date.now() - 1000).toISOString() },
+        }
+        await Promise.all([tx((c) => inbound(c, comment)), tx((c) => inbound(c, comment))])
+        await drain()
+        const [waiting] = await call('runs', { id: flow.id, status: 'waiting' })
+        const [timer] = await q("select payload from jobs where kind='flow.step' and status='pending'")
+        const [first] = await q("select * from messages where direction='out'")
+        assert.equal(first.status, 'demo')
+        assert.equal(first.meta.commentId, '32')
+        const reply = { ...author, eventId: 'reply-1', text: 'More qualified leads' }
+        await Promise.all([tx((c) => inbound(c, reply)), tx((c) => inbound(c, reply))])
+        await tx((c) => handleJob(c, 'flow.step', timer.payload))
+        await drain()
+        const { run, steps } = await call('run', { id: waiting.id })
+        assert.equal(run.status, 'completed')
+        assert.equal(fb ? run.vars.project : run.vars.goal, reply.text)
+        assert.equal(steps.filter((s: any) => s.port === 'reply').length, 1)
+        const out = await q("select meta,status from messages where direction='out' order by created_at")
+        assert.equal(out.length, 2)
+        assert.equal(out[1].meta.commentId, undefined)
+        assert.equal(out[1].status, 'demo')
+        const [lead] = await q("select * from contacts where name='Maya'")
+        if (!fb) assert.equal(lead.score, 5)
+        assert.equal(fb ? lead.fields.project : lead.fields.content_goal, reply.text)
+        assert.ok(lead.tags.includes(fb ? 'Quote requested' : 'Content guide'))
+      })
+  )
+}
 
 test('reply timeout survives global pause, explicit pause, human takeover and reactivation', () =>
   fixture(async (wid, uid) => {

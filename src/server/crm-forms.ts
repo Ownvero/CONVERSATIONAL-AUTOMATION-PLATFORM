@@ -54,7 +54,15 @@ async function getForm(c: Ctx, formId: string) {
   return form as { id: string; embed_origin: string } & Capture
 }
 
-type State = { wid: string; formId: string; entry: string; ref: string; expiry: number; answers: string[] }
+type State = {
+  wid: string
+  formId: string
+  entry: string
+  ref: string
+  link?: string
+  expiry: number
+  answers: string[]
+}
 function formPage(reply: FastifyReply, form: Awaited<ReturnType<typeof getForm>>, state: State) {
   const idx = state.answers.length
   const q = form.questions[idx]
@@ -99,12 +107,22 @@ export function routes(app: FastifyInstance) {
     const { wid, formId } = req.params as any
     return tenant(uuid.parse(wid), async (c) => {
       const form = await getForm(c, formId)
-      const ref = referral.parse((req.query as any)?.ref)
+      let ref = referral.parse((req.query as any)?.ref)
+      const link = uuid.optional().parse((req.query as any)?.from)
+      if (link) {
+        const [record] = await c.q(
+          'update social_links set views=views+1 where workspace_id=$1 and form_id=$2 and id=$3 and active returning network,label',
+          [wid, formId, link]
+        )
+        if (!record) fail('This campaign link is closed', 404)
+        ref = record.network + ' · ' + record.label
+      }
       await c.q('update crm_forms set views=views+1 where workspace_id=$1 and id=$2', [wid, formId])
       return formPage(reply, form, {
         wid,
         formId,
         ref,
+        link,
         entry: id(),
         expiry: Date.now() + 3600000,
         answers: [],
@@ -119,6 +137,16 @@ export function routes(app: FastifyInstance) {
       fail('This form session expired. Please reload the form.', 400)
     return tenant(uuid.parse(wid), async (c) => {
       const form = await getForm(c, formId)
+      if (
+        s.link &&
+        !(
+          await c.q(
+            'select id from social_links where workspace_id=$1 and form_id=$2 and id=$3 and active for share',
+            [wid, formId, s.link]
+          )
+        ).length
+      )
+        fail('This campaign link is closed', 404)
       if (s.answers.length < form.questions.length) {
         const option = z
           .string()
@@ -147,8 +175,8 @@ export function routes(app: FastifyInstance) {
       })
       const contactId = await insertContact(c, person)
       await c.q(
-        'insert into crm_entries(id,contact_id,form_id,referral,requested_opt_in) values($1,$2,$3,$4,$5)',
-        [s.entry, contactId, form.id, s.ref, requested]
+        'insert into crm_entries(id,contact_id,form_id,referral,requested_opt_in,social_link_id) values($1,$2,$3,$4,$5,$6)',
+        [s.entry, contactId, form.id, s.ref, requested, s.link || null]
       )
       if (requested)
         await c.q("insert into consents(contact_id,status,source) values($1,'requested',$2)", [
@@ -186,6 +214,76 @@ export function routes(app: FastifyInstance) {
 }
 
 export const forms: Record<string, Action> = {
+  'social/links': {
+    role: 'viewer',
+    read: true,
+    run: async (c) =>
+      c.q(
+        `select s.id,s.form_id,s.label,s.network,s.active,s.views::int,f.name form,f.active form_active,
+      count(e.id)::int leads,count(e.id) filter(where p.stage='Qualified')::int qualified,
+      count(e.id) filter(where e.requested_opt_in)::int requested
+      from social_links s join crm_forms f on (f.workspace_id,f.id)=(s.workspace_id,s.form_id)
+      left join crm_entries e on (e.workspace_id,e.social_link_id)=(s.workspace_id,s.id)
+      left join contacts p on (p.workspace_id,p.id)=(e.workspace_id,e.contact_id)
+      where s.workspace_id=$1 group by s.id,f.id order by s.created_at desc`,
+        [c.wid]
+      ),
+  },
+  'social/create': {
+    role: 'editor',
+    run: async (c, b) => {
+      const input = z
+        .object({
+          form: uuid,
+          network: z
+            .string()
+            .trim()
+            .min(1)
+            .max(26)
+            .regex(/^[\p{L}\p{N} ._+-]+$/u),
+          label: z
+            .string()
+            .trim()
+            .min(1)
+            .max(45)
+            .regex(/^[^\x00-\x1f]+$/),
+        })
+        .parse(b)
+      const form = await getForm(c, input.form)
+      const [row] = await c.q(
+        'insert into social_links(form_id,network,label) values($1,$2,$3) returning id',
+        [form.id, input.network, input.label]
+      )
+      await c.emit('social.created', row)
+      return row
+    },
+  },
+  'social/change': {
+    role: 'editor',
+    run: async (c, b) => {
+      const [row] = await c.q(
+        'update social_links set active=$3 where workspace_id=$1 and id=$2 returning id',
+        [c.wid, uuid.parse(b.id), z.boolean().parse(b.active)]
+      )
+      if (!row) fail('Link unavailable', 404)
+      await c.emit('social.changed', row)
+      return row
+    },
+  },
+  'social/share': {
+    role: 'viewer',
+    read: true,
+    run: async (c, b) => {
+      const [row] = await c.q(
+        'select id,form_id from social_links where workspace_id=$1 and id=$2 and active',
+        [c.wid, uuid.parse(b.id)]
+      )
+      if (!row) fail('Link unavailable', 404)
+      await getForm(c, row.form_id)
+      const url = origin + '/api/v1/forms/' + c.wid + '/' + row.form_id + '?from=' + row.id
+      return { url, qr: await QRCode.toDataURL(url, { width: 600, margin: 3 }) }
+    },
+  },
   'forms/list': {
     role: 'viewer',
     read: true,
