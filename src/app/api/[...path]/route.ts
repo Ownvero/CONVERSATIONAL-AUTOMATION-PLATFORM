@@ -2,6 +2,10 @@ import type { NextRequest } from 'next/server'
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 async function proxy(req: NextRequest) {
+  if (process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1') {
+    const { hostedRequest } = await import('@/server/hosted')
+    return hostedRequest(req)
+  }
   const base = process.env.INTERNAL_API || 'http://127.0.0.1:3101'
   const url = new URL(req.url)
   const target = new URL(base)

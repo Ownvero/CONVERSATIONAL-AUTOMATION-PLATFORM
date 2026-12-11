@@ -10,6 +10,7 @@ export function proxy(req: NextRequest) {
   res.headers.set('X-Content-Type-Options', 'nosniff')
   res.headers.set('Referrer-Policy', 'no-referrer')
   res.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+  if (process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1') res.headers.set('X-Robots-Tag', 'noindex, nofollow')
   return res
 }
 export const config = { matcher: ['/'] }

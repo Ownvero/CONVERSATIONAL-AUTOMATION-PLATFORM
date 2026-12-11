@@ -85,10 +85,12 @@ export const actions: Record<string, Action> = {
     run: async (c) => {
       const [user] = await c.q('select id,name,email from users where id=$1', [c.uid])
       const [workspace] = await c.q('select id,name,settings,demo from workspaces where id=$1', [c.wid])
-      const { rows: workspaces } = await pool.query(
-        'select w.id,w.name,w.demo,m.role from members m join workspaces w on w.id=m.workspace_id where user_id=$1 order by w.name',
-        [c.uid]
-      )
+      const { rows: workspaces } = c.demo
+        ? { rows: [{ ...workspace, role: c.role }] }
+        : await pool.query(
+            'select w.id,w.name,w.demo,m.role from members m join workspaces w on w.id=m.workspace_id where user_id=$1 order by w.name',
+            [c.uid]
+          )
       return { user: { ...user, role: c.role }, workspace, workspaces, preview, origin }
     },
   },

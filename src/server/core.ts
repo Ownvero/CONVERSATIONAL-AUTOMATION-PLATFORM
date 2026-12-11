@@ -21,16 +21,21 @@ export type Ctx = {
   job: (kind: string, payload: any, key: string, at?: Date) => Promise<void>
 }
 export type Action = { role: Role; read?: boolean; run: (c: Ctx, b: any) => Promise<any> }
+const hosted = process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1'
+// The Vercel demonstration runs with an isolated, in-memory Postgres server.
+// Block access to external databases even if the hosting project has shared variables.
 export const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: 24,
+  connectionString: hosted ? undefined : process.env.DATABASE_URL,
+  ...(hosted ? { host: '127.0.0.1', port: 1, user: 'postgres', database: 'postgres', ssl: false } : {}),
+  max: hosted ? 1 : 24,
   connectionTimeoutMillis: 5000,
   idleTimeoutMillis: 3000,
   allowExitOnIdle: true,
 })
 pool.on('error', () => console.error('Database connection interrupted'))
 export const origin = new URL(process.env.APP_ORIGIN || 'http://localhost:3000').origin
-export const preview = process.env.PREVIEW === 'true'
+export const preview = hosted || process.env.PREVIEW === 'true'
+const demoKey = hosted ? randomBytes(32) : undefined
 export const id = () => randomUUID()
 export class PublicError extends Error {
   constructor(
@@ -45,6 +50,7 @@ export function fail(message: string, status = 400): never {
 }
 export const hash = (v: string) => createHash('sha256').update(v).digest('hex')
 function key() {
+  if (demoKey) return demoKey
   if (!/^[0-9a-f]{64}$/i.test(process.env.MASTER_KEY || '')) throw new Error('Require 32-byte hex MASTER_KEY')
   return Buffer.from(process.env.MASTER_KEY!, 'hex')
 }

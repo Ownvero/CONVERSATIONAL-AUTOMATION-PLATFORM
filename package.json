@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "next build --webpack",
+    "build:demo": "node deploy/vercel/seed.mjs && NEXT_PUBLIC_OWNVERO_DEMO=1 next build --webpack",
     "dev": "next dev --webpack -H 0.0.0.0",
     "start": "next start -H 0.0.0.0",
     "api": "node --import tsx src/server/api.ts",
@@ -51,6 +52,8 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
+    "@electric-sql/pglite": "0.6.3",
+    "@electric-sql/pglite-socket": "0.3.3",
     "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^24.19.5",

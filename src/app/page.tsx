@@ -294,8 +294,9 @@ function Workspaces({ close }: { close: () => void }) {
         )}
         {preview && (
           <p className="muted">
-            This sample workspace stores changes locally. Outbound messages stay here. Live installations
-            support separate client workspaces.
+            {process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1'
+              ? 'This is a temporary sample workspace. Changes may reset when the server sleeps. Use fictional information only. No messages leave this demo.'
+              : 'This sample workspace stores changes locally. Outbound messages stay here. Live installations support separate client workspaces.'}
           </p>
         )}
       </div>
@@ -442,7 +443,7 @@ function Shell({
           {workspace.demo && (
             <button className="demo" onClick={() => setModal('workspace')}>
               <FlaskConical size={14} />
-              Demo data
+              {process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1' ? 'Temporary demo' : 'Demo data'}
             </button>
           )}
           <div className="top-tools">
@@ -622,7 +623,7 @@ export default function Home() {
   }, [dark])
   useEffect(() => {
     if (!account) return
-    const events = new EventSource('/api/v1/live')
+    const events = process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1' ? null : new EventSource('/api/v1/live')
     let timer: ReturnType<typeof setTimeout> | undefined
     const update = () => {
       if (!timer)
@@ -631,15 +632,15 @@ export default function Home() {
           timer = undefined
         }, 500)
     }
-    events.onmessage = update
+    if (events) events.onmessage = update
     const fallback = setInterval(() => {
-      if (events.readyState !== 1) update()
+      if (events?.readyState !== 1 && !document.hidden) update()
     }, 15000)
     window.addEventListener('focus', update)
     return () => {
       clearInterval(fallback)
       clearTimeout(timer)
-      events.close()
+      events?.close()
       window.removeEventListener('focus', update)
     }
   }, [account?.workspace?.id])

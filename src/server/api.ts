@@ -23,7 +23,7 @@ export const actions: Record<string, Action> = {
   ...ai.actions,
   ...integrations.actions,
 }
-export async function buildAPI() {
+export async function buildAPI({ realtime = true } = {}) {
   seal('startup test')
   const app = Fastify({
     logger: false,
@@ -152,7 +152,7 @@ export async function buildAPI() {
       await conn.end().catch(() => {})
     }
   }
-  await listen()
+  if (realtime) await listen()
   app.get('/api/v1/live', async (req, reply) => {
     const wid = await auth.authenticated(req, 'viewer', async (c) => c.wid)
     reply.hijack()
