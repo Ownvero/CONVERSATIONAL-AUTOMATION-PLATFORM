@@ -42,16 +42,20 @@ async function workspace(token: string) {
     await pool.query('select workspace_id from sessions where id=$1 and expires_at>now()', [digest])
   ).rows[0]
   if (existing) return existing.workspace_id as string
+  // Every replica must derive the same sample rows from this visitor's
+  // opaque session. Never claim the build-time workspace based on arrival order.
+  let index = 0
+  const rowId = () => {
+    const h = hash('visitor:' + digest + ':' + index++)
+    return [
+      h.slice(0, 8),
+      h.slice(8, 12),
+      '4' + h.slice(13, 16),
+      '8' + h.slice(17, 20),
+      h.slice(20, 32),
+    ].join('-')
+  }
   const info = await transaction(async (db) => {
-    const first = (
-      await db.query(
-        `select w.id wid, m.user_id uid from workspaces w join members m on m.workspace_id=w.id
-       where w.demo and not exists(select from sessions s where s.workspace_id=w.id)
-       and not exists(select from events where workspace_id=w.id and topic='demo.claimed')
-       and w.created_at>now()-interval '12 hours' limit 1`
-      )
-    ).rows[0]
-    if (first) return { ...first, fresh: false }
     const size = Number((await db.query('select count(*) n from workspaces')).rows[0].n)
     // Rotate the oldest disposable sample instead of accumulating visitor data.
     if (size >= 24) {
@@ -65,18 +69,18 @@ async function workspace(token: string) {
       await db.query("delete from users where id=$1 and email like '%@ownvero.invalid'", [oldest.user_id])
     }
     const uid = id(),
-      wid = id()
+      wid = rowId()
     await db.query("insert into users(id,name,email,password) values($1,'Alex Morgan',$2,'disabled')", [
       uid,
       uid + '@ownvero.invalid',
     ])
     await db.query("insert into workspaces(id,name,demo) values($1,'Forma Studio',true)", [wid])
     await db.query("insert into members(user_id,workspace_id,role) values($1,$2,'owner')", [uid, wid])
-    return { wid, uid, fresh: true }
+    return { wid, uid }
   })
   await tenant(info.wid, async (c) => {
     if (!c.demo) throw Error('Expected a sample workspace')
-    if (info.fresh) await seed(c, true)
+    await seed(c, true, rowId)
     await c.emit('demo.claimed')
   })
   await pool.query(
@@ -155,6 +159,25 @@ export async function hostedRequest(req: Request) {
       const { app } = await (ready ??= start())
       const wid = await workspace(token)
       if (form && form[2] !== wid) return json({ error: 'Form unavailable in this demo session.' }, 404)
+      // This bounded cookie carries only sample read marks. Apply them under
+      // the current tenant. No credentials, message content or real accounts.
+      const markName = 'ovmarks_' + hash(token).slice(0, 12)
+      const marks = new Map<string, number>()
+      const raw = (req.headers.get('cookie') || '').split(/;\s*/).find((v) => v.startsWith(markName + '='))
+      for (const mark of raw
+        ?.slice(markName.length + 1)
+        .split('.')
+        ?.slice(-80) || []) {
+        if (/^[01][a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(mark))
+          marks.set(mark.slice(1), Number(mark[0]))
+      }
+      if (marks.size)
+        await tenant(wid, async (c) => {
+          await c.q(
+            'update conversations v set unread=m.unread from unnest($1::uuid[], $2::int[]) m(id,unread) where v.workspace_id=$3 and v.id=m.id and v.unread<>m.unread',
+            [[...marks.keys()], [...marks.values()], wid]
+          )
+        })
       const headers: Record<string, string> = {}
       for (const name of ['content-type', 'origin', 'referer', 'cookie', 'x-ownvero', 'sec-fetch-site']) {
         const value = req.headers.get(name)
@@ -169,6 +192,25 @@ export async function hostedRequest(req: Request) {
         payload: data,
       })
       const outgoing = new Headers(noStore)
+      if (path === 'inbox/update' && response.statusCode === 200 && response.json().ok && data) {
+        const change = JSON.parse(data.toString())
+        if (typeof change.read === 'boolean' || change.status === 'resolved') {
+          marks.delete(change.id)
+          marks.set(change.id, change.read || change.status === 'resolved' ? 0 : 1)
+          const compact = [...marks]
+            .slice(-80)
+            .map(([key, value]) => value + key)
+            .join('.')
+          outgoing.append(
+            'Set-Cookie',
+            markName +
+              '=' +
+              compact +
+              '; Path=/; Max-Age=10800; HttpOnly; SameSite=Lax' +
+              (secure ? '; Secure' : '')
+          )
+        }
+      }
       for (const [key, val] of Object.entries(response.headers)) {
         if (
           val === undefined ||

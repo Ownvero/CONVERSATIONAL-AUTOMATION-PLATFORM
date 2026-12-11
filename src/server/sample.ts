@@ -4,7 +4,7 @@ import { validateGraph } from '../shared/graph'
 import { seedAI } from './ai'
 import { seedCRM } from './crm'
 
-export async function seed(c: Ctx, compact = false) {
+export async function seed(c: Ctx, compact = false, rowId: () => string = id) {
   if (!c.demo) throw Error('Refusing to seed live workspace')
   const links: Record<string, string> = {}
   for (const channel of ['instagram', 'messenger', 'whatsapp', 'telegram', 'email', 'webchat']) {
@@ -167,9 +167,9 @@ export async function seed(c: Ctx, compact = false) {
         : day0.getTime() -
           d * 86400000 +
           rand() * (d === 0 ? Math.max(0, Date.now() - day0.getTime() - 3600000) : 85000000)
-      const conv = id(),
-        pid = id(),
-        iid = id(),
+      const conv = rowId(),
+        pid = rowId(),
+        iid = rowId(),
         email = 'studio.' + (10000 + k) + '@example.test',
         score = Math.round(rand() * 92),
         consent = rand() > 0.38 ? 'granted' : 'unknown'
@@ -197,7 +197,7 @@ export async function seed(c: Ctx, compact = false) {
       })
       const question = top ? k : k % questions.length
       const add = (dir: string, body: string, delay: number) =>
-        messages.push({ conv, dir, body, at: new Date(time + delay * 1000) })
+        messages.push({ mid: rowId(), conv, dir, body, at: new Date(time + delay * 1000) })
       if (top) {
         add(
           'in',
@@ -267,7 +267,7 @@ export async function seed(c: Ctx, compact = false) {
     p
   )
   await c.q(
-    `insert into messages(conversation_id,direction,body,status,created_at) select conv,dir,body,case when dir='in' then 'received' else 'demo' end,at from jsonb_to_recordset($1) t(conv uuid,dir text,body text,at timestamptz)`,
+    `insert into messages(id,conversation_id,direction,body,status,created_at) select mid,conv,dir,body,case when dir='in' then 'received' else 'demo' end,at from jsonb_to_recordset($1) t(mid uuid,conv uuid,dir text,body text,at timestamptz)`,
     [JSON.stringify(messages)]
   )
   await c.q(
