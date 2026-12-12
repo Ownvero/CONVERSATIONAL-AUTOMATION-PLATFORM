@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pool, tenant, type Ctx } from './core'
-import { dispatch, dispatchPublic } from './deliveries'
+import { dispatch, dispatchPublic, deadDelivery, type DeliveryLease } from './deliveries'
 import { cleanupFiles } from './inbox-files'
 export async function runJob(c: Ctx, kind: string, b: any) {
   if (kind.startsWith('flow.')) return (await import('./engine')).handleJob(c, kind, b)
@@ -33,6 +33,10 @@ export async function runJob(c: Ctx, kind: string, b: any) {
   }
   throw Error('Unknown job kind')
 }
+function backoff(attempts: number) {
+  const base = Math.min(3600, 2 ** attempts * 5)
+  return Math.min(3600, base + Math.floor(Math.random() * base * 0.2))
+}
 export async function tick(onlyWorkspace?: string) {
   const [job] = (
     await pool.query(
@@ -44,41 +48,69 @@ export async function tick(onlyWorkspace?: string) {
   ).rows
   if (!job) return false
   const { id, lease, kind, payload, workspace_id: wid, attempts } = job
+  const claim: DeliveryLease = {
+    lock: async (c) =>
+      (
+        await c.q(
+          "select id from jobs where id=$1 and lease=$2 and status='working' and due_at>clock_timestamp() for update",
+          [id, lease]
+        )
+      ).length > 0,
+    finish: async (c, schedule) => {
+      if (schedule === 'retry') {
+        await c.q(
+          `update jobs set status='pending',due_at=clock_timestamp()+$2::int*interval '1 second',
+            lease=null,last_error='PROVIDER_RETRY' where id=$1 and lease=$3`,
+          [id, backoff(attempts), lease]
+        )
+      } else if (schedule) {
+        await c.q(
+          "update jobs set status='pending',attempts=attempts-1,due_at=$2,lease=null where id=$1 and lease=$3",
+          [id, schedule, lease]
+        )
+      } else
+        await c.q(
+          "update jobs set status='done',lease=null,last_error='',payload='{}' where id=$1 and lease=$2",
+          [id, lease]
+        )
+    },
+  }
   try {
-    const defer =
-      kind === 'send'
-        ? await dispatch(wid, payload.messageId, attempts)
-        : kind === 'instagram.public'
-          ? await dispatchPublic(wid, payload.messageId)
-          : undefined
-    await tenant(wid, async (c) => {
-      if (!(await c.q('select id from jobs where id=$1 and lease=$2 for update', [id, lease])).length) return
-      const processed =
-        kind !== 'send' && kind !== 'instagram.public' ? await runJob(c, kind, payload) : undefined
-      const scheduled = processed instanceof Date ? processed : defer
-      if (scheduled)
-        await c.q("update jobs set status='pending',attempts=attempts-1,due_at=$2,lease=null where id=$1", [
-          id,
-          scheduled,
-        ])
-      else await c.q("update jobs set status='done',lease=null,last_error='',payload='{}' where id=$1", [id])
-    })
+    if (kind === 'send') await dispatch(wid, payload.messageId, attempts, undefined, claim)
+    else if (kind === 'instagram.public') await dispatchPublic(wid, payload.messageId, claim)
+    else
+      await tenant(wid, async (c) => {
+        if (!(await claim.lock(c))) return
+        const processed = await runJob(c, kind, payload)
+        await claim.finish(c, processed instanceof Date ? processed : undefined)
+      })
   } catch (e: any) {
-    const code = /^[0-9A-Z_]{3,32}$/.test(e.code) ? e.code : 'JOB_ERROR'
+    const code = typeof e?.code === 'string' && /^[0-9A-Z_]{3,32}$/.test(e.code) ? e.code : 'JOB_ERROR'
     console.error(JSON.stringify({ job: id, kind, attempts, code }))
     await tenant(wid, async (c) => {
-      const dead = attempts >= 5
+      // A contended row or restarting database isn't a provider rejection.
+      // Preserve the job's attempt budget and add jitter to avoid a retry herd.
+      const transient = [
+        '40001',
+        '40P01',
+        '55P03',
+        '53300',
+        '57P01',
+        '57P02',
+        '57P03',
+        '08003',
+        '08006',
+      ].includes(code)
+      const dead = !transient && attempts >= 5
       const [row] = await c.q(
-        `update jobs set status=$3,due_at=now()+$4::int*interval '1 second',last_error=$5,lease=null where id=$1 and lease=$2 returning id`,
-        [id, lease, dead ? 'dead' : 'pending', Math.min(3600, 2 ** attempts * 5), code]
+        `update jobs set status=$3,due_at=clock_timestamp()+$4::int*interval '1 second',last_error=$5,lease=null,attempts=attempts-$6::int
+          where id=$1 and lease=$2 returning id`,
+        [id, lease, dead ? 'dead' : 'pending', backoff(attempts), code, transient ? 1 : 0]
       )
       if (dead && row) {
         if (kind === 'flow.step' || kind === 'flow.http') await (await import('./engine')).dead(c, payload)
-        if (kind === 'send')
-          await c.q(
-            `update messages set status=case when status='sending' then 'uncertain' else 'failed' end where id=$1 and status in ('sending','queued')`,
-            [payload.messageId]
-          )
+        if (kind === 'send' || kind === 'instagram.public')
+          await deadDelivery(c, payload.messageId, kind === 'instagram.public')
         await c.emit('outbox.dead', { id, kind, code })
       }
     })
@@ -100,8 +132,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.on(event, () => {
       stop = true
     })
-  await maintenance()
-  const timer = setInterval(() => maintenance().catch(() => console.error('Maintenance unavailable')), 30000)
+  // Retry a failed cold start as well as a later database interruption.
+  // At most one maintenance pass may be running per worker process.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  async function heartbeat() {
+    let interval = 30000
+    try {
+      await maintenance()
+    } catch {
+      console.error('Maintenance unavailable')
+      interval = 5000
+    }
+    if (!stop) timer = setTimeout(heartbeat, interval)
+  }
+  await heartbeat()
   await Promise.all(
     Array.from({ length: 4 }, async () => {
       while (!stop) {
@@ -114,6 +158,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       }
     })
   )
-  clearInterval(timer)
+  clearTimeout(timer)
   await pool.end()
 }

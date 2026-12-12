@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { createHmac, randomBytes } from 'node:crypto'
 import { verifySignature } from '../src/server/channels.events'
 import { currentComment, matches } from '../src/server/instagram'
-import { classify } from '../src/server/instagram-meta'
+import { approved, classify, testAudience, missingSettings, tokenOf } from '../src/server/instagram-meta'
+import { validKeyword, composeReply, replyBytes } from '../src/shared/instagram'
 import { allowed } from '../src/shared/policy'
 
 test('Meta signs exact bytes, including Unicode and whitespace', () => {
@@ -61,4 +62,46 @@ test('An ambiguous response is not retried and revoked permissions do not trigge
   assert(e.wait >= 180000)
   assert(!e.message.includes(token))
   assert.match(e.message, /613\/133.*Too many calls/)
+})
+
+test('Preview and worker agree on keyword validation and UTF-8 DM size', () => {
+  assert(matches(' #ＧＵＩＤＥ! ', ' guide '))
+  assert(validKeyword('GUIDE_23'))
+  for (const word of ['', '#Guide', 'give me', 'a'.repeat(61)]) {
+    assert(!validKeyword(word))
+    assert(!matches('GUIDE!!', word))
+  }
+  const message = '   Here you go 👋  '
+  const link = ' https://example.com/guide '
+  const body = composeReply(message, link)
+  assert.equal(body, 'Here you go 👋\nhttps://example.com/guide')
+  assert.equal(replyBytes(message, link), Buffer.byteLength(body))
+})
+test('An invalid test audience disables sending and readiness lists only setting names', () => {
+  const previous = { ...process.env }
+  try {
+    process.env.INSTAGRAM_LIVE_SENDS = 'true'
+    for (const invalid of ['@', 'x x', '   ', '@@guest', 'guest.', 'x..y', 'a'.repeat(31)]) {
+      process.env.INSTAGRAM_TEST_USERNAME = invalid
+      assert.equal(testAudience(), null)
+      assert(!approved())
+    }
+    process.env.INSTAGRAM_TEST_USERNAME = ' @Guest_2 '
+    assert.equal(testAudience(), 'guest_2')
+    assert(approved())
+    process.env.INSTAGRAM_VERIFY_TOKEN = 'invalid~'
+    assert(missingSettings().includes('INSTAGRAM_VERIFY_TOKEN'))
+    assert(!JSON.stringify(missingSettings()).includes('invalid~'))
+  } finally {
+    for (const key of ['INSTAGRAM_TEST_USERNAME', 'INSTAGRAM_LIVE_SENDS', 'INSTAGRAM_VERIFY_TOKEN']) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
+  }
+})
+test('Unreadable saved credentials report a reconnect without exposing ciphertext', () => {
+  assert.throws(
+    () => tokenOf({ status: 'connected', config: { unified: true }, secret: 'not-ciphertext' }),
+    /Reconnect Instagram. Saved access could not be read/
+  )
 })

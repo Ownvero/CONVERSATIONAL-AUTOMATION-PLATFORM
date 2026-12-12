@@ -426,9 +426,10 @@ function Library({ modal }: { modal?: Method }) {
 }
 
 export function Automations() {
-  const { selectedId, workspace } = useApp()
+  const { selectedId, workspace, user } = useApp()
   const modal = options.find((o) => o.id === selectedId)?.id
-  if (selectedId && !modal) return <EditorRoute key={workspace.id + selectedId} id={selectedId} />
+  if (selectedId && !modal)
+    return <EditorRoute key={[workspace.id, user.id, user.role, selectedId].join('/')} id={selectedId} />
   return <Library key={workspace.id} modal={modal} />
 }
 

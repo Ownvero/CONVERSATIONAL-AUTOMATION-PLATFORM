@@ -1,7 +1,7 @@
 'use client'
-import { InstagramRule } from './instagram'
+import { InstagramRule, KeywordPreview } from './instagram'
 import { SocialLinks, Videos, PublicFeed } from './social'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -59,6 +59,8 @@ type Choice = {
 type Setup = {
   unified: boolean
   instagramReady: boolean
+  instagramRequirements: string[]
+  sendsEnabled: boolean
   managed: Partial<Record<Provider, boolean>>
   baseHook: string
   redirectUri: string
@@ -294,7 +296,17 @@ function ConnectForm({
           </p>
         </div>
         {!setup.instagramReady && (
-          <ErrorBox error="The installation owner needs to finish Meta setup and configure the HTTPS address." />
+          <div className="ch-callout ig-owner" role="status">
+            <strong>Finish setup on your server</strong>
+            <p>Ask the installation owner to check these settings and restart Ownvero.</p>
+            <ul>
+              {setup.instagramRequirements?.map((item) => (
+                <li key={item}>
+                  <code>{item}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         <ErrorBox error={error} />
         <Button type="submit" disabled={busy || !setup.instagramReady}>
@@ -304,6 +316,10 @@ function ConnectForm({
           Use your Instagram or Facebook login on Meta’s website. Ownvero never asks for your Instagram
           password.
         </p>
+        {!setup.sendsEnabled && (
+          <p className="ch-callout">Sending is off. You can still connect and draft an automation.</p>
+        )}
+        <KeywordPreview />
         <CopyValue label="OAuth redirect URI" value={setup.redirectUri} />
         <CopyValue
           label="Webhook callback URL"
@@ -713,7 +729,14 @@ function AccountPanel({
         )}
       </div>
       {account.unified && edit ? (
-        <InstagramRule connectionId={account.id} reconnect={() => open('connect', account.id)} />
+        <InstagramRule
+          key={account.id}
+          connectionId={account.id}
+          lastHook={account.last_hook_at}
+          reconnect={() => open('connect', account.id)}
+        />
+      ) : workspace.demo && provider === 'instagram' ? (
+        <KeywordPreview />
       ) : (
         <p className="muted">{channels[provider].limits}</p>
       )}
@@ -844,7 +867,7 @@ function AccountPanel({
 }
 
 export function Channels() {
-  const { workspace, user, go } = useApp()
+  const { workspace, user, go, selectedId } = useApp()
   const admin = ['admin', 'owner'].includes(user.role)
   const edit = admin && !workspace.demo
   const accounts = useData<Account[]>('channels/list')
@@ -880,6 +903,18 @@ export function Channels() {
       id: rows.length === 1 ? rows[0].id : undefined,
     })
   }
+  // Open a deep link once. Live account refreshes must not reset the active panel.
+  const linked = useRef(false)
+  useEffect(() => {
+    if (selectedId !== 'instagram') {
+      if (linked.current) setScreen(undefined)
+      linked.current = false
+      return
+    }
+    if (!accounts.data || linked.current) return
+    linked.current = true
+    show('instagram')
+  }, [selectedId, accounts.data, edit])
   const provider = screen?.provider
   const selected = accounts.data?.find((a) => a.id === screen?.id)
   const open: Open = (section, id) => {
@@ -1017,7 +1052,10 @@ export function Channels() {
       {screen && provider && (
         <Modal
           open
-          onClose={() => setScreen(undefined)}
+          onClose={() => {
+            setScreen(undefined)
+            if (selectedId === 'instagram') go('channels')
+          }}
           title={
             screen.section === 'connect'
               ? 'Connect ' + channels[provider].name
@@ -1048,6 +1086,7 @@ export function Channels() {
             {screen.section === 'list' && (
               <>
                 <p>{channels[provider].limits}</p>
+                {workspace.demo && provider === 'instagram' && <KeywordPreview />}
                 {byChannel(provider).map((row) => (
                   <button key={row.id} className="ch-list-row" onClick={() => open('account', row.id)}>
                     <ChannelIcon channel={provider} />

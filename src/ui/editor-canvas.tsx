@@ -68,7 +68,7 @@ type CanvasNode = Node<
   'block'
 >
 type Tool = 'inspect' | 'palette' | 'find' | 'issues' | 'simulate'
-type Dialog = 'versions' | 'runs' | 'publish' | 'shortcuts'
+type Dialog = 'versions' | 'runs' | 'publish' | 'shortcuts' | 'reload'
 const toolTitles: Record<Tool, string> = {
   inspect: 'Step settings',
   palette: 'Add a step',
@@ -275,7 +275,10 @@ export function Studio({ initial }: { initial: Flow }) {
     saving,
     busy,
     error,
+    conflict,
     flush,
+    leave,
+    loadLatest,
     change,
     edit,
     move,
@@ -469,6 +472,14 @@ export function Studio({ initial }: { initial: Flow }) {
     setOrigin(undefined)
     focus(next.node.id)
   }
+  async function reload() {
+    if (await loadLatest()) {
+      clear()
+      setMeasurements({})
+      setDialog(undefined)
+      fit()
+    }
+  }
   function navigate(direction: 'undo' | 'redo') {
     move(direction)
     if (tool === 'inspect' && !history.current.draft.nodes.some((n) => n.id === selected[0])) clear()
@@ -540,7 +551,7 @@ export function Studio({ initial }: { initial: Flow }) {
           title="All automations"
           disabled={busy}
           onClick={async () => {
-            if (await flush()) go('automations')
+            if (await leave()) go('automations')
           }}
         >
           <ArrowLeft size={18} />
@@ -560,11 +571,12 @@ export function Studio({ initial }: { initial: Flow }) {
             size="sm"
             aria-label="Save draft"
             title="Save draft (Ctrl or ⌘ S)"
+            disabled={conflict}
             onClick={() => flush()}
           >
             {error ? <CloudOff size={16} /> : dirty ? <Save size={15} /> : <Cloud size={16} />}
             <span className="ed-sync" aria-live="polite">
-              {error ? 'Unsaved' : saving ? 'Saving…' : dirty ? 'Save' : 'Saved'}
+              {conflict ? 'Out of date' : error ? 'Unsaved' : saving ? 'Saving…' : dirty ? 'Save' : 'Saved'}
             </span>
           </Button>
         )}
@@ -594,7 +606,7 @@ export function Studio({ initial }: { initial: Flow }) {
         {allowed && (
           <Button
             size="sm"
-            disabled={busy}
+            disabled={busy || conflict}
             onClick={() => (issues.length ? setPanel('issues') : setDialog('publish'))}
           >
             Publish
@@ -602,21 +614,63 @@ export function Studio({ initial }: { initial: Flow }) {
         )}
       </div>
       {error && (
-        <div className="ed-warning">
-          <span>{error}</span>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={async () => {
-              const id = await saveCopy()
-              if (id) go('automations', id)
-            }}
-          >
-            <Copy size={14} />
-            Save a copy
-          </Button>
+        <div className="ed-warning ed-save-warning" role="alert">
+          <span>
+            {error} {dirty && 'Your changes are still in this tab.'}
+          </span>
+          {conflict ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || saving}
+              onClick={() => (dirty ? setDialog('reload') : reload())}
+            >
+              Load latest
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" disabled={busy || saving} onClick={flush}>
+              Retry save
+            </Button>
+          )}
+          {allowed && dirty && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || saving}
+              onClick={async () => {
+                const id = await saveCopy()
+                if (id) go('automations', id)
+              }}
+            >
+              <Copy size={14} />
+              Save a copy
+            </Button>
+          )}
         </div>
+      )}
+      {dialog === 'reload' && (
+        <Modal
+          open
+          title="Discard unsaved changes?"
+          onClose={() => {
+            if (!busy) setDialog(undefined)
+          }}
+        >
+          <div className="stack">
+            <p>
+              Loading the latest draft removes your local edits and undo history. To keep both drafts, cancel
+              and choose Save a copy.
+            </p>
+            <div className="ed-end row">
+              <Button variant="ghost" disabled={busy} onClick={() => setDialog(undefined)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={busy || saving} onClick={reload}>
+                Discard and load latest
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
       <div className="ed-work">
         <div
@@ -918,7 +972,7 @@ export function Studio({ initial }: { initial: Flow }) {
                 Cancel
               </Button>
               <Button
-                disabled={busy}
+                disabled={busy || conflict}
                 onClick={async () => {
                   if (await publish()) setDialog(undefined)
                 }}

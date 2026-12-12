@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowUpRight,
   Bookmark,
@@ -38,6 +39,7 @@ import {
   useData,
 } from './kit'
 import { AssistDialog, channelTitle, errorText, type Preferences, SavedDialog } from './inbox-dialogs'
+import { draftSlot, requestKey, useDraft } from './inbox-drafts'
 import { checkAttachment, priorities, textLimits } from '../shared/inbox'
 
 type Conversation = {
@@ -49,6 +51,7 @@ type Conversation = {
   email: string
   phone: string
   connection?: string
+  unified?: boolean
   tags: string[]
   score: number
   stage: string
@@ -90,6 +93,7 @@ type Thread = {
   messages: Message[]
   more: boolean
   blocked: string | null
+  restricted?: string | null
 }
 type Update = {
   assigneeId?: string | null
@@ -305,10 +309,13 @@ type ComposeProps = {
 function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }: ComposeProps) {
   const { detail: v, templates } = thread
   const [note, setNote] = useState(false)
-  const [replyText, setReply] = useState('')
-  const [noteText, setInternal] = useState('')
-  const text = note ? noteText : replyText
-  const set = note ? setInternal : setReply
+  const { user, workspace } = useApp()
+  const reply = useDraft(draftSlot(workspace.id, user.id, v.id, comment?.id || 'reply'))
+  const internal = useDraft(draftSlot(workspace.id, user.id, v.id, 'note'))
+  const draft = note ? internal : reply
+  const { text, set } = draft
+  const pending = useRef(false)
+  const textOnly = !note && (v.unified || ['line', 'viber'].includes(v.channel))
   const [busy, waiting] = useState(false)
   const [replyFile, pickReply] = useState<Upload>()
   const [internalFile, pickInternal] = useState<Upload>()
@@ -326,10 +333,9 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
     ? ''
     : v.status === 'resolved'
       ? 'Reopen this conversation to reply.'
-      : comment || template
-        ? ''
-        : thread.blocked
+      : thread.restricted || (comment || template ? '' : thread.blocked)
   useEffect(() => {
+    showError('')
     if (comment) {
       setNote(false)
       choose('')
@@ -362,7 +368,14 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
     }
   }
   async function send() {
-    if (busy || restricted || (!template && !file && !text.trim())) return
+    if (
+      busy ||
+      pending.current ||
+      restricted ||
+      (!template && (text.length > max || (!file && !text.trim())))
+    )
+      return
+    pending.current = true
     waiting(true)
     showError('')
     const payload = {
@@ -373,20 +386,26 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
       templateId: template?.id,
       comment: comment?.id,
     }
-    const body = JSON.stringify(payload)
-    if (previous.current?.body !== body) previous.current = { body, key: crypto.randomUUID() }
     try {
-      await api('inbox/send', { ...payload, key: previous.current.key })
+      const body = JSON.stringify(payload)
+      if (previous.current?.body !== body)
+        previous.current = { body, key: file || template ? requestKey() : draft.key }
+      const result = await api('inbox/send', { ...payload, key: previous.current.key })
+      if (!result?.id)
+        throw new Error(
+          'The server did not confirm this message. Retry without editing to avoid a duplicate.'
+        )
       previous.current = undefined
       pick(undefined)
       choose('')
-      set('')
+      if (!template) draft.clear()
       setNote(false)
       clearComment()
       reload()
     } catch (e) {
       showError(errorText(e))
     } finally {
+      pending.current = false
       waiting(false)
     }
   }
@@ -423,6 +442,7 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
           <select
             className="ib-template"
             aria-label="Approved template"
+            disabled={busy}
             value={templateId}
             onChange={(e) => {
               choose(e.target.value)
@@ -441,7 +461,13 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
       {comment && (
         <div className="ib-banner">
           <span>Private reply to “{comment.body.slice(0, 64)}”</span>
-          <Button variant="ghost" size="icon" aria-label="Cancel private reply" onClick={clearComment}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Cancel private reply"
+            disabled={busy}
+            onClick={clearComment}
+          >
             <X size={14} />
           </Button>
         </div>
@@ -467,7 +493,7 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
             value={template?.body || text}
             onChange={(e) => set(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === 'Enter' && !e.shiftKey && !e.repeat && !e.nativeEvent.isComposing) {
                 e.preventDefault()
                 void send()
               }
@@ -480,6 +506,7 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
               <Button
                 variant="ghost"
                 size="icon"
+                disabled={busy}
                 aria-label="Remove attachment"
                 onClick={() => pick(undefined)}
               >
@@ -507,18 +534,8 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
           size="icon"
           variant="ghost"
           aria-label="Attach file"
-          title={
-            !note && ['line', 'viber'].includes(v.channel)
-              ? 'Use a text link for this channel'
-              : 'Attach file up to 2 MB'
-          }
-          disabled={
-            !!restricted ||
-            busy ||
-            !!template ||
-            !!comment ||
-            (!note && ['line', 'viber'].includes(v.channel))
-          }
+          title={textOnly ? 'Use a text link for this channel' : 'Attach file up to 2 MB'}
+          disabled={!!restricted || busy || !!template || !!comment || textOnly}
           onClick={() => fileRef.current?.click()}
         >
           <Paperclip size={17} />
@@ -545,8 +562,21 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
           <Sparkles size={16} />
           <span>Assist</span>
         </Button>
+        {!template && !!text && (
+          <small
+            className={'ib-draft' + (text.length > max ? ' ib-failed' : '')}
+            title={
+              draft.saved
+                ? 'Text saved in this tab for 12 hours. Attachments are not saved.'
+                : 'Storage unavailable. Keep this conversation open.'
+            }
+          >
+            {text.length >= max * 0.9 ? text.length + ' / ' + max : draft.saved ? 'Draft saved' : 'Unsaved'}
+          </small>
+        )}
         <Button
           size="sm"
+          title={note ? 'Save internal note' : 'Enter to send, Shift + Enter for a new line'}
           className="ib-send"
           disabled={
             busy || !!restricted || (!template && !text.trim() && !file) || (text.length > max && !template)
@@ -567,7 +597,7 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
           insert={(s) => {
             choose('')
             setNote(false)
-            setReply((old) => (old ? old + '\n' + s : s))
+            reply.set((old) => (old ? old + '\n' + s : s))
           }}
         />
       )}
@@ -674,8 +704,14 @@ function Bubble({ m, reply, write }: { m: Message; reply?: (m: Message) => void;
   )
 }
 
-type ThreadProps = { id: string; prefs: Preferences; reloadPrefs: () => void; refreshList: () => void }
-export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps) {
+type ThreadProps = {
+  id: string
+  active: boolean
+  prefs: Preferences
+  reloadPrefs: () => void
+  refreshList: () => void
+}
+export function InboxThread({ id, active, prefs, reloadPrefs, refreshList }: ThreadProps) {
   const { data, error, reload } = useData<Thread>('inbox/thread', { id })
   const { user, go } = useApp()
   const [older, prepend] = useState<Message[]>([])
@@ -693,7 +729,8 @@ export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps
   const [details, show] = useState(false)
   const [comment, reply] = useState<Message>()
   const box = useRef<HTMLDivElement>(null)
-  const follow = useRef(true)
+  const [following, follow] = useState(true)
+  const [interacted, interact] = useState(false)
   const seen = useRef('')
   const write = user.role !== 'viewer'
   const last = data?.messages.at(-1)?.id
@@ -705,32 +742,41 @@ export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps
   async function change(p: Update) {
     try {
       const result = await api('inbox/update', { id, ...p })
-      if (result.stale) seen.current = ''
+      if (result.stale) {
+        seen.current = ''
+        if (p.status === 'resolved') toast.info('A new message arrived. Review it before resolving.')
+      }
       refresh()
       if (p.human === false)
         toast.success('New messages can trigger automations. Resume paused runs separately.')
       if (p.human === true) toast.success('Automations paused for this conversation')
     } catch (e) {
+      if (p.read) seen.current = ''
       toast.error(errorText(e))
     }
   }
   useEffect(() => {
-    if (box.current && follow.current) box.current.scrollTop = box.current.scrollHeight
+    if (!following) return
+    if (box.current) box.current.scrollTop = box.current.scrollHeight
     const read = () => {
-      if (document.hidden || !last || !write || !unread || seen.current === last) return
+      if ((!active && !interacted) || document.hidden || !last || !write || !unread || seen.current === last)
+        return
       seen.current = last
       void change({ read: true, seen: last })
     }
     read()
     document.addEventListener('visibilitychange', read)
     return () => document.removeEventListener('visibilitychange', read)
-  }, [last, unread, write])
+  }, [last, unread, write, following, active, interacted])
   if (!data)
     return (
       <section className="ib-conversation">
         {error ? (
           <div className="stack ib-block">
             <ErrorBox error={error} />
+            <Button variant="outline" onClick={reload}>
+              Try again
+            </Button>
             <Button variant="outline" onClick={() => go('inbox')}>
               Back to conversations
             </Button>
@@ -762,7 +808,12 @@ export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps
   const profile = <Assignment v={v} prefs={prefs} write={write} change={change} />
   return (
     <>
-      <section className="ib-conversation" aria-label={'Conversation with ' + v.name}>
+      <section
+        className="ib-conversation"
+        onPointerDown={() => interact(true)}
+        onFocusCapture={() => interact(true)}
+        aria-label={'Conversation with ' + v.name}
+      >
         <div className="ib-thread-title">
           <Button
             size="icon"
@@ -790,7 +841,7 @@ export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps
                 aria-label={unread ? 'Mark read' : 'Mark unread'}
                 onClick={() => {
                   seen.current = last || ''
-                  void change({ read: !unread })
+                  void change({ read: !!unread, seen: last })
                 }}
               >
                 {unread ? <MailOpen size={16} /> : <Mail size={16} />}
@@ -810,7 +861,7 @@ export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps
                 variant="outline"
                 aria-label={resolved ? 'Reopen' : 'Resolve'}
                 title={resolved ? 'Reopen' : 'Resolve'}
-                onClick={() => void change({ status: resolved ? 'open' : 'resolved' })}
+                onClick={() => void change({ status: resolved ? 'open' : 'resolved', seen: last })}
               >
                 {resolved ? <RotateCcw size={15} /> : <CircleCheck size={15} />}
                 <span>{resolved ? 'Reopen' : 'Resolve'}</span>
@@ -840,7 +891,7 @@ export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps
           ref={box}
           onScroll={(e) => {
             const el = e.currentTarget
-            follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90
+            follow(el.scrollHeight - el.scrollTop - el.clientHeight < 24)
           }}
         >
           {data.more && hasMore && (
@@ -863,7 +914,12 @@ export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps
               <Bubble
                 m={m}
                 reply={
-                  write && !resolved && !v.suppressed && v.consent !== 'revoked' && v.channel === 'instagram'
+                  write &&
+                  !data.restricted &&
+                  !resolved &&
+                  !v.suppressed &&
+                  v.consent !== 'revoked' &&
+                  v.channel === 'instagram'
                     ? reply
                     : undefined
                 }
@@ -872,13 +928,18 @@ export function InboxThread({ id, prefs, reloadPrefs, refreshList }: ThreadProps
             </div>
           ))}
         </div>
+        {!following && (
+          <Button size="sm" variant="secondary" className="ib-latest" onClick={() => follow(true)}>
+            <ArrowDown size={14} /> Jump to latest {unread > 0 && <span>({unread} unread)</span>}
+          </Button>
+        )}
         {write ? (
           <Composer
             thread={data}
             prefs={prefs}
             reloadPrefs={reloadPrefs}
             reload={() => {
-              follow.current = true
+              follow(true)
               refresh()
             }}
             comment={comment}

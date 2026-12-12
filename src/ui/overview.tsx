@@ -41,6 +41,7 @@ import {
   Loading,
   ErrorBox,
 } from './kit'
+import { Launch, Pulse, Walkthrough } from './launch'
 import './overview.css'
 
 const metrics = [
@@ -380,6 +381,7 @@ export function Overview({ analytics = false }: { analytics?: boolean }) {
   const [days, setDays] = useState(14)
   const { user, go } = useApp()
   const { data: d, loading, error } = useData('dashboard/overview', { days })
+  const fresh = !analytics && !!d?.instagram && !d.totals.total && !d.flows.length && !d.channels.length
   const edit = ['owner', 'admin', 'editor'].includes(user.role)
   const now = d?.series.slice(-days),
     past = d?.series.slice(0, days)
@@ -403,27 +405,36 @@ export function Overview({ analytics = false }: { analytics?: boolean }) {
       description={
         analytics
           ? 'Track engagement, conversions and response times across your channels.'
-          : `Welcome back, ${user.name.split(' ')[0]}. Here’s what’s happening in your workspace.`
+          : fresh
+            ? 'Start with Instagram, then invite your team to the workspace.'
+            : `Welcome back, ${user.name.split(' ')[0]}. Here’s what’s happening in your workspace.`
       }
       actions={
         <>
-          <label className="ov-date">
-            <CalendarDays size={16} />
-            <select aria-label="Report period" value={days} onChange={(e) => setDays(Number(e.target.value))}>
-              {[7, 14, 30, 90].map((n) => (
-                <option key={n} value={n}>
-                  Last {n} days
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={15} />
-          </label>
+          {!fresh && (
+            <label className="ov-date">
+              <CalendarDays size={16} />
+              <select
+                aria-label="Report period"
+                value={days}
+                onChange={(e) => setDays(Number(e.target.value))}
+              >
+                {[7, 14, 30, 90].map((n) => (
+                  <option key={n} value={n}>
+                    Last {n} days
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={15} />
+            </label>
+          )}
           {analytics ? (
             <Button disabled={!d} onClick={download}>
               Export CSV
             </Button>
           ) : (
-            edit && (
+            edit &&
+            !fresh && (
               <Button onClick={() => go('automations', 'new')}>
                 <Plus size={17} />
                 New automation
@@ -439,7 +450,9 @@ export function Overview({ analytics = false }: { analytics?: boolean }) {
       ) : (
         d && (
           <>
-            {!d.totals.connected && !analytics && (
+            {d.instagram && !analytics && <Launch summary={d.instagram} days={days} />}
+            {fresh && !d.instagram.enabled && <Walkthrough />}
+            {!d.instagram && !d.totals.connected && !analytics && (
               <div className="card ov-start">
                 <div>
                   <h2>Bring your first conversation into Ownvero</h2>
@@ -450,67 +463,75 @@ export function Overview({ analytics = false }: { analytics?: boolean }) {
                 </Button>
               </div>
             )}
-            <div className="ov-kpis">
-              {metrics.map((m) => (
-                <Kpi key={m[0]} item={m} data={now} past={past} />
-              ))}
-            </div>
-            <div className="ov-grid">
-              <Activity data={now} />
-              <Breakdown channels={d.channels} />
-            </div>
-            {analytics && (
-              <div className="ov-grid">
-                <div className="card ov-analytics">
-                  <h2>Conversion sources</h2>
-                  {d.conversions.length ? (
-                    <div className="ov-table-scroll">
-                      <table className="table">
-                        <thead>
-                          <tr>
-                            <th>Source</th>
-                            <th>Event</th>
-                            <th>Count</th>
-                            <th>Value</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {d.conversions.map((x: any, i: number) => (
-                            <tr key={i}>
-                              <td>{channelNames[x.source] || x.source || 'Direct'}</td>
-                              <td>{x.name}</td>
-                              <td>{x.count}</td>
-                              <td>
-                                {x.currency} {x.value}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : (
-                    <Empty title="No conversions recorded" />
-                  )}
-                </div>
-                <div className="card ov-analytics">
-                  <h2>Inbox performance</h2>
-                  {[
-                    ['Average first response', d.totals.response === null ? '—' : d.totals.response + 's'],
-                    ['Open conversations', d.totals.open],
-                    ['Unread conversations', d.totals.unread],
-                    ['Delivery issues', d.totals.issues],
-                  ].map(([a, b]) => (
-                    <div key={a} className="ov-stat">
-                      {a}
-                      <b>{b}</b>
-                    </div>
+            {!fresh && (
+              <>
+                {!analytics && !d.instagram && <Pulse totals={d.totals} />}
+                <div className="ov-kpis">
+                  {metrics.map((m) => (
+                    <Kpi key={m[0]} item={m} data={now} past={past} />
                   ))}
                 </div>
-              </div>
+                <div className="ov-grid">
+                  <Activity data={now} />
+                  <Breakdown channels={d.channels} />
+                </div>
+                {analytics && (
+                  <div className="ov-grid">
+                    <div className="card ov-analytics">
+                      <h2>Conversion sources</h2>
+                      {d.conversions.length ? (
+                        <div className="ov-table-scroll">
+                          <table className="table">
+                            <thead>
+                              <tr>
+                                <th>Source</th>
+                                <th>Event</th>
+                                <th>Count</th>
+                                <th>Value</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {d.conversions.map((x: any, i: number) => (
+                                <tr key={i}>
+                                  <td>{channelNames[x.source] || x.source || 'Direct'}</td>
+                                  <td>{x.name}</td>
+                                  <td>{x.count}</td>
+                                  <td>
+                                    {x.currency} {x.value}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <Empty title="No conversions recorded" />
+                      )}
+                    </div>
+                    <div className="card ov-analytics">
+                      <h2>Inbox performance</h2>
+                      {[
+                        [
+                          'Average first response',
+                          d.totals.response === null ? '—' : d.totals.response + 's',
+                        ],
+                        ['Open conversations', d.totals.open],
+                        ['Unread conversations', d.totals.unread],
+                        ['Delivery issues', d.totals.issues],
+                      ].map(([a, b]) => (
+                        <div key={a} className="ov-stat">
+                          {a}
+                          <b>{b}</b>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="ov-grid">
+                  <Recent d={d} />
+                </div>
+              </>
             )}
-            <div className="ov-grid">
-              <Recent d={d} />
-            </div>
             {analytics && (
               <p className="muted">
                 Daily figures use UTC. Message totals include inbound and accepted outbound messages.

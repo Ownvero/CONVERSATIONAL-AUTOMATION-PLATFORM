@@ -7,17 +7,29 @@ export const instagramHook = '/api/v1/instagram/webhook'
 export const instagramRedirect = origin + '/api/v1/channels/oauth'
 export const instagramAccount = z.string().regex(/^\d{1,40}$/)
 export const unified = () => process.env.INSTAGRAM_LOGIN === 'unified'
-export const approved = () => process.env.INSTAGRAM_LIVE_SENDS === 'true'
+// An invalid test audience must never widen to the entire account.
+export function testAudience() {
+  const raw = process.env.INSTAGRAM_TEST_USERNAME
+  if (!raw) return ''
+  const name = raw.trim().replace(/^@/, '').toLowerCase()
+  return /^(?!\.)(?!.*\.\.)[a-z0-9_.]{1,30}(?<!\.)$/.test(name) ? name : null
+}
+export const approved = () => process.env.INSTAGRAM_LIVE_SENDS === 'true' && testAudience() !== null
+const settingsSchema = z.object({
+  INSTAGRAM_META_APP_ID: instagramAccount,
+  INSTAGRAM_META_CONFIG_ID: instagramAccount,
+  INSTAGRAM_META_APP_SECRET: z.string().min(16),
+  INSTAGRAM_VERIFY_TOKEN: z.string().regex(/^[a-zA-Z0-9_-]{16,128}$/),
+})
 export function settings() {
-  const env = z
-    .object({
-      INSTAGRAM_META_APP_ID: instagramAccount,
-      INSTAGRAM_META_CONFIG_ID: instagramAccount,
-      INSTAGRAM_META_APP_SECRET: z.string().min(16),
-      INSTAGRAM_VERIFY_TOKEN: z.string().regex(/^[a-zA-Z0-9_-]{16,128}$/),
-    })
-    .safeParse(process.env)
+  const env = settingsSchema.safeParse(process.env)
   return env.success && unified() ? env.data : undefined
+}
+export function missingSettings() {
+  const env = settingsSchema.safeParse(process.env)
+  const keys = env.success ? [] : env.error.issues.map((issue) => String(issue.path[0]))
+  if (!origin.startsWith('https://')) keys.push('APP_ORIGIN (HTTPS)')
+  return keys
 }
 function config() {
   const env = settings()
@@ -249,13 +261,19 @@ export function tokenOf(n: any): string {
     !n.secret ||
     !n.config?.unified ||
     n.status !== 'connected' ||
-    (n.config.expiresAt && Date.parse(n.config.expiresAt) <= Date.now())
+    (n.config.expiresAt && !(Date.parse(n.config.expiresAt) > Date.now()))
   )
     throw new MetaError('reconnect', 'Reconnect Instagram. Access is missing or expired.')
-  const secret = JSON.parse(unseal(n.secret)),
-    env = settings()
+  let secret
+  try {
+    secret = JSON.parse(unseal(n.secret))
+  } catch {
+    throw new MetaError('reconnect', 'Reconnect Instagram. Saved access could not be read.')
+  }
+  const env = settings()
   if (
     !env ||
+    !secret ||
     secret.appId !== env.INSTAGRAM_META_APP_ID ||
     secret.configId !== env.INSTAGRAM_META_CONFIG_ID ||
     !secret.token

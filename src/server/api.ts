@@ -104,7 +104,11 @@ export async function buildAPI({ realtime = true } = {}) {
           ...(process.env.DEBUG_LOCAL === '1' ? { detail: error.message, stack: error.stack } : {}),
         })
       )
-    reply.code(code).send({ error: message, requestId: req.id })
+    reply.code(code).send({
+      error: message,
+      requestId: req.id,
+      ...(error instanceof auth.SessionChanged ? { sessionChanged: true } : {}),
+    })
   })
   app.get('/api/v1/health', async () => {
     const [r] = (

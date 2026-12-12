@@ -102,14 +102,63 @@ async function slot(c: Ctx, key: string, ms: number) {
   )
   if (!ok.length) return (await c.q('select next_at from rate_slots where key=$1', [key]))[0].next_at as Date
 }
+// An exhausted job must not leave a reserved attempt permanently marked as
+// sending. Keep the inbox DM untouched if only the public follow-up failed.
+export async function deadDelivery(c: Ctx, mid: string, publicReply: boolean) {
+  const [row] = await c.q(
+    publicReply
+      ? `update instagram_public set status=case when status='sending' then 'uncertain' else 'failed' end
+        where message_id=$1 and status in ('sending','queued') returning status`
+      : `update messages set status=case when status='sending' then 'uncertain' else 'failed' end
+        where id=$1 and status in ('sending','queued') returning status`,
+    [mid]
+  )
+  if (row?.status === 'uncertain') {
+    const attempts = await c.q(
+      `update instagram_activity set status='uncertain',detail='Delivery was interrupted. Check Instagram before taking any action.'
+       where message_id=$1 and status='sending' and (kind in ('public','fallback'))=$2 returning connection_id,kind`,
+      [mid, publicReply]
+    )
+    for (const attempt of attempts)
+      await c.emit('instagram.attempt', {
+        connectionId: attempt.connection_id,
+        kind: attempt.kind,
+        status: 'uncertain',
+      })
+  }
+}
+
+// Lock the *current* claim in each transaction. A worker may have been
+// suspended before reservation or between reservation and the outbound call.
+// Finalising the job in the result transaction also persists any retry clock
+// with its provider response, even if the worker stops immediately at COMMIT.
+export type DeliveryLease = {
+  lock: (c: Ctx) => Promise<boolean>
+  finish: (c: Ctx, schedule?: Date | 'retry') => Promise<void>
+}
+type StageResult = 'reserved' | 'retry' | Date | void
+async function deliveryStage(
+  wid: string,
+  claim: DeliveryLease | undefined,
+  step: (c: Ctx) => Promise<StageResult>
+) {
+  return tenant(wid, async (c) => {
+    if (claim && !(await claim.lock(c))) return
+    const result = await step(c)
+    if (claim && result !== 'reserved') await claim.finish(c, result || undefined)
+    return result
+  })
+}
+
 export async function dispatch(
   wid: string,
   mid: string,
   attempt: number,
-  provider?: typeof import('./channels').send
+  provider?: typeof import('./channels').send,
+  claim?: DeliveryLease
 ): Promise<Date | undefined> {
   // Commit intent before crossing a network boundary. A replay of an unacknowledged attempt never sends again.
-  const reservation = await tenant(wid, async (c) => {
+  const reservation = await deliveryStage(wid, claim, async (c) => {
     const row = await load(c, mid)
     if (!row) return
     const { m, i, n } = row
@@ -152,10 +201,10 @@ export async function dispatch(
     if (c.demo || i.channel === 'webchat') return settle(c, m, c.demo ? 'demo' : 'sent')
     if (isUnified(row)) await instagram.activity(c, n.id, m, kindOf(m), 'sending')
     await c.q("update messages set status='sending' where id=$1", [mid])
-    return true
+    return 'reserved'
   })
-  if (reservation !== true) return reservation || undefined
-  return tenant(wid, async (c) => {
+  if (reservation !== 'reserved') return reservation instanceof Date ? reservation : undefined
+  return deliveryStage(wid, claim, async (c) => {
     const row = await load(c, mid)
     if (!row || row.m.status !== 'sending') return
     const { m, i, n } = row
@@ -194,18 +243,22 @@ export async function dispatch(
     }
   }).then((result) => {
     if (result instanceof Date) return result
-    if (result === 'retry') throw Error('Retry delivery')
+    if (!claim && result === 'retry') throw Error('Retry delivery')
     return undefined
   })
 }
 
 // Commit the public reply reservation independently. If a worker is lost
 // after POST, a new lease marks the outcome unknown instead of posting twice.
-export async function dispatchPublic(wid: string, mid: string): Promise<Date | undefined> {
+export async function dispatchPublic(
+  wid: string,
+  mid: string,
+  claim?: DeliveryLease
+): Promise<Date | undefined> {
   async function change(c: Ctx, status: string) {
     await c.q('update instagram_public set status=$2 where message_id=$1', [mid, status])
   }
-  async function stage(c: Ctx, send: boolean) {
+  async function stage(c: Ctx, send: boolean): Promise<StageResult> {
     const [job] = await c.q('select * from instagram_public where message_id=$1 for update', [mid])
     if (!job || !['queued', 'sending'].includes(job.status) || c.demo) return
     const row = await load(c, mid)
@@ -226,7 +279,7 @@ export async function dispatchPublic(wid: string, mid: string): Promise<Date | u
       if (pause) return pause
       await change(c, 'sending')
       await instagram.activity(c, n.id, m, kind, 'sending')
-      return true
+      return 'reserved'
     }
     if (job.status !== 'sending') return
     try {
@@ -239,8 +292,8 @@ export async function dispatchPublic(wid: string, mid: string): Promise<Date | u
       return retryAt
     }
   }
-  const reserved = await tenant(wid, (c) => stage(c, false))
-  if (reserved !== true) return reserved || undefined
-  const outcome = await tenant(wid, (c) => stage(c, true))
+  const reserved = await deliveryStage(wid, claim, (c) => stage(c, false))
+  if (reserved !== 'reserved') return reserved instanceof Date ? reserved : undefined
+  const outcome = await deliveryStage(wid, claim, (c) => stage(c, true))
   return outcome instanceof Date ? outcome : undefined
 }

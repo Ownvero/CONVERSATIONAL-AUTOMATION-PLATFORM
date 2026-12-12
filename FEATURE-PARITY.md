@@ -1,6 +1,15 @@
 # Feature parity and release gates
 
-## Instagram pilot update
+## 12 December 2026 · operator experience
+
+| Workflow | Included in the self-hosted build | Limit |
+| --- | --- | --- |
+| Instagram setup | Configuration checklist, connection shortcut, local GUIDE walkthrough and blocked-DM example | A preview never sends a message or establishes provider approval. |
+| Inbox | Read state, per-conversation drafts, saved request IDs for unchanged retries and message search | Text drafts last up to 12 hours in the same tab when browser storage is available. Attachments are excluded. |
+| Team editing | Conflict detection, reload and save-a-copy options for workflows, stale rule protection and workspace mismatch handling | Review conflicts before publishing. |
+| Delivery operations | Worker heartbeat, delayed queue retries, acceptance counts and uncertain outcome tracking | A Meta acceptance is separate from inbox delivery or reading. |
+
+## Earlier Instagram pilot update
 
 The dedicated Unified Login path supports one active keyword rule per account, a link in the first private reply, optional public acknowledgement, recipient-block fallback, test audience restriction and attempt history. It handles post and reel comments. Live broadcasts are excluded. The live Meta acceptance gate remains open. See the [operator guide](docs/instagram-live.md).
 

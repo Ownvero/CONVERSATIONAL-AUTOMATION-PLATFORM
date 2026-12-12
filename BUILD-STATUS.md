@@ -1,6 +1,12 @@
 # Build status
 
-## Instagram pilot update
+## 12 December 2026 · team package
+
+The separate Instagram installation now opens with a setup checklist, worker status and an interactive, local GUIDE example. Delivery counts are based on stored activity, scoped to the workspace. Inbox drafts, search, autosave recovery, protection against a workspace change in a second tab, and transactional worker retries are included. The package needs no new database migration.
+
+For a clean installation open [START-HERE.html](START-HERE.html). Existing operators should use [the upgrade instructions](docs/instagram-live.md#8-troubleshooting-and-operations). The public demo remains unchanged. The [release report](RELEASE-REPORT.md) separates local evidence from the outstanding real Instagram acceptance test.
+
+## Earlier Instagram pilot update
 
 A [separate installer](docs/instagram-live.md) provides empty local and HTTPS server setups. The private app and worker used a dedicated PostgreSQL cluster with demo mode off. Sign-in survived database and service restarts. A signed comment reached the activity log and Inbox in a Chromium test with mocked Meta requests. No live Instagram connection or delivery was verified. This update supersedes older Instagram and hosted Inbox status below.
 

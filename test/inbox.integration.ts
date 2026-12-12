@@ -51,6 +51,9 @@ test('inbox receipt, assignment, queues, notes, suppression, resolution and repo
     assert.equal(thread.messages.length, 1)
     await Promise.all(Array.from({ length: 10 }, (_, i) => receive('different' + i)))
     await run('update', { id: conversation, read: true, seen: thread.messages[0].id })
+    const stale = await run('update', { id: conversation, status: 'resolved', seen: thread.messages[0].id })
+    assert.equal(stale.stale, true)
+    assert.equal((await run('thread', { id: conversation })).detail.status, 'open')
     assert.equal((await run('thread', { id: conversation })).detail.unread, 11)
     await run('update', {
       id: conversation,
@@ -298,3 +301,47 @@ test('parallel conversation bursts preserve complete paged histories and distinc
     assert.equal(new Set([...old.messages, ...page.messages].map((m) => m.id)).size, 81)
     assert.equal((await run('list', { search: 'number 80' })).totals.open, 1)
   }))
+
+test('Unified Login rejects disabled manual replies before consuming a comment, while notes remain internal', async () => {
+  const prior = process.env.INSTAGRAM_LIVE_SENDS
+  process.env.INSTAGRAM_LIVE_SENDS = 'false'
+  try {
+    await fixture(async (wid, uid) => {
+      const run = user(wid, uid)
+      const connectionId = await insert(wid, 'instagram')
+      const received = await tenant(wid, (c) =>
+        inbound(c, {
+          channel: 'instagram',
+          connectionId,
+          address: '12345',
+          text: 'GUIDE',
+          eventId: 'comment_disabled',
+          type: 'comment',
+          meta: { commentAt: new Date().toISOString(), commentId: '987' },
+        })
+      )
+      assert.ok('conversationId' in received)
+      await tenant(wid, (c) =>
+        c.q('update connections set config=$2 where id=$1', [connectionId, { unified: true }])
+      )
+      const payload = { id: received.conversationId, body: 'Team draft', key: id() }
+      assert.match((await run('thread', payload)).restricted, /disabled/)
+      await assert.rejects(run('send', { ...payload, comment: received.messageId }), /disabled/)
+      await run('send', { ...payload, note: true })
+      const thread = await run('thread', payload)
+      assert.equal(thread.messages.length, 2)
+      assert.equal(thread.messages[0].private_eligible, true)
+      assert.equal(thread.messages[1].direction, 'note')
+      await tenant(wid, (c) =>
+        c.q('update connections set config=$2 where id=$1', [
+          connectionId,
+          { unified: true, expiresAt: '2000-01-01T00:00:00Z' },
+        ])
+      )
+      assert.match((await run('thread', payload)).restricted, /Reconnect Instagram/)
+    })
+  } finally {
+    if (prior === undefined) delete process.env.INSTAGRAM_LIVE_SENDS
+    else process.env.INSTAGRAM_LIVE_SENDS = prior
+  }
+})

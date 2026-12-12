@@ -1,5 +1,5 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ChartNoAxesCombined,
   ChevronLeft,
@@ -95,10 +95,13 @@ function Preview({ item, selected, onClick }: { item: Item; selected: boolean; o
   )
 }
 export function Inbox() {
-  const { user, go, selectedId } = useApp()
+  const { user, go, selectedId: routeId } = useApp()
+  const selectedId = routeId === 'unread' ? '' : routeId
   const [search, setSearch] = useState('')
+  const field = useRef<HTMLInputElement>(null)
+  const results = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
-  const [queue, selectQueue] = useState<Queue>('open')
+  const [queue, selectQueue] = useState<Queue>(routeId === 'unread' ? 'unread' : 'open')
   const [filters, filter] = useState<Filters>({})
   const [offset, page] = useState(0)
   const [dialog, open] = useState('')
@@ -113,7 +116,8 @@ export function Inbox() {
   })
   const me = prefs?.agents.find((a) => a.id === user.id)
   const admin = ['admin', 'owner'].includes(user.role)
-  const selected = selectedId || (!small ? automatic : '')
+  const defaultView = queue === 'open' && !search && !query && !offset && !Object.keys(filters).length
+  const selected = selectedId || (!small && defaultView ? automatic : '')
   const total = data?.totals[queue] || 0
   const first = data?.conversations[0]?.id
   useEffect(() => {
@@ -131,9 +135,37 @@ export function Inbox() {
     return () => clearTimeout(t)
   }, [search])
   useEffect(() => {
-    if (first && !selectedId && !automatic && !small) pick(first)
-  }, [first, small, selectedId, automatic])
+    if (defaultView && first && !selectedId && !automatic && !small) pick(first)
+  }, [first, small, selectedId, automatic, defaultView])
+  useEffect(() => {
+    function focusSearch(e: KeyboardEvent) {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented) return
+      if (
+        (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]')) ||
+        document.querySelector('[role="dialog"]') ||
+        !field.current?.offsetWidth
+      )
+        return
+      e.preventDefault()
+      field.current.select()
+    }
+    document.addEventListener('keydown', focusSearch)
+    return () => document.removeEventListener('keydown', focusSearch)
+  }, [])
+  useEffect(() => {
+    if (routeId === 'unread') {
+      selectQueue('unread')
+      page(0)
+      pick('')
+    }
+  }, [routeId])
+  function resetSelection() {
+    if (routeId) go('inbox')
+    pick('')
+  }
   function choose(next: Queue) {
+    if (queue === next && !offset) return
+    resetSelection()
     page(0)
     selectQueue(next)
   }
@@ -146,6 +178,7 @@ export function Inbox() {
     }
   }
   function apply(values: Filters) {
+    resetSelection()
     filter(Object.fromEntries(Object.entries(values).filter(([, value]) => !!value)))
     page(0)
   }
@@ -193,7 +226,14 @@ export function Inbox() {
           )}
         </div>
       </header>
-      {prefsError && <ErrorBox error={prefsError} />}
+      {prefsError && (
+        <div className="row">
+          <ErrorBox error={prefsError} />
+          <Button size="sm" variant="outline" onClick={reloadPrefs}>
+            Try again
+          </Button>
+        </div>
+      )}
       <div className="card ib-shell">
         <section className="ib-list" aria-label="Conversation queue">
           <div className="ib-find">
@@ -204,9 +244,25 @@ export function Inbox() {
                   type="search"
                   maxLength={160}
                   aria-label="Search conversations"
+                  ref={field}
+                  aria-keyshortcuts="/"
+                  title="Press / to search. Use the arrow keys to browse results."
                   placeholder="Search conversations"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    resetSelection()
+                    setSearch(e.target.value)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || !first || query !== search || error) return
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault()
+                      results.current?.querySelector<HTMLButtonElement>('.ib-preview')?.focus()
+                    } else if (e.key === 'Enter' && !e.repeat) {
+                      e.preventDefault()
+                      go('inbox', first)
+                    }
+                  }}
                 />
               </div>
               <Button
@@ -261,10 +317,27 @@ export function Inbox() {
               </div>
             )}
           </div>
-          <div className="ib-results">
+          <div
+            className="ib-results"
+            ref={results}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+              const rows = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('.ib-preview'))
+              const i = rows.indexOf(e.target as HTMLButtonElement)
+              if (i < 0) return
+              e.preventDefault()
+              if (i === 0 && e.key === 'ArrowUp') field.current?.focus()
+              else rows[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus()
+            }}
+          >
             {error ? (
-              <ErrorBox error={error} />
-            ) : !data ? (
+              <div className="stack ib-block">
+                <ErrorBox error={error} />
+                <Button size="sm" variant="outline" onClick={reload}>
+                  Try again
+                </Button>
+              </div>
+            ) : !data || query !== search ? (
               <Loading />
             ) : data.conversations.length ? (
               data.conversations.map((item) => (
@@ -307,7 +380,10 @@ export function Inbox() {
                 size="icon"
                 variant="ghost"
                 disabled={!offset}
-                onClick={() => page(offset - 40)}
+                onClick={() => {
+                  resetSelection()
+                  page(offset - 40)
+                }}
               >
                 <ChevronLeft size={16} />
               </Button>
@@ -319,7 +395,10 @@ export function Inbox() {
                 size="icon"
                 variant="ghost"
                 disabled={offset + 40 >= total}
-                onClick={() => page(offset + 40)}
+                onClick={() => {
+                  resetSelection()
+                  page(offset + 40)
+                }}
               >
                 <ChevronRight size={16} />
               </Button>
@@ -330,6 +409,7 @@ export function Inbox() {
           <InboxThread
             key={selected}
             id={selected}
+            active={!!selectedId}
             prefs={prefs}
             reloadPrefs={reloadPrefs}
             refreshList={reload}

@@ -510,14 +510,13 @@
         <p>Run from the installation directory. After changing private settings, apply them with</p>
         <pre>sh deploy/instagram/compose.sh up -d --wait</pre>
         <p>Check the running installation without contacting Meta with</p>
-        <pre>sh deploy/instagram/compose.sh exec -T api node scripts/check-instagram.mjs</pre>
+        <pre>sh install.sh check</pre>
         <p>
-          After an interrupted build or a verified backup, build the new version and start it with the
-          existing private settings and Docker volume.
+          If a build stops, fix the issue and keep <code>.env.instagram</code> and the original Docker volume.
+          To upgrade, pause automations, make a verified backup and copy the original private settings to the
+          new release folder on the same host. Resume from the folder containing the release you want to run.
         </p>
-        <pre>
-sh deploy/instagram/compose.sh build migrate
-sh deploy/instagram/compose.sh up -d --no-build --wait --wait-timeout 240</pre>
+        <pre>sh install.sh resume</pre>
         <p>
           Use <code>sh deploy/instagram/compose.sh stop</code> to stop services. Avoid volume deletion. Never
           run two workers against separate copies of live jobs. See
@@ -542,7 +541,9 @@ sh deploy/instagram/compose.sh up -d --no-build --wait --wait-timeout 240</pre>
       function refresh() {
         const email = byId('email').value.trim()
         const host = byId('domain').value.trim().toLowerCase()
-        const goodEmail = /^[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email)
+        const goodEmail =
+          email.length <= 254 &&
+          /^[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/.test(email)
         const goodHost = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)
         const valid = goodEmail && (!server || goodHost)
         byId('invalid').hidden = !((email && !goodEmail) || (server && host && !goodHost))

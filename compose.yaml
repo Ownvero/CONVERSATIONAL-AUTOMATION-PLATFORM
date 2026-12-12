@@ -43,8 +43,10 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Generate credentials with deploy/init.sh}
     volumes:
       - records:/var/lib/postgresql/data
+    # The entrypoint's temporary init server accepts socket connections only.
+    # The migrator needs the final server to be listening over TCP.
     healthcheck:
-      test: ["CMD-SHELL","pg_isready -U ownvero -d ownvero"]
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","ownvero","-d","ownvero"]
       interval: 5s
       timeout: 4s
       retries: 18
@@ -55,7 +57,9 @@ services:
     depends_on:
       db: {condition: service_healthy}
     environment:
-      <<: *env
+      APP_ORIGIN: ${APP_ORIGIN:?Set APP_ORIGIN in .env}
+      PREVIEW: ${PREVIEW:-false}
+      MASTER_KEY: ${MASTER_KEY:?Set MASTER_KEY in .env}
       DATABASE_URL: postgres://ownvero:${POSTGRES_PASSWORD}@db:5432/${DB_NAME:-ownvero}
       RUNTIME_PASSWORD: ${RUNTIME_PASSWORD}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?Set administrator email}
@@ -84,7 +88,7 @@ services:
       migrate: {condition: service_completed_successfully}
     command: ["node","--import","tsx","src/server/worker.ts"]
     healthcheck:
-      test: ["CMD","node","-e","fetch('http://api:3101/api/v1/health').then(r=>r.json()).then(r=>process.exit(r.worker?0:1))"]
+      test: ["CMD","node","-e","fetch('http://api:3101/api/v1/health').then(r=>r.ok?r.json():{}).then(r=>process.exit(r.database&&r.worker?0:1))"]
       interval: 30s
       timeout: 5s
       retries: 5

@@ -5,7 +5,11 @@ if [ -e .env.instagram ]; then echo 'Existing .env.instagram preserved.'; exit 1
 email=${1:-}
 domain=${2:-}
 case "$email" in *[!A-Za-z0-9_.@+-]*|'') echo 'Provide the owner email'; exit 1;; esac
-case "$email" in ?*@?*.?*) ;; *) echo 'Provide the owner email'; exit 1;; esac
+# Match the account validator before writing settings or starting PostgreSQL.
+if [ "${#email}" -gt 254 ] || ! printf '%s\n' "$email" | grep -Eq '^([A-Za-z0-9_+-]+\.)*[A-Za-z0-9_+-]+@([A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$'; then
+ echo 'Use a valid owner email address such as owner@example.com.' >&2
+ exit 1
+fi
 origin="https://$domain"
 port=3710
 proxy=1
@@ -22,14 +26,20 @@ fi
 case "$domain" in *[!a-zA-Z0-9.-]*) exit 1;; esac
 command -v openssl >/dev/null
 umask 077
+# Create all credentials first. A failing random source must not leave a
+# truncated configuration that the next attempt mistakes for an installation.
+credentials=$(
+ for key in ADMIN_PASSWORD MASTER_KEY POSTGRES_PASSWORD RUNTIME_PASSWORD INSTAGRAM_VERIFY_TOKEN; do
+   value=$(openssl rand -hex 32) || exit 1
+   [ "${#value}" -eq 64 ] || exit 1
+   printf '%s=%s\n' "$key" "$value"
+ done
+)
 set -C
 {
  printf 'APP_ORIGIN=%s\nSITE_HOST=%s\nADMIN_EMAIL=%s\n' "$origin" "$domain" "$email"
  printf 'PORT=%s\nTRUST_PROXY=%s\nOWNVERO_IMAGE=%s\n' "$port" "$proxy" "$image"
- for key in ADMIN_PASSWORD MASTER_KEY POSTGRES_PASSWORD RUNTIME_PASSWORD INSTAGRAM_VERIFY_TOKEN; do
-    value=$(openssl rand -hex 32)
-    printf '%s=%s\n' "$key" "$value"
- done
+ printf '%s\n' "$credentials"
  cat <<'CONF'
 DB_NAME=ownvero
 PREVIEW=false

@@ -443,9 +443,12 @@ export async function callback(c: Ctx, query: any) {
           ? { accounts, appSecret, verifyToken }
           : { error: 'No eligible accounts were granted' }
       }
-    } catch {
+    } catch (e) {
       payload = {
-        error: 'Could not exchange the authorization code. Check the app settings and permissions.',
+        error:
+          e instanceof instagram.MetaError
+            ? e.message
+            : 'Could not exchange the authorization code. Check the app settings and permissions.',
       }
     }
   }
@@ -488,10 +491,18 @@ async function choose(c: Ctx, b: any) {
 async function subscribe(c: Ctx, b: any) {
   allowLive(c)
   const row = await getConnection(c, b, true)
-  const k = credentials(row)
   if (row.channel === 'instagram' && row.config.unified) {
-    await instagram.subscribeAccount(row.account, instagram.tokenOf(row))
-  } else if (row.channel === 'viber') {
+    try {
+      await instagram.subscribeAccount(row.account, instagram.tokenOf(row))
+    } catch (error) {
+      if (!(error instanceof instagram.MetaError)) throw error
+      if (error.outcome === 'reconnect') await instagram.revoke(c, row)
+      return { ok: false, error: error.message }
+    }
+    return markSubscribed(c, row.id)
+  }
+  const k = credentials(row)
+  if (row.channel === 'viber') {
     await callProvider(
       jsonPost(
         viber + '/set_webhook',
@@ -529,11 +540,14 @@ async function subscribe(c: Ctx, b: any) {
     )
     if (!response.success) fail('The provider did not confirm webhook registration')
   } else fail('Configure this webhook in the provider dashboard')
+  return markSubscribed(c, row.id)
+}
+async function markSubscribed(c: Ctx, connectionId: string) {
   await c.q(
     'update connections set config=config||$3::jsonb,updated_at=now() where workspace_id=$1 and id=$2',
-    [c.wid, row.id, { subscribedAt: new Date().toISOString() }]
+    [c.wid, connectionId, { subscribedAt: new Date().toISOString() }]
   )
-  await c.emit('channel.subscribed', { connectionId: row.id })
+  await c.emit('channel.subscribed', { connectionId })
   return { ok: true }
 }
 
@@ -673,6 +687,7 @@ export const actions: Record<string, Action> = {
       return {
         redirectUri,
         unified: instagram.unified(),
+        instagramRequirements: instagram.missingSettings(),
         instagramReady: !!instagram.settings() && origin.startsWith('https://'),
         sendsEnabled: instagram.approved(),
         baseHook: origin + '/api/v1/channels/hooks/' + c.wid + '/',
@@ -714,7 +729,8 @@ export const actions: Record<string, Action> = {
             instagram.tokenOf(row),
             row.account + '?fields=id,username'
           )
-          if (profile.id !== row.account) fail('Instagram did not confirm this account.')
+          if (profile.id !== row.account || typeof profile.username !== 'string' || !profile.username.trim())
+            fail('Instagram did not confirm this account.')
           verifiedName = '@' + profile.username
         } else verifiedName = await checkedName(row.channel, row.account, credentials(row))
       } catch (e: any) {

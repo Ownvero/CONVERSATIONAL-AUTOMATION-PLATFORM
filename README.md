@@ -4,6 +4,12 @@
 
 Download the ZIP and open **[START-HERE.html](START-HERE.html)** after extracting it. Run `sh install.sh` in that folder for an empty, sign-in-only installation. Choose **local** for a private laptop check or **server** for HTTPS with a worker and PostgreSQL. Follow the [Instagram operator guide](docs/instagram-live.md) for Unified Login, one-use invitations, the GUIDE rule, costs and the real-account acceptance test. Sending starts disabled. The browser and database tests used a mocked Meta service. Real delivery is still unverified.
 
+**Upgrading an existing installation?** Read [Upgrades](docs/instagram-live.md#8-troubleshooting-and-operations) first. Back up PostgreSQL and the original private settings, pause automations and use the same Docker project. Run `sh install.sh resume` in the new folder and then `sh install.sh check`. Keep the original encryption key.
+
+![Instagram setup and the local GUIDE walkthrough on an empty installation](docs/instagram-overview.png)
+
+On a new installation, open **Overview → Try a comment**. Choose **Guidebook** to see a non-match or **GUIDE** for a private reply preview. Select **Simulate a blocked DM** to see the fallback. No action in this walkthrough sends a message. Use **View setup** for the Meta configuration and **Invite a teammate** for a separate login.
+
 The older sample walkthroughs and general installation commands below describe separate configurations.
 
 ---

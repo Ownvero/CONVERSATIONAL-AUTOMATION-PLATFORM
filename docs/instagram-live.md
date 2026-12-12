@@ -36,16 +36,24 @@ sh install.sh local owner@example.com
 sh install.sh server owner@example.com chat.example.com
 ```
 
-5. Let the build finish. The laptop address is `http://localhost:3700`. On the server use the selected HTTPS address. The server and laptop use distinct Docker projects, images and PostgreSQL volumes. Use separate extracted folders. The laptop installation does not migrate personal records or passwords to the server.
+5. Let the build and internal checks finish. If a build stops, fix the reported issue and run `sh install.sh resume` from the same folder. This preserves the original settings, credentials and database volume. The laptop address is `http://localhost:3700`. On the server use the selected HTTPS address. The server and laptop use distinct Docker projects, images and PostgreSQL volumes. Use separate extracted folders. The laptop installation does not migrate personal records or passwords to the server.
 6. Show hidden files. Open `.env.instagram` in a private editor and sign in with `ADMIN_EMAIL` and the generated `ADMIN_PASSWORD`. In **Settings → General → Your account** change the password. Store the private settings and `MASTER_KEY` securely. Losing the key prevents recovery of encrypted credentials. A clean installation shows no conversations, connections or demo data.
-7. Run the checks below. The one-shot migration exits with code 0. The remaining services should be healthy. Before configuring Meta or the privacy contact, the checker flags missing public requirements. The checker never sends an Instagram message.
+7. Run the checks below. The one-shot migration exits with code 0. The remaining services should be healthy. Before configuring Meta or the privacy contact, the checker flags missing public requirements. The checker tests the database, worker heartbeat, sign-in requirement and rejection of unsigned webhooks. On a public server it also checks the HTTPS routes, privacy pages and Meta settings format. With those settings present, it signs an empty event and submits it internally. These checks do not contact Meta, test App Review or deliver messages.
 
 ```sh
-sh deploy/instagram/compose.sh ps -a
-sh deploy/instagram/compose.sh exec -T api node scripts/check-instagram.mjs
+sh install.sh check
 ```
 
 Use the Instagram Compose wrapper for this installation. It selects the right project, settings and volumes. Keep `PREVIEW=false` and `NEXT_PUBLIC_OWNVERO_DEMO` off. The archive contains the wider platform's sample generator for development. The Instagram installer never calls it. Do not run `npm run build:demo` for this deployment.
+
+### Try the workspace without sending anything
+
+1. Sign in as the owner. On a new installation, open **Overview**. **Worker online** means the worker has recently checked in. **Sending off** is expected.
+2. Under **Try a comment**, select **GUIDE**. The example should show a single private reply with a link. Select **Guidebook** to confirm it does not match. Try the hashtag and **Simulate a blocked DM**. This example runs only in your browser.
+3. Click **View setup** to see the server settings still needed for Meta. The connect button stays disabled until configuration is ready.
+4. Once connected, choose **Channels → Instagram** to review the actual rule and activity. A reply under **Accepted** means Meta returned a message reference. Confirm delivery separately on the receiving Instagram account.
+
+![First sign-in on the self-hosted app](instagram-overview.png)
 
 ## 3. Set up the Meta app
 
@@ -71,7 +79,7 @@ Use a public HTTPS host with valid DNS and a trusted certificate. The example ho
 
 ```sh
 sh deploy/instagram/compose.sh up -d --wait
-sh deploy/instagram/compose.sh exec -T api node scripts/check-instagram.mjs
+sh install.sh check
 ```
 
 8. Open the privacy and deletion URLs in a signed-out browser. In **App settings → Basic** enter the domain, contact email, privacy URL, and **User data deletion → Data deletion instructions URL**. Add the website URL if prompted. Save changes.
@@ -112,16 +120,16 @@ Standard Access supports accounts with the appropriate app roles. For users outs
 - **No reply** — Check the worker, sending flag, test username, activation time, keyword and permissions. Own comments, echoes and old events are ignored. A comment does not open a 24-hour DM window. A normal DM requires a recent inbound message. Private comment replies expire after seven days. Live broadcast comments are excluded.
 - **Temporary or rate-limited** — Keep the queue intact. The worker backs off and pauses the connection for rate limits. Confirmed recipient blocks can trigger a public fallback. Window, policy and permission errors do not. A missing response after a write leaves the outcome uncertain. Check Instagram manually. Do not resend blindly.
 - **Expired access** — Choose **Reconnect with Meta**. Revocation and permission failures may require the portfolio administrator. Double-check the username and re-enable only after review.
-- **Backups** — Keep a separate secure backup of `.env.instagram` and `MASTER_KEY`. With Bash, GnuPG and a separate high-entropy passphrase file available, use the commands below. Store dumps and checksums off-host, set a retention schedule and perform recovery drills. A restore uses a new database. Do not run a second worker against restored live jobs.
+- **Backups** — Keep a separate secure backup of `.env.instagram` and `MASTER_KEY`. With Bash, GnuPG and a separate high-entropy passphrase file available, use the commands below. Store dumps and checksums off-host, set a retention schedule and perform recovery drills. The backup reads the current unquoted `DB_NAME` in `.env.instagram`. A restore verifies the selected dump and creates a separate database. Use a new name starting with `restore_` for each drill. Keep the original `DB_NAME` during drills. Do not run a second worker against restored live jobs.
 
 ```sh
 export OWNVERO_INSTAGRAM=1
 export OWNVERO_BACKUP_KEY_FILE=/secure/ownvero-backup-key
-file=$(bash deploy/backup.sh ownvero)
+file=$(bash deploy/backup.sh)
 bash deploy/restore.sh "$file" restore_check
 ```
 
-- **Upgrades** — Back up first. Unzip the next release into a new folder on the same host. Securely copy the original `.env.instagram` there with file permissions 600. Use the same Docker project, database and volume. Stop traffic and pause automations, then run `sh deploy/instagram/compose.sh build migrate` and `sh deploy/instagram/compose.sh up -d --no-build --wait --wait-timeout 240`. Run the checker and confirm sign-in and message history before reopening. Never delete volumes when upgrading.
+- **Upgrades** — Back up first. Unzip the next release into a new folder on the same host. Securely copy the original `.env.instagram` there with file permissions 600. Use the same Docker project, database and volume. Stop traffic and pause automations, then run `sh install.sh resume` from the new release folder. Run `sh install.sh check` and confirm sign-in and message history before reopening. Never delete volumes when upgrading.
 - **Account deletion** — The operator should verify each request, disconnect accounts as appropriate, erase the relevant contacts and associated records, and handle delivery logs and copies in backups under the published retention policy. Record the outcome securely.
 
 ## Technical notes and sources

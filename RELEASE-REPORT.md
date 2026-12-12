@@ -1,6 +1,25 @@
 # Release report
 
-## Self-hosted Instagram pilot
+## 12 December 2026 · self-hosted team build
+
+**Ready for controlled testing on the team’s host.** Live Instagram delivery remains unverified. The public demo has not been redeployed. This update adds no database migration. Back up the database and keep the original private settings before following [the upgrade procedure](docs/instagram-live.md#8-troubleshooting-and-operations).
+
+| Verification | Result |
+| --- | --- |
+| Production and demo builds | TypeScript and both Next.js builds passed. The standalone production runtime included the worker and API. |
+| Unit tests | 72 passed. |
+| PostgreSQL integration tests | 64 passed, including tenant boundaries, stale tabs, queue recovery, duplicate signed events, provider backoff and rule conflicts. |
+| Installer checks | 6 passed. Both Docker Compose profiles were rendered. Failure and recovery paths used test doubles for daemon operations. |
+| Browser tests | 16 Playwright tests passed in Chromium. All 12 workspace sections passed the configured automated accessibility scans at desktop and mobile widths. The separate cross-origin web chat test also passed. |
+| Replica check | Two independent demo processes opened the same thread with HTTP 200 before and after marking it read. Both reported seven unread conversations afterward. |
+
+The suites above include 159 passing tests, excluding the builds and replica check. Additional local checks used real PostgreSQL, a running worker, a password login, a partner invitation and a private browser session. The owner could review setup on an empty installation and use the GUIDE walkthrough, including a blocked DM. Startup recovery, offline handling and changed-account behavior passed. Desktop sign-in, setup and mobile setup screens passed the selected automated accessibility checks. These checks do not constitute a manual accessibility audit.
+
+A local HTTPS test with **mocked Meta** exercised login, account selection, rule activation and three signed copies of one comment. The mock received a single private reply request containing the link. Activity showed the mock acceptance and the Inbox reopened after a reload. No one received a real DM or public reply.
+
+**Remaining acceptance work.** Run the clean Docker installation on the target machine. The test host lacked space for another full image build, so the new production runtime used local Node processes and a separate PostgreSQL installation. Validate the public HTTPS callbacks, provider permissions, genuine webhook delivery and the approved second-account test in [the operator guide](docs/instagram-live.md#6-controlled-acceptance-test). No service was purchased.
+
+## Previous self-hosted Instagram pilot
 
 Open [START-HERE.html](START-HERE.html) after extraction. [Installation and acceptance](docs/instagram-live.md) covers the dedicated local and HTTPS server modes. The installer generates private settings on the target host. No provider credentials, populated database or prebuilt container images ship with the source archive.
 

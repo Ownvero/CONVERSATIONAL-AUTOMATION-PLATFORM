@@ -5,7 +5,7 @@ import {
   useState,
   useCallback,
   useEffect,
-  useRef,
+  useMemo,
   forwardRef,
   type ReactNode,
   type ButtonHTMLAttributes,
@@ -25,52 +25,119 @@ export type AppState = {
 }
 export const AppContext = createContext<AppState>(null!)
 export const useApp = () => useContext(AppContext)
-export async function api<T = any>(path: string, b: any = {}): Promise<T> {
-  const res = await fetch('/api/v1/' + path, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'x-ownvero': '1' },
-    body: JSON.stringify(b),
-  })
-  const json = await res.json().catch(() => ({ error: 'Service unavailable. Please try again.' }))
-  if (!res.ok) {
-    if (res.status === 401 && path !== 'account/me' && path !== 'auth/login')
-      window.dispatchEvent(new Event('signedout'))
-    throw Object.assign(new Error(json.error || 'Unable to complete the request.'), { status: res.status })
+type Identity = Pick<AppState, 'workspace' | 'user'>
+let session: Record<string, string> | undefined
+export function bindSession(account?: Identity) {
+  if (
+    account &&
+    session?.['x-ownvero-user'] === account.user.id &&
+    session?.['x-ownvero-workspace'] === account.workspace.id
+  )
+    return
+  session = account && { 'x-ownvero-workspace': account.workspace.id, 'x-ownvero-user': account.user.id }
+}
+export function clearDrafts() {
+  try {
+    for (const key of Object.keys(sessionStorage))
+      if (key.startsWith('ownvero:inbox-draft:')) sessionStorage.removeItem(key)
+  } catch {
+    /* Storage can be unavailable in private windows. */
   }
+}
+
+export async function api<T = any>(path: string, b: any = {}, signal?: AbortSignal): Promise<T> {
+  const context = session
+  const timeout = AbortSignal.timeout(signal ? 30000 : 60000)
+  const scope = signal ? AbortSignal.any([signal, timeout]) : timeout
+  const publicRequest = path === 'auth/login' || path === 'auth/accept'
+  let res: Response, json: any
+  try {
+    res = await fetch('/api/v1/' + path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal: scope,
+      headers: { 'Content-Type': 'application/json', 'x-ownvero': '1', ...(!publicRequest && context) },
+      body: JSON.stringify(b),
+    })
+    json = await res.json()
+  } catch (e) {
+    if (signal?.aborted) throw e
+    const info = timeout.aborted ? 'The request timed out.' : 'The service did not respond.'
+    throw new Error(
+      info +
+        (signal || publicRequest || path === 'account/me'
+          ? ' Check your connection and retry.'
+          : ' Check the result before trying again.')
+    )
+  }
+  if (context !== session && !publicRequest) throw new Error('Your session changed. Please reload.')
+  if (!res.ok) {
+    if (json?.sessionChanged) window.dispatchEvent(new Event('ownvero-session-changed'))
+    if (res.status === 401 && context && !publicRequest) window.dispatchEvent(new Event('signedout'))
+    throw Object.assign(new Error(json?.error || 'Unable to complete the request.'), {
+      status: res.status,
+      sessionChanged: !!json?.sessionChanged,
+    })
+  }
+  if (path === 'auth/password' || path === 'auth/logout') clearDrafts()
   return json
 }
+
 export function useData<T = any>(path: string, b: any = {}, live = true) {
-  const [state, setState] = useState<{ data?: T; error: string; loading: boolean }>({
-      error: '',
-      loading: true,
-    }),
-    version = useRef(0)
+  // Give each selection its own refresh function. A delayed callback belonging
+  // to a previous selection must never refetch or replace the current record.
   const body = JSON.stringify(b)
-  const reload = useCallback(() => {
-    if (!path) {
-      setState({ error: '', loading: false })
-      return
-    }
-    const v = ++version.current
-    api<T>(path, JSON.parse(body))
-      .then((data) => {
-        if (v === version.current) setState({ data, error: '', loading: false })
-      })
-      .catch((e) => {
-        if (v === version.current) setState((prev) => ({ ...prev, error: e.message, loading: false }))
-      })
-  }, [path, body])
+  const scope = useMemo(() => ({ run: () => {} }), [path, body, live])
+  const reload = useCallback(() => scope.run(), [scope])
+  const [state, setState] = useState<{ scope: typeof scope; data?: T; error: string; loading: boolean }>()
   useEffect(() => {
-    setState({ error: '', loading: !!path })
+    if (!path) return
+    const controller = new AbortController()
+    const signal = controller.signal
+    let pending = false,
+      again = false
+    const read = async () => {
+      if (signal.aborted) return
+      if (pending) {
+        again = true
+        return
+      }
+      pending = true
+      try {
+        const data = await api<T>(path, JSON.parse(body), signal)
+        if (!signal.aborted) setState({ scope, data, error: '', loading: false })
+      } catch (error: any) {
+        if (!signal.aborted)
+          setState((prev) => ({
+            scope,
+            data: prev?.scope === scope ? prev.data : undefined,
+            error: error.message,
+            loading: false,
+          }))
+      } finally {
+        pending = false
+        if (again && !signal.aborted) {
+          again = false
+          void read()
+        }
+      }
+    }
+    scope.run = () => {
+      void read()
+    }
     reload()
     if (live) window.addEventListener('ownvero-change', reload)
+    window.addEventListener('ownvero-recover', reload)
     return () => {
-      version.current++
+      controller.abort()
+      scope.run = () => {}
       window.removeEventListener('ownvero-change', reload)
+      window.removeEventListener('ownvero-recover', reload)
     }
-  }, [reload, path, live])
-  return { ...state, data: state.data, reload }
+  }, [body, live, path, scope, reload])
+  return state?.scope === scope
+    ? { data: state.data, error: state.error, loading: state.loading, reload }
+    : { data: undefined, error: '', loading: !!path, reload }
 }
 const buttonVariants = cva('btn', {
   variants: {

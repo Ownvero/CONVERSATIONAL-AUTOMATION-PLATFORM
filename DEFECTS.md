@@ -1,6 +1,13 @@
 # Defects and outstanding work
 
-## Instagram pilot update
+## 12 December 2026 · reliability fixes
+
+- **Inbox** — The read toggle submitted the inverse flag. It now sends the intended state. A newer inbound message prevents an older read or resolve action from consuming it. Drafts are scoped to workspace, user, thread and message type.
+- **Workspace switching** — Browser cookies are shared across tabs. The API checks the workspace and user displayed in the app before returning data or applying actions. A mismatch requires a reload.
+- **Saving and retrying** — Undo could appear clean while a workflow save was pending. Pending saves and revision conflicts now block unsafe transitions. Workers recheck claims and commit delayed retries with their queue state. An interrupted attempt of unknown outcome requires investigation.
+- **Outstanding** — Browser checks cover Chromium. Other browsers, a fresh Docker installation on the target machine, real Meta authentication, event delivery, rate limits and recipient delivery remain to be verified. No real sends were requested or attempted during this update.
+
+## Earlier Instagram pilot update
 
 - The hosted sample Inbox returned 404 across replicas because a session was associated with different synthetic row IDs. Source now derives those IDs from the browser session and carries bounded read marks. Two independent servers returned 200 and the same unread count on retest. Other sample edits remain temporary. This fix has not been redeployed to the public demo.
 - Real Unified Login approval, live events, recipient-specific Meta errors, delivery and public replies remain unverified. A public HTTPS hostname, approved business setup, real link and consenting test participant are required. See the [pilot acceptance steps](docs/instagram-live.md).

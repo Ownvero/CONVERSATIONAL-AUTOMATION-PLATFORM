@@ -414,3 +414,29 @@
   color: var(--muted);
   margin-bottom: 8px;
 }
+.ig-try,
+.ig-connected {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--primary) 4%, transparent);
+  font-size: 14px;
+}
+.ig-try small,
+.ig-connected small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ig-connected {
+  gap: 4px;
+}
+.ig-owner {
+  overflow-wrap: anywhere;
+}
+.ig-owner ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}

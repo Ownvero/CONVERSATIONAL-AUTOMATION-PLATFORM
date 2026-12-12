@@ -756,6 +756,14 @@
   background: color-mix(in srgb, var(--red) 6%, var(--panel));
   overflow-wrap: anywhere;
 }
+.ed-save-warning {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.ed-save-warning > span {
+  flex: 1 1 300px;
+  overflow-wrap: anywhere;
+}
 .ed-panel .ed-warning {
   border-radius: 8px;
   justify-content: flex-start;

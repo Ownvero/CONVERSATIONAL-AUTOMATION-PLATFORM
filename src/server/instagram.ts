@@ -2,32 +2,56 @@ import { z } from 'zod'
 import { type Action, type Ctx, fail, hash } from './core'
 import { secureURL } from './safe'
 import type { Incoming } from './channels.events'
-import { approved, graphCall, instagramAccount, MetaError, revoke, tokenOf } from './instagram-meta'
+import {
+  blockedReply as fallback,
+  composeReply,
+  matches,
+  replyBytes,
+  validKeyword,
+} from '../shared/instagram'
+import {
+  approved,
+  testAudience,
+  graphCall,
+  instagramAccount,
+  MetaError,
+  revoke,
+  tokenOf,
+} from './instagram-meta'
 
+export { matches, fallback }
 export function testUsername() {
-  return (process.env.INSTAGRAM_TEST_USERNAME || '').trim().replace(/^@/, '').toLowerCase()
+  return testAudience() ?? ''
 }
 const key = z.object({ connectionId: z.uuid() })
-const input = key.extend({
+const editable = key.extend({ revision: z.uuid().nullable().optional() })
+const input = editable.extend({
   keyword: z
     .string()
     .trim()
-    .min(1)
-    .max(60)
-    .regex(/^[\p{L}\p{N}_]+$/u, 'Enter one keyword.'),
+    .refine(validKeyword, 'Enter one keyword of up to 60 letters, numbers or underscores.'),
   message: z.string().trim().min(1).max(800),
   link: z.string().trim().max(800),
   publicReply: z.string().trim().max(450).default(''),
   enabled: z.boolean(),
 })
-export const fallback = 'Please send us a message on Instagram so we can share the link with you.'
-export function matches(text: string, keyword: string) {
-  return text
-    .normalize('NFKC')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}_]+/u)
-    .includes(keyword.normalize('NFKC').toLowerCase())
+async function checkRevision(c: Ctx, connectionId: string, revision?: string | null) {
+  // The parent connection is already locked, including on first creation.
+  if (revision === undefined) return
+  const [current] = await c.q('select revision from instagram_rules where connection_id=$1', [connectionId])
+  if ((current?.revision ?? null) !== revision)
+    fail('Another administrator changed this automation. Refresh and review it before saving.', 409)
 }
+
+async function registered(c: Ctx, n: any) {
+  if (!n.config.subscribedAt) return false
+  const [route] = await c.q(
+    'select 1 from instagram_routes where account=$1 and connection_id=$2 and workspace_id=$3',
+    [n.account, n.id, c.wid]
+  )
+  return !!route
+}
+
 export function currentComment(when: unknown, start: Date | null, now = Date.now()) {
   const at = Date.parse(String(when))
   return !!start && at >= start.getTime() && at <= now && now - at < 7 * 86400000
@@ -58,6 +82,7 @@ export const actions: Record<string, Action> = {
    where a.connection_id=$1 order by a.created_at desc,a.id desc limit 26 offset $2`,
         [connectionId, offset]
       )
+      const retryAt = await resume(c, n)
       let reconnect = false
       try {
         tokenOf(n)
@@ -70,6 +95,10 @@ export const actions: Record<string, Action> = {
         more: activity.length > 25,
         approved: approved(),
         testUsername: testUsername(),
+        invalidAudience: testAudience() === null,
+        registered: await registered(c, n),
+        // A normal 200ms gap between sends is not a rate-limit warning.
+        retryAt: retryAt && retryAt.getTime() > Date.now() + 1000 ? retryAt : null,
         reconnect,
       }
     },
@@ -79,9 +108,9 @@ export const actions: Record<string, Action> = {
     run: async (c, b) => {
       const p = input.parse(b)
       const n = await account(c, p.connectionId, true)
+      await checkRevision(c, p.connectionId, p.revision)
       secureURL(p.link)
-      if (Buffer.byteLength(p.message + '\n' + p.link) > 1000)
-        fail('Shorten the message or link to fit 1,000 bytes.')
+      if (replyBytes(p.message, p.link) > 1000) fail('Shorten the message or link to fit 1,000 bytes.')
       if (p.enabled) {
         if (!approved()) fail('Sending is disabled by the installation owner.', 403)
         try {
@@ -89,6 +118,7 @@ export const actions: Record<string, Action> = {
         } catch {
           fail('Reconnect Instagram before turning this on.')
         }
+        if (!(await registered(c, n))) fail('Reconnect Instagram to register comments and messages.')
       }
       const [r] = await c.q(
         `insert into instagram_rules(connection_id,keyword,message,link,public_reply,enabled_at)
@@ -104,8 +134,9 @@ export const actions: Record<string, Action> = {
   'instagram/pause': {
     role: 'admin',
     run: async (c, b) => {
-      const { connectionId } = key.parse(b)
+      const { connectionId, revision } = editable.parse(b)
       await account(c, connectionId, true)
+      await checkRevision(c, connectionId, revision)
       await c.q(
         'update instagram_rules set enabled_at=null,revision=gen_random_uuid() where connection_id=$1',
         [connectionId]
@@ -192,9 +223,11 @@ export async function prepareComment(c: Ctx, n: any, e: Incoming) {
   if (!instagramAccount.safeParse(e.meta?.commentId).success || e.address === n.account) return false
   const [rule] = await c.q('select * from instagram_rules where connection_id=$1', [n.id])
   if (!rule?.enabled_at || n.received_at < rule.enabled_at) return false
-  if (testUsername()) {
-    if (e.name?.toLowerCase() !== testUsername()) return false
-    e.meta.testUsername = testUsername()
+  const audience = testAudience()
+  if (audience === null) return false
+  if (audience) {
+    if (e.name?.toLowerCase() !== audience) return false
+    e.meta.testUsername = audience
   }
   if (e.meta.checkCreatedAt) {
     const hold = await resume(c, n)
@@ -230,7 +263,7 @@ export async function matchRule(c: Ctx, connectionId: string, text: string, meta
   )
   if (!rule || !currentComment(meta.commentAt, rule.enabled_at) || !matches(text, rule.keyword)) return
   return {
-    body: rule.message + '\n' + rule.link,
+    body: composeReply(rule.message, rule.link),
     key: 'igdm:' + hash(connectionId + '/' + meta.commentId),
     meta: {
       commentId: meta.commentId,

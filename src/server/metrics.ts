@@ -1,3 +1,5 @@
+import { instagramOverview } from './overview'
+import { searchAction } from './search'
 import { z } from 'zod'
 import { type Action, fail } from './core'
 export const actions: Record<string, Action> = {
@@ -54,7 +56,8 @@ export const actions: Record<string, Action> = {
         `select source,name,currency,count(*)::int count,sum(value) value from conversions where created_at>=$1 group by 1,2,3 order by 4 desc limit 50`,
         [start]
       )
-      return { days, series, channels, flows, recent, totals, conversions }
+      const instagram = await instagramOverview(c, start)
+      return { days, series, channels, flows, recent, totals, conversions, instagram }
     },
   },
   'dashboard/feed': {
@@ -70,20 +73,7 @@ export const actions: Record<string, Action> = {
       return { items, ...summary }
     },
   },
-  'dashboard/search': {
-    role: 'viewer',
-    read: true,
-    run: async (c, b) => {
-      const query = z.string().trim().max(100).parse(b.query)
-      if (!query) return []
-      return c.q(
-        `select * from ((select id,name,'contacts' page from contacts where name ilike $1 or email ilike $1 or phone ilike $1 order by updated_at desc limit 5)
-    union all (select id,name,'automations' page from flows where name ilike $1 limit 4)
-    union all (select v.id,p.name,'inbox' page from conversations v join contacts p on p.id=v.contact_id where p.name ilike $1 order by v.updated_at desc limit 4)) matches`,
-        ['%' + query + '%']
-      )
-    },
-  },
+  'dashboard/search': searchAction,
   'ops/list': {
     role: 'admin',
     read: true,

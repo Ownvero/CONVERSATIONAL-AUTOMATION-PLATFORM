@@ -33,8 +33,29 @@ import {
   X,
   Command,
   Building2,
+  WifiOff,
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  SendHorizontal,
+  MessageCircle,
+  Link2,
 } from 'lucide-react'
-import { AppContext, Button, Loading, Modal, useData, useApp, api, Avatar, ErrorBox, Empty } from '@/ui/kit'
+import {
+  AppContext,
+  Button,
+  Loading,
+  Modal,
+  useData,
+  useApp,
+  api,
+  bindSession,
+  clearDrafts,
+  Avatar,
+  ErrorBox,
+  Empty,
+} from '@/ui/kit'
+import { Finder } from '@/ui/finder'
 import { Overview } from '@/ui/overview'
 const pages = [
   ['overview', 'Overview', LayoutDashboard, Overview],
@@ -131,68 +152,126 @@ function Login({
   load: () => Promise<void>
   invite?: string
 }) {
+  const [show, setShow] = useState(false)
   const [err, setErr] = useState(error),
     [busy, setBusy] = useState(false)
   return (
-    <main className="auth-screen">
-      <form
-        className="card stack"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          setBusy(true)
-          try {
-            await api(
-              invite ? 'auth/accept' : 'auth/login',
-              preview ? { demo: true } : { ...Object.fromEntries(new FormData(e.currentTarget)), invite }
-            )
-            if (invite) location.replace('#channels')
-            await load()
-          } catch (e: any) {
-            setErr(e.message)
-          } finally {
-            setBusy(false)
-          }
-        }}
-      >
-        <Brand />
-        <h1>{invite ? 'Join your workspace' : 'Welcome back'}</h1>
-        <p className="muted">
-          {invite
-            ? 'Enter the invited email address and choose a password of at least 12 characters.'
-            : preview
-              ? 'Explore a sample workspace with local delivery.'
-              : 'Sign in to your workspace.'}
-        </p>
-        <ErrorBox error={err} />
-        {!preview && (
-          <>
-            <label className="field">
-              Email
-              <input type="email" name="email" autoComplete="username" required />
-            </label>
-            <label className="field">
-              Password
-              <input
-                type="password"
-                name="password"
-                minLength={invite ? 12 : undefined}
-                autoComplete={invite ? 'new-password' : 'current-password'}
-                required
-              />
-            </label>
-          </>
-        )}
-        <Button type="submit" disabled={busy}>
-          {busy
-            ? 'Signing in…'
-            : invite
-              ? 'Accept invitation'
+    <main className="auth-screen ov-login">
+      <section className="ov-auth-card">
+        <aside className="ov-auth-art" aria-hidden="true">
+          <div className="ov-auth-tag">
+            <span />
+            Ownvero Conversations
+          </div>
+          <div className="ov-auth-graphic">
+            <div className="ov-auth-line" />
+            <div className="ov-auth-comment">
+              <span>
+                <MessageCircle size={20} />
+              </span>
+              <div>
+                Post comment<strong>GUIDE</strong>
+              </div>
+            </div>
+            <div className="ov-auth-link">
+              <Link2 size={20} />
+            </div>
+            <div className="ov-auth-reply">
+              <span>
+                <SendHorizontal size={18} />
+              </span>
+              <div>
+                Private reply<strong>Here’s your guide</strong>
+                <i />
+              </div>
+            </div>
+          </div>
+          <div className="ov-auth-caption">
+            From the first comment
+            <br />
+            to the next conversation.
+          </div>
+        </aside>
+        <form
+          className="stack"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (busy) return
+            setBusy(true)
+            setErr('')
+            try {
+              await api(
+                invite ? 'auth/accept' : 'auth/login',
+                preview ? { demo: true } : { ...Object.fromEntries(new FormData(e.currentTarget)), invite }
+              )
+              preference('logout', '', true)
+              if (invite) location.replace('#channels')
+              await load()
+            } catch (e: any) {
+              setErr(e.message)
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          <Brand />
+          <h1>{invite ? 'Join your workspace' : 'Welcome back'}</h1>
+          <p className="muted">
+            {invite
+              ? 'Enter the invited email address and choose a password of at least 12 characters.'
               : preview
-                ? 'Open sample workspace'
-                : 'Sign in'}
-          <ArrowRight size={16} />
-        </Button>
-      </form>
+                ? 'Explore a sample workspace with local delivery.'
+                : 'Sign in to your workspace.'}
+          </p>
+          <ErrorBox error={err || error} />
+          {!preview && (
+            <>
+              <label className="field">
+                Email
+                <input type="email" name="email" autoComplete="username" required />
+              </label>
+              <label className="field">
+                Password
+                <span className="ov-password">
+                  <input
+                    type={show ? 'text' : 'password'}
+                    name="password"
+                    minLength={invite ? 12 : undefined}
+                    autoComplete={invite ? 'new-password' : 'current-password'}
+                    required
+                    aria-label="Password"
+                  />
+                  <button
+                    type="button"
+                    aria-label={show ? 'Hide password' : 'Show password'}
+                    onClick={() => setShow(!show)}
+                  >
+                    {show ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </span>
+              </label>
+            </>
+          )}
+          <Button type="submit" disabled={busy}>
+            {busy
+              ? 'Signing in…'
+              : invite
+                ? 'Accept invitation'
+                : preview
+                  ? 'Open sample workspace'
+                  : 'Sign in'}
+            <ArrowRight size={16} />
+          </Button>
+          {!preview && (
+            <small className="ov-access">
+              <LockKeyhole size={13} />{' '}
+              {invite
+                ? 'This invitation can only be used once.'
+                : 'Need access? Ask your workspace owner for an invitation.'}
+            </small>
+          )}
+        </form>
+      </section>
     </main>
   )
 }
@@ -212,76 +291,23 @@ class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
     )
   }
 }
-function Finder({ close }: { close: () => void }) {
-  const [q, setQ] = useState(''),
-    { go } = useApp()
-  const { data, error } = useData<any[]>('dashboard/search', { query: q })
-  const results = [
-    ...pages
-      .filter((p) => p[1].toLowerCase().includes(q.trim().toLowerCase()))
-      .map(([page, name]) => ({ page, name, id: '' })),
-    ...(data || []),
-  ]
-  const [index, setIndex] = useState(0)
-  return (
-    <Modal title="Search workspace" open onClose={close}>
-      <div
-        className="stack"
-        onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault()
-            setIndex(Math.min(results.length - 1, Math.max(0, index + (e.key === 'ArrowDown' ? 1 : -1))))
-          }
-          if (e.key === 'Enter' && results[index]) {
-            e.preventDefault()
-            go(results[index].page, results[index].id)
-          }
-        }}
-      >
-        <input
-          aria-label="Search"
-          autoFocus
-          placeholder="Search pages, contacts and automations"
-          maxLength={100}
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value)
-            setIndex(0)
-          }}
-        />
-        <ErrorBox error={error} />
-        <div className="search-items">
-          {results.map((item, i) => {
-            const route = pages.find((x) => x[0] === item.page)!,
-              Icon = route[2]
-            return (
-              <button
-                key={item.page + item.id}
-                className={'ov-option ' + (index === i ? 'focused' : '')}
-                onClick={() => go(item.page, item.id)}
-              >
-                <Icon size={17} />
-                <span>{item.name}</span>
-                <small>{item.id ? route[1] : 'Page'}</small>
-              </button>
-            )
-          })}
-          {!results.length && <p className="muted">No matches found.</p>}
-        </div>
-      </div>
-    </Modal>
-  )
-}
 function Workspaces({ close }: { close: () => void }) {
   const { workspace, workspaces, user, preview } = useApp(),
     [error, setError] = useState(''),
     [name, setName] = useState('')
+  const switching = useRef(false)
+  const [pending, setPending] = useState(false)
   async function change(path: string, data: any) {
+    if (switching.current) return
+    switching.current = true
+    setPending(true)
     try {
       await api(path, data)
-      location.replace('/')
+      history.replaceState(null, '', '/')
       location.reload()
     } catch (e: any) {
+      switching.current = false
+      setPending(false)
       setError(e.message)
     }
   }
@@ -292,6 +318,7 @@ function Workspaces({ close }: { close: () => void }) {
         {workspaces.map((w) => (
           <button
             key={w.id}
+            disabled={pending}
             onClick={() => (w.id === workspace.id ? close() : change('auth/switch', { id: w.id }))}
             className="ov-option"
           >
@@ -313,7 +340,7 @@ function Workspaces({ close }: { close: () => void }) {
               New client workspace
               <input value={name} required maxLength={80} onChange={(e) => setName(e.target.value)} />
             </label>
-            <Button type="submit">
+            <Button type="submit" disabled={pending}>
               <Plus size={16} />
               Create workspace
             </Button>
@@ -330,6 +357,74 @@ function Workspaces({ close }: { close: () => void }) {
     </Modal>
   )
 }
+
+function preference(key: string, value?: string, tabOnly = false) {
+  try {
+    const storage = tabOnly ? sessionStorage : localStorage
+    if (value !== undefined) storage.setItem(key, value)
+    return storage.getItem(key)
+  } catch {
+    return null
+  }
+}
+function recover() {
+  window.dispatchEvent(new Event('ownvero-recover'))
+}
+function Connectivity({ error }: { error: string }) {
+  const [offline, setOffline] = useState(false)
+  useEffect(() => {
+    const check = () => setOffline(!navigator.onLine)
+    check()
+    window.addEventListener('online', check)
+    window.addEventListener('offline', check)
+    return () => {
+      window.removeEventListener('online', check)
+      window.removeEventListener('offline', check)
+    }
+  }, [])
+  if (!offline && !error) return null
+  return (
+    <div role="status" className="ov-connection">
+      <WifiOff size={16} />
+      <span>
+        {offline
+          ? 'You’re offline. Updates will resume when you reconnect.'
+          : 'Updates interrupted. Recent changes may be missing.'}
+      </span>
+      {!offline && (
+        <Button variant="outline" size="sm" onClick={recover}>
+          Refresh
+        </Button>
+      )}
+    </div>
+  )
+}
+function AccessNotice({
+  title,
+  detail,
+  action,
+  children,
+}: {
+  title: string
+  detail: string
+  action: ReactNode
+  children?: ReactNode
+}) {
+  return (
+    <main className="auth-screen">
+      <section className="card stack ov-notice">
+        <Brand />
+        <h1>{title}</h1>
+        <p className="muted" role="alert">
+          {detail}
+        </p>
+        {action}
+        {children}
+      </section>
+    </main>
+  )
+}
+
 function Shell({
   page,
   modal,
@@ -348,8 +443,8 @@ function Shell({
   const { user, workspace, go } = useApp()
   const [collapsed, collapse] = useState(false),
     [mobile, setMobile] = useState(false)
-  const { data: feed } = useData('dashboard/feed')
-  const [read, markRead] = useState(() => localStorage.getItem('read-' + workspace.id))
+  const { data: feed, error: feedError } = useData('dashboard/feed')
+  const [read, markRead] = useState(() => preference('read-' + user.id + workspace.id))
   const current = pages.find((p) => p[0] === page) || pages[0],
     Screen = current[3]
   const unread = feed?.items?.length && read !== feed.items[0].id
@@ -497,7 +592,7 @@ function Shell({
               onClick={() => {
                 setModal('feed')
                 if (unread) {
-                  localStorage.setItem('read-' + workspace.id, feed.items[0].id)
+                  preference('read-' + user.id + workspace.id, feed.items[0].id)
                   markRead(feed.items[0].id)
                 }
               }}
@@ -507,13 +602,14 @@ function Shell({
             </button>
           </div>
         </header>
+        <Connectivity error={feedError} />
         <main tabIndex={-1} id="main" className="main">
           <Boundary key={page}>
             <Screen />
           </Boundary>
         </main>
       </div>
-      {modal === 'search' && <Finder close={close} />}
+      {modal === 'search' && <Finder routes={pages} close={close} />}
       {modal === 'workspace' && <Workspaces close={close} />}
       {modal === 'user' && (
         <Modal open title={user.name} onClose={close}>
@@ -559,7 +655,11 @@ function Shell({
       )}
       {modal === 'feed' && (
         <Modal open title="Notifications" onClose={close}>
-          {!feed?.items?.length ? (
+          {feedError ? (
+            <ErrorBox error={feedError} />
+          ) : !feed ? (
+            <Loading />
+          ) : !feed.items?.length ? (
             <Empty title="You’re all caught up" />
           ) : (
             feed.items.map((x: any) => {
@@ -579,7 +679,11 @@ function Shell({
                           outbox: 'settings',
                         } as any
                       )[entity] || 'analytics',
-                      x.payload.conversationId || x.payload.contactId || x.payload.id
+                      entity === 'outbox'
+                        ? 'ops'
+                        : entity === 'conversion'
+                          ? ''
+                          : x.payload.conversationId || x.payload.contactId || x.payload.id
                     )
                   }
                 >
@@ -605,26 +709,36 @@ export default function Home() {
     [route, setRoute] = useState('overview'),
     [dark, setDark] = useState(false)
   const busy = useRef(false)
+  const [changed, setChanged] = useState(false)
   const load = useCallback(async () => {
     if (busy.current) return
     busy.current = true
+    setError('')
     try {
-      setAccount(await api('account/me'))
-      setError('')
-    } catch (e: any) {
+      let next
       try {
-        const cfg = await (await fetch('/api/v1/auth/config')).json()
+        next = await api('account/me')
+      } catch (e: any) {
+        if (e.status !== 401) throw e
+        clearDrafts()
+        const response = await fetch('/api/v1/auth/config', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(10000),
+        })
+        if (!response.ok) throw new Error('Check the connection to your server.')
+        const cfg = await response.json()
         setPreview(!!cfg.preview)
-        if (cfg.preview && e.status === 401 && !sessionStorage.getItem('logout')) {
-          await api('auth/login', { demo: true })
-          setAccount(await api('account/me'))
+        if (!cfg.preview || preference('logout', undefined, true)) {
+          setAccount(null)
           return
         }
-      } catch {
-        setError('Unable to reach the workspace. Please retry.')
+        await api('auth/login', { demo: true })
+        next = await api('account/me')
       }
-      if (e.status !== 401) setError(e.message)
-      setAccount(null)
+      bindSession(next)
+      setAccount(next)
+    } catch (e: any) {
+      if (!e.sessionChanged) setError(e.message || 'Please retry in a moment.')
     } finally {
       busy.current = false
     }
@@ -635,42 +749,72 @@ export default function Home() {
       setModal('')
     }
     read()
-    setDark(localStorage.getItem('theme') === 'dark')
+    setDark(preference('theme') === 'dark')
     void load()
-    const reset = () => setAccount(null)
+    const reset = () => {
+      clearDrafts()
+      bindSession()
+      setAccount(null)
+      setModal('')
+    }
+    const stale = () => {
+      clearDrafts()
+      setChanged(true)
+    }
     window.addEventListener('hashchange', read)
     window.addEventListener('signedout', reset)
+    window.addEventListener('ownvero-session-changed', stale)
     return () => {
       window.removeEventListener('hashchange', read)
       window.removeEventListener('signedout', reset)
+      window.removeEventListener('ownvero-session-changed', stale)
     }
   }, [load])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
   }, [dark])
   useEffect(() => {
-    if (!account) return
-    const events = process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1' ? null : new EventSource('/api/v1/live')
+    if (!account || changed) return
+    const events =
+      process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1' || !window.EventSource
+        ? null
+        : new EventSource('/api/v1/live')
     let timer: ReturnType<typeof setTimeout> | undefined
     const update = () => {
-      if (!timer)
+      if (!timer && !document.hidden && navigator.onLine)
         timer = setTimeout(() => {
           window.dispatchEvent(new Event('ownvero-change'))
           timer = undefined
         }, 500)
     }
-    if (events) events.onmessage = update
+    if (events) {
+      events.onmessage = update
+      let interrupted = false
+      events.onerror = () => {
+        interrupted = true
+      }
+      events.onopen = () => {
+        if (interrupted) update()
+        interrupted = false
+      }
+    }
+    // Recover notifications lost while a browser was suspended or LISTEN was disconnected.
+    let tick = 0
     const fallback = setInterval(() => {
-      if (events?.readyState !== 1 && !document.hidden) update()
+      if (events?.readyState !== 1 || ++tick % 4 === 0) update()
     }, 15000)
     window.addEventListener('focus', update)
+    document.addEventListener('visibilitychange', update)
+    window.addEventListener('online', recover)
     return () => {
       clearInterval(fallback)
       clearTimeout(timer)
       events?.close()
       window.removeEventListener('focus', update)
+      document.removeEventListener('visibilitychange', update)
+      window.removeEventListener('online', recover)
     }
-  }, [account?.workspace?.id])
+  }, [account?.workspace?.id, changed])
   const go = useCallback((p: string, id?: string) => {
     setModal('')
     const v = p + (id ? '/' + id : '')
@@ -681,7 +825,8 @@ export default function Home() {
   const logout = async () => {
     try {
       await api('auth/logout')
-      sessionStorage.setItem('logout', '1')
+      preference('logout', '1', true)
+      bindSession()
       setModal('')
       setAccount(null)
     } catch (e: any) {
@@ -690,7 +835,38 @@ export default function Home() {
   }
   return (
     <>
-      {account === undefined ? (
+      {changed ? (
+        <AccessNotice
+          title="Your workspace changed"
+          detail="Another tab switched workspaces or signed in with a different account. Reload to see the active workspace."
+          action={
+            <Button
+              onClick={() => {
+                history.replaceState(null, '', '/')
+                location.reload()
+              }}
+            >
+              Open active workspace
+            </Button>
+          }
+        />
+      ) : error && account === undefined ? (
+        <AccessNotice
+          title="Can’t reach your workspace"
+          detail={error}
+          action={<Button onClick={load}>Try again</Button>}
+        />
+      ) : account && page === 'invite' && !account.preview ? (
+        <AccessNotice
+          title="Open your invitation"
+          detail="Sign out of the current account to join with the invited email address."
+          action={<Button onClick={logout}>Sign out and continue</Button>}
+        >
+          <Button variant="outline" onClick={() => go('overview')}>
+            Return to workspace
+          </Button>
+        </AccessNotice>
+      ) : account === undefined ? (
         <div className="auth-screen">
           <Loading />
         </div>
@@ -703,11 +879,17 @@ export default function Home() {
         />
       ) : (
         <AppContext.Provider value={{ ...account, go, selectedId, refresh: load }}>
+          {error && (
+            <div className="ov-connection" role="alert">
+              {error}
+              <Button onClick={load}>Retry</Button>
+            </div>
+          )}
           <Shell
             page={page}
             dark={dark}
             setDark={(v) => {
-              localStorage.setItem('theme', v ? 'dark' : 'light')
+              preference('theme', v ? 'dark' : 'light')
               setDark(v)
             }}
             modal={modal}

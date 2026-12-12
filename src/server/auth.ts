@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import {
+  PublicError,
   type Role,
   type Ctx,
   type Action,
@@ -47,6 +48,12 @@ export function checkOrigin(req: FastifyRequest) {
   )
     fail('Invalid request origin.', 403)
 }
+export class SessionChanged extends PublicError {
+  constructor() {
+    super('The active account or workspace changed. Reload to continue.', 409)
+  }
+}
+
 async function identity(req: FastifyRequest) {
   const bearer = req.headers.authorization?.startsWith('Bearer ')
   const result = await pool.query(
@@ -56,7 +63,17 @@ async function identity(req: FastifyRequest) {
     [bearer ? hash(req.headers.authorization!.slice(7)) : cookie(req)]
   )
   if (!result.rowCount) fail('Sign in to continue.', 401)
-  return result.rows[0]
+  const identity = result.rows[0]
+  // Cookies are shared across tabs. Never apply an action from an old screen
+  // to the new workspace, even when the user owns both.
+  const workspace = req.headers['x-ownvero-workspace']
+  const user = req.headers['x-ownvero-user']
+  if (
+    (workspace !== undefined && workspace !== identity.workspace_id) ||
+    (user !== undefined && user !== identity.user_id)
+  )
+    throw new SessionChanged()
+  return identity
 }
 export async function authenticated<T>(
   req: FastifyRequest,
@@ -280,16 +297,19 @@ export function authRoutes(app: FastifyInstance) {
   app.get('/api/v1/auth/config', async () => ({ preview }))
   app.post('/api/v1/auth/logout', async (req, reply) => {
     checkOrigin(req)
+    if (req.headers['x-ownvero-user'] || req.headers['x-ownvero-workspace']) await identity(req)
     await pool.query('delete from sessions where id=$1', [cookie(req)])
     setCookie(reply, '')
     return { ok: true }
   })
   app.post('/api/v1/auth/switch', async (req) => {
     checkOrigin(req)
+    const auth = await identity(req)
+    if (auth.scopes) fail('Switch workspaces with a browser session.', 403)
     const { id } = z.object({ id: z.uuid() }).parse(req.body)
     const r = await pool.query(
-      'update sessions set workspace_id=$2 where id=$1 and expires_at>now() and exists(select from members m where m.workspace_id=$2 and m.user_id=sessions.user_id)',
-      [cookie(req), id]
+      'update sessions set workspace_id=$2 where id=$1 and workspace_id=$3 and expires_at>now() and exists(select from members m where m.workspace_id=$2 and m.user_id=sessions.user_id)',
+      [cookie(req), id, auth.workspace_id]
     )
     if (!r.rowCount) fail('No access to this workspace.', 403)
     return { ok: true }
@@ -305,7 +325,11 @@ export function authRoutes(app: FastifyInstance) {
         w.id,
         auth.user_id,
       ])
-      await db.query('update sessions set workspace_id=$2 where id=$1', [cookie(req), w.id])
+      const switched = await db.query(
+        'update sessions set workspace_id=$2 where id=$1 and workspace_id=$3 and expires_at>now()',
+        [cookie(req), w.id, auth.workspace_id]
+      )
+      if (!switched.rowCount) throw new SessionChanged()
       return w
     })
   })

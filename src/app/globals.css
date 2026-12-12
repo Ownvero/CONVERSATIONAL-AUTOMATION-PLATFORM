@@ -822,3 +822,242 @@ textarea {
     animation-duration: 0.001s !important;
   }
 }
+.ov-connection {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 9px 16px;
+  color: var(--ink);
+  background: var(--tint);
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.ov-connection svg,
+.ov-access svg {
+  flex-shrink: 0;
+}
+.ov-notice {
+  width: min(420px, 100%);
+  padding: 32px;
+  gap: 22px;
+}
+.ov-login {
+  background: radial-gradient(ellipse at 20% 30%, var(--tint), transparent 68%), var(--bg);
+}
+.ov-auth-card {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  max-width: 965px;
+  width: 100%;
+  min-height: 570px;
+  background: var(--panel);
+  padding: 10px;
+  border-radius: 26px;
+  box-shadow:
+    0 20px 65px rgba(32, 27, 94, 0.11),
+    0 2px 5px rgba(32, 27, 94, 0.04);
+  border: 1px solid var(--line);
+}
+.ov-auth-card form {
+  align-self: center;
+  width: 100%;
+  max-width: 450px;
+  justify-self: center;
+  padding: clamp(30px, 4.5vw, 58px);
+  gap: 20px;
+}
+.ov-auth-card form input,
+.ov-auth-card form .btn {
+  min-height: 44px;
+}
+.ov-auth-card .brand {
+  margin-bottom: 9px;
+}
+.ov-auth-card h1 {
+  font-size: 29px;
+  letter-spacing: -0.045em;
+}
+.ov-auth-card p {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.ov-access {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.ov-access svg {
+  transform: translateY(2px);
+}
+.ov-password {
+  position: relative;
+  display: block;
+}
+.ov-password input {
+  padding-right: 42px;
+  width: 100%;
+}
+.ov-password button {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 9px;
+  color: var(--muted);
+}
+.ov-auth-art {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-radius: 18px;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 106% 0%, #9573fa 0%, transparent 57%),
+    radial-gradient(ellipse at 20% 92%, #6653ea, transparent 68%), #2a206f;
+  padding: clamp(28px, 4vw, 46px);
+  color: white;
+}
+.ov-auth-art:before {
+  position: absolute;
+  inset: 0;
+  content: '';
+  z-index: -1;
+  background: radial-gradient(#ffffff36 0.8px, transparent 1.1px) 0 0/19px 19px;
+  mask-image: linear-gradient(180deg, transparent 4%, black 40%, #0008 79%, transparent 100%);
+}
+.ov-auth-tag {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.ov-auth-tag span {
+  width: 8px;
+  height: 8px;
+  border-radius: 9px;
+  background: #8ff6ce;
+  box-shadow: 0 0 0 5px #acffde20;
+}
+.ov-auth-caption {
+  font:
+    720 clamp(23px, 2.65vw, 31px)/1.23 'Manrope Variable',
+    sans-serif;
+  letter-spacing: -0.045em;
+}
+.ov-auth-graphic {
+  height: 258px;
+  position: relative;
+  max-width: 330px;
+  width: 100%;
+  margin: 20px auto;
+}
+.ov-auth-line {
+  position: absolute;
+  inset: 17% 22%;
+  border-radius: 47%;
+  border: 1.7px dashed #ffffff77;
+  transform: rotate(29deg);
+}
+.ov-auth-graphic:before,
+.ov-auth-graphic:after {
+  content: '';
+  position: absolute;
+  width: 460px;
+  aspect-ratio: 1;
+  border: 1px solid #ffffff14;
+  border-radius: 50%;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.ov-auth-graphic:after {
+  width: 375px;
+}
+.ov-auth-comment,
+.ov-auth-reply,
+.ov-auth-link {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 21px 16px 15px;
+  border-radius: 17px;
+  box-shadow: 0 16px 36px #0d074938;
+  color: #565e78;
+  font-size: 12px;
+  background: white;
+  letter-spacing: -0.01em;
+}
+.ov-auth-graphic strong {
+  display: block;
+  color: #161534;
+  font-size: 15px;
+  font-weight: 660;
+  margin-top: 2px;
+}
+.ov-auth-comment {
+  top: 12px;
+  left: 0;
+  transform: rotate(-5deg);
+  border-bottom-left-radius: 4px;
+}
+.ov-auth-reply {
+  bottom: 6px;
+  right: 0;
+  transform: rotate(4deg);
+  border-bottom-right-radius: 4px;
+}
+.ov-auth-reply i {
+  display: block;
+  width: 70%;
+  margin-top: 7px;
+  height: 4px;
+  border-radius: 10px;
+  background: #d4cff9;
+}
+.ov-auth-graphic span {
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  width: 39px;
+  height: 39px;
+  color: #7045e1;
+  background: #efeaff;
+}
+.ov-auth-reply span {
+  background: #daf9f0;
+  color: #127e63;
+}
+.ov-auth-link {
+  background: #7160e7;
+  border: 1px solid #ffffff55;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 11px;
+  color: white;
+}
+@media (max-width: 800px) {
+  .ov-auth-art {
+    display: none;
+  }
+  .ov-auth-card {
+    display: block;
+    min-height: 0;
+    max-width: 455px;
+  }
+  .ov-auth-card form {
+    padding: 24px 16px;
+  }
+  .ov-login {
+    padding: 14px;
+  }
+}

@@ -138,6 +138,12 @@ export class History {
   constructor(initial: Draft) {
     this.current = initial
   }
+  reset(draft: Draft) {
+    this.current = draft
+    this.undo = []
+    this.redo = []
+    this.group = ''
+  }
   change(next: Draft, group = '') {
     if (this.current.draft === next.draft && this.current.name === next.name) return
     const now = Date.now()
@@ -165,6 +171,24 @@ export class SaveQueue {
   saved: Draft
   revision: number
   private active?: Promise<void>
+  // A dropped response may hide a committed write, even if the user has
+  // just undone that write locally. Reconfirm against the server on retry.
+  private uncertain = false
+  get needsConfirmation() {
+    return this.uncertain
+  }
+  get pending() {
+    return !!this.active
+  }
+  hasChanges(current: Draft) {
+    return this.pending || this.uncertain || this.saved !== current
+  }
+  reset(draft: Draft, revision: number) {
+    if (this.active) throw new Error('Wait for the current save to finish.')
+    this.saved = draft
+    this.revision = revision
+    this.uncertain = false
+  }
   constructor(initial: Draft, revision: number) {
     this.saved = initial
     this.revision = revision
@@ -172,9 +196,13 @@ export class SaveQueue {
   flush(latest: () => Draft, persist: (draft: Draft, revision: number) => Promise<{ revision: number }>) {
     if (this.active) return this.active
     const drain = async () => {
-      while (this.saved !== latest()) {
+      while (this.uncertain || this.saved !== latest()) {
         const draft = latest()
-        const result = await persist(draft, this.revision)
+        const result = await persist(draft, this.revision).catch((error) => {
+          if (!error?.status || error.status >= 500) this.uncertain = true
+          throw error
+        })
+        this.uncertain = false
         this.revision = result.revision
         this.saved = draft
       }
@@ -184,4 +212,22 @@ export class SaveQueue {
     })
     return this.active
   }
+}
+
+// PostgreSQL jsonb can reorder object keys. A retry after a lost response
+// may accept only this exact revision, name, graph and published version.
+export function matchesSave(flow: Flow, sent: Draft, revision: number, version: number) {
+  if (flow.revision !== revision + 1 || flow.version !== version || flow.name !== sent.name.trim())
+    return false
+  const encode = (g: Graph) =>
+    JSON.stringify(g, (_key, value) =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.keys(value)
+              .sort()
+              .map((key) => [key, value[key]])
+          )
+        : value
+    )
+  return encode(flow.draft) === encode(sent.draft)
 }

@@ -99,6 +99,9 @@ test('Unified Login, signed events, private and public delivery, durable reserva
         assert.equal((await app.inject({ url: cb, headers })).statusCode, 403)
         const pending = await ok('channels/setup')
         assert(!JSON.stringify(pending).includes(token))
+        assert.deepEqual(pending.instagramRequirements, [])
+        assert(!JSON.stringify(pending).includes(verify))
+        assert(!JSON.stringify(pending).includes(secret))
         const requestId = pending.pending[0].id
         assert.equal((await post('channels/select', { requestId, account }, otherHeaders)).statusCode, 410)
         const { id: connectionId } = await ok('channels/select', { requestId, account })
@@ -118,7 +121,14 @@ test('Unified Login, signed events, private and public delivery, durable reserva
         process.env.INSTAGRAM_LIVE_SENDS = 'false'
         assert.equal((await post('instagram/save', rule)).statusCode, 403)
         process.env.INSTAGRAM_LIVE_SENDS = 'true'
-        await ok('instagram/save', rule)
+        const before = await summary()
+        assert(before.registered && !before.reconnect && !before.invalidAudience)
+        const saves = await Promise.all(
+          [app, second].map((server) => post('instagram/save', { ...rule, revision: null }, headers, server))
+        )
+        assert.deepEqual(saves.map((response) => response.statusCode).sort(), [200, 409])
+        assert.equal((await post('instagram/pause', { connectionId, revision: null })).statusCode, 409)
+        assert((await summary()).rule.enabled_at)
         const verifyURL = instagramHook + '?hub.mode=subscribe&hub.challenge=ok&hub.verify_token='
         assert.equal((await app.inject(verifyURL + 'wrong')).statusCode, 403)
         assert.equal((await app.inject(verifyURL + verify)).body, 'ok')
@@ -192,6 +202,27 @@ test('Unified Login, signed events, private and public delivery, durable reserva
             })
           )()
         await dm(true)
+        const malformed = hook(
+          JSON.stringify({
+            object: 'instagram',
+            entry: [
+              null,
+              {
+                id: account,
+                time: Date.now(),
+                changes: [
+                  null,
+                  {
+                    field: 'comments',
+                    value: { id: '33', from: { id: '888', username: {} }, text: 'GUIDE' },
+                  },
+                ],
+                messaging: [null],
+              },
+            ],
+          })
+        )
+        assert.equal((await malformed()).statusCode, 200)
         assert.equal((await rows('select * from channel_events')).length, 0)
         await comment('502', 'GUIDE', '888', 'bystander')()
         await run()
@@ -240,6 +271,7 @@ test('Unified Login, signed events, private and public delivery, durable reserva
         assert(job.due_at.getTime() - Date.now() > 120000)
         const limited = (await summary()).activity[0]
         assert.equal(limited.status, 'rate_limited')
+        assert(Date.parse((await summary()).retryAt) > Date.now())
         assert(limited.detail.includes('Slow down') && !limited.detail.includes(token))
         await rows("update jobs set due_at=now() where status='pending' and kind='send'")
         await run()
@@ -297,6 +329,9 @@ test('Unified Login, signed events, private and public delivery, durable reserva
         const expired = await summary()
         assert(expired.reconnect)
         assert.equal(expired.rule.enabled_at, null)
+        const resubscribe = await ok('channels/subscribe', { connectionId })
+        assert.equal(resubscribe.ok, false)
+        assert.match(resubscribe.error, /Reconnect Instagram/)
         assert.match(expired.activity[0].detail, /Reconnect.*190\/463.*Access was revoked/)
         assert.equal(publicPosts.length, 2)
         assert(authOK)

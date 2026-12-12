@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { type Ctx, type Action, fail, id, hash } from './core'
-import { matchRule } from './instagram'
+import { matchRule, testUsername } from './instagram'
+import { approved } from './instagram-meta'
 import { queueMessage } from './deliveries'
 import { pauseConversation, trigger } from './engine'
 import { suppressContact } from './crm-contacts'
@@ -218,12 +219,29 @@ async function list(c: Ctx, b: any) {
   return { totals, conversations, offset: p.offset, queue: p.queue }
 }
 
+// Mirror the delivery worker's live-send restrictions before enqueuing a
+// manual message. A rejected private reply must not consume a comment.
+function manualBlock(c: Ctx, v: any): string | null {
+  if (v.suppressed || v.consent === 'revoked') return 'Contact has opted out.'
+  if (v.connection_status !== 'connected')
+    return v.unified ? 'Reconnect Instagram to reply.' : 'This channel is offline.'
+  if (v.unified && !c.demo) {
+    if (v.expires_at && !(Date.parse(v.expires_at) > Date.now()))
+      return 'Reconnect Instagram. Access has expired.'
+    if (!approved()) return 'Instagram sending is disabled by the installation owner.'
+    if (testUsername()) return 'Test mode allows automated replies to the approved commenter only.'
+  }
+  return null
+}
+
 const threadInput = z.object({ id: z.uuid(), before: z.uuid().optional() })
 async function thread(c: Ctx, b: any) {
   const p = threadInput.parse(b)
   const [detail] = await c.q(
     `select v.*,a.name,a.email,a.phone,a.stage,a.source,a.tags,a.fields,a.score,a.suppressed,
-    i.channel,i.consent,i.last_inbound,i.address,i.connection_id,k.name as connection,k.status as connection_status
+    i.channel,i.consent,i.last_inbound,i.address,i.connection_id,k.name as connection,k.status as connection_status,
+    (i.channel='instagram' and coalesce(k.config->>'unified','false')='true') as unified,
+    k.config->>'expiresAt' as expires_at
     from conversations v join contacts a on a.id=v.contact_id and a.workspace_id=v.workspace_id
     join identities i on i.id=v.identity_id and i.workspace_id=v.workspace_id
     left join connections k on k.workspace_id=v.workspace_id and k.id=i.connection_id where v.workspace_id=$1 and v.id=$2`,
@@ -254,17 +272,18 @@ async function thread(c: Ctx, b: any) {
           [c.wid, detail.connection_id]
         )
       : []
+  const restricted = manualBlock(c, detail)
+  delete detail.expires_at
   const blocked =
-    detail.connection_status !== 'connected'
-      ? 'This channel is offline.'
-      : allowed({
-          channel: detail.channel,
-          consent: detail.consent,
-          suppressed: detail.suppressed,
-          lastInbound: detail.last_inbound,
-          human: detail.human,
-          manual: true,
-        })
+    restricted ||
+    allowed({
+      channel: detail.channel,
+      consent: detail.consent,
+      suppressed: detail.suppressed,
+      lastInbound: detail.last_inbound,
+      human: detail.human,
+      manual: true,
+    })
   return {
     detail,
     templates,
@@ -273,6 +292,7 @@ async function thread(c: Ctx, b: any) {
       .reverse()
       .map((m) => addDownload(c, m)),
     more: messages.length > 60,
+    restricted,
     blocked,
   }
 }
@@ -303,7 +323,7 @@ async function update(c: Ctx, b: any) {
     if (!agent) fail('Choose an agent in this workspace')
   }
   // Do not clear newer arrivals if the client read an older snapshot.
-  if (p.read && p.seen) {
+  if ((p.read || p.status === 'resolved') && p.seen) {
     const [latest] = await c.q(
       'select id from messages where workspace_id=$1 and conversation_id=$2 order by created_at desc,id desc limit 1',
       [c.wid, p.id]
@@ -347,7 +367,9 @@ async function send(c: Ctx, b: any) {
     fail('Use a single text reply')
   if (!p.body && !p.file) fail('Add a message or an attachment')
   const [v] = await c.q(
-    `select v.*,i.channel,i.consent,i.last_inbound,i.connection_id,a.suppressed,k.status as connection_status from conversations v
+    `select v.*,i.channel,i.consent,i.last_inbound,i.connection_id,a.suppressed,k.status as connection_status,
+    (i.channel='instagram' and coalesce(k.config->>'unified','false')='true') as unified,
+    k.config->>'expiresAt' as expires_at from conversations v
     join identities i on i.workspace_id=v.workspace_id and i.id=v.identity_id
     join contacts a on a.workspace_id=v.workspace_id and a.id=v.contact_id
     left join connections k on k.workspace_id=v.workspace_id and k.id=i.connection_id
@@ -379,7 +401,11 @@ async function send(c: Ctx, b: any) {
     if (p.body.length > textLimits[v.channel])
       fail('Shorten this message to ' + textLimits[v.channel] + ' characters')
     if (v.status === 'resolved') fail('Reopen this conversation to reply')
-    if (v.connection_status !== 'connected') fail('This channel is offline.')
+    const restricted = manualBlock(c, v)
+    if (restricted) fail(restricted)
+    if (v.unified && Buffer.byteLength(p.body, 'utf8') > 1000)
+      fail('Shorten the Instagram message to fit 1,000 bytes.')
+    if (v.unified && file) fail('Use a text reply with a link for this Instagram connection.')
     const meta: Record<string, any> = {}
     if (p.comment) {
       const [comment] = await c.q(

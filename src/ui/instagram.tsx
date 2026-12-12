@@ -1,5 +1,6 @@
 'use client'
 import { useState } from 'react'
+import { matches, replyBytes, validKeyword } from '../shared/instagram'
 import { ArrowUpRight, RefreshCw, Send, Pause, MessageCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, Badge, Button, ErrorBox, Loading, useApp, useData } from './kit'
@@ -30,6 +31,9 @@ type Summary = {
   approved: boolean
   testUsername: string
   reconnect: boolean
+  registered: boolean
+  retryAt: string | null
+  invalidAudience: boolean
 }
 const verbs: Record<string, string> = {
   private: 'Private reply',
@@ -42,27 +46,83 @@ const verbs: Record<string, string> = {
 function time(value: string) {
   return new Date(value).toLocaleString()
 }
+export function KeywordPreview({ keyword }: { keyword?: string }) {
+  const [sample, setSample] = useState('GUIDE')
+  const word = keyword ?? sample
+  const [comment, setComment] = useState('Please send #' + word.trim() + '!')
+  const valid = validKeyword(word)
+  const matched = matches(comment, word)
+  return (
+    <section
+      className="ig-try"
+      aria-label="Instagram keyword preview"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.preventDefault()
+      }}
+    >
+      <div className="ch-bottom">
+        <strong>Try a comment</strong>
+        <span role="status">
+          <Badge tone={matched ? 'green' : 'gray'}>
+            {!valid
+              ? 'Invalid keyword'
+              : !comment.trim()
+                ? 'Waiting for text'
+                : matched
+                  ? 'Matches'
+                  : 'No match'}
+          </Badge>
+        </span>
+      </div>
+      {keyword === undefined && (
+        <label className="field">
+          Example keyword
+          <input value={sample} maxLength={60} onChange={(e) => setSample(e.target.value)} />
+        </label>
+      )}
+      <label className="field">
+        Example comment
+        <input value={comment} maxLength={2200} onChange={(e) => setComment(e.target.value)} />
+      </label>
+      <small>
+        {valid
+          ? 'Matches a whole word or hashtag, regardless of case.'
+          : 'Use one word with letters, numbers or underscores.'}{' '}
+        This preview never sends a message.
+      </small>
+    </section>
+  )
+}
 function Form({
   rule,
+  onEdit,
+  stale,
+  discard,
   connectionId,
   ready,
   done,
 }: {
   rule: Rule | null
+  onEdit: () => void
+  stale: boolean
+  discard: () => void
   connectionId: string
   ready: boolean
   done: () => void
 }) {
+  const [keyword, setKeyword] = useState(rule?.keyword || 'GUIDE')
   const [message, setMessage] = useState(rule?.message || 'Thanks for asking! Here’s your guide.')
   const [link, setLink] = useState(rule?.link || '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const live = !!rule?.enabled_at
+  const bytes = replyBytes(message, link)
+  const disabled = busy || stale || !validKeyword(keyword) || bytes > 1000 || !message.trim()
   async function change(path: string, values: object, label: string) {
     setBusy(true)
     setError('')
     try {
-      await api('instagram/' + path, { connectionId, ...values })
+      await api('instagram/' + path, { connectionId, revision: rule?.revision ?? null, ...values })
       toast.success(label)
       done()
     } catch (e: any) {
@@ -74,8 +134,12 @@ function Form({
   return (
     <form
       className="stack ig-rule"
+      onChange={(e) => {
+        if (e.target.getAttribute('name')) onEdit()
+      }}
       onSubmit={(e) => {
         e.preventDefault()
+        if (disabled || live) return
         const enable = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'on'
         const data = Object.fromEntries(new FormData(e.currentTarget))
         void change(
@@ -89,7 +153,9 @@ function Form({
         <h3>Comment to DM</h3>
         <Badge tone={live && ready ? 'green' : 'gray'}>{live && ready ? 'On' : 'Off'}</Badge>
       </div>
-      {live && rule?.enabled_at && <small className="muted">Active since {time(rule.enabled_at)}</small>}
+      {live && ready && rule?.enabled_at && (
+        <small className="muted">Active since {time(rule.enabled_at)}</small>
+      )}
       <p>
         On any new post or reel comment containing this word, send one private reply. Capitalisation doesn’t
         matter.
@@ -99,11 +165,13 @@ function Form({
         <input
           name="keyword"
           required
-          defaultValue={rule?.keyword || 'GUIDE'}
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
           maxLength={60}
           readOnly={live}
         />
       </label>
+      <KeywordPreview keyword={keyword} />
       <label className="field">
         Private reply
         <textarea
@@ -131,11 +199,12 @@ function Form({
       </label>
       <div className="ig-preview">
         <small>
-          <Send size={13} /> First DM
+          <Send size={13} /> First DM · {bytes.toLocaleString()} / 1,000 bytes
         </small>
-        <div>{message}</div>
-        <span>{link || 'Your link appears here'}</span>
+        <div>{message.trim()}</div>
+        <span>{link.trim() || 'Your link appears here'}</span>
       </div>
+      {bytes > 1000 && <ErrorBox error="Shorten the message or link to fit 1,000 bytes." />}
       <label className="field">
         Public reply after DM · optional
         <input
@@ -151,6 +220,15 @@ function Form({
         within the last 24 hours.
       </p>
       <ErrorBox error={error} />
+      {stale && (
+        <div className="ch-callout stack">
+          Another administrator changed this automation. Your unsaved edits are shown here. Copy anything you
+          want to keep before loading the latest version.
+          <Button variant="outline" onClick={discard}>
+            Discard edits and load latest
+          </Button>
+        </div>
+      )}
       {live ? (
         <Button variant="outline" disabled={busy} onClick={() => change('pause', {}, 'Automation paused.')}>
           <Pause size={15} />
@@ -158,10 +236,10 @@ function Form({
         </Button>
       ) : (
         <div className="ch-controls">
-          <Button type="submit" value="off" variant="outline" disabled={busy}>
+          <Button type="submit" value="off" variant="outline" disabled={disabled}>
             Save draft
           </Button>
-          <Button type="submit" value="on" disabled={busy || !ready}>
+          <Button type="submit" value="on" disabled={disabled || !ready}>
             Turn on automation
           </Button>
         </div>
@@ -169,19 +247,44 @@ function Form({
     </form>
   )
 }
-export function InstagramRule({ connectionId, reconnect }: { connectionId: string; reconnect: () => void }) {
-  const [offset, setOffset] = useState(0)
-  const { go } = useApp()
-  const { data, error, loading, reload } = useData<Summary>('instagram/summary', { connectionId, offset })
+export function InstagramRule({
+  connectionId,
+  reconnect,
+  lastHook,
+}: {
+  connectionId: string
+  reconnect: () => void
+  lastHook?: string
+}) {
+  const [draft, setDraft] = useState<Rule | null>()
+  const { data, error, loading, reload } = useData<Summary>('instagram/summary', { connectionId })
   if (!data) return loading ? <Loading /> : <ErrorBox error={error} />
+  const rule = draft === undefined ? data.rule : draft
+  const ready = data.registered && !data.reconnect && data.approved
   return (
     <div className="stack ig-detail">
       <ErrorBox error={error} />
-      {data.reconnect && (
+      {data.reconnect || !data.registered ? (
         <div className="ch-callout stack">
-          <strong>Reconnect Instagram</strong>Access has expired, changed or been revoked. Connect the same
-          account and turn the automation on again.<Button onClick={reconnect}>Reconnect with Meta</Button>
+          <strong>Reconnect Instagram</strong>
+          {data.reconnect
+            ? 'Access has expired, changed or been revoked.'
+            : 'The subscription for comments and messages is missing.'}{' '}
+          Connect the same account and turn the automation on again.
+          <Button onClick={reconnect}>Reconnect with Meta</Button>
         </div>
+      ) : (
+        <div className="ig-connected">
+          <strong>Comments and messages registered</strong>
+          <small>
+            {lastHook
+              ? 'Last webhook event received ' + time(lastHook)
+              : 'Waiting for the first webhook event. Check the app subscription in Meta if nothing arrives.'}
+          </small>
+        </div>
+      )}
+      {data.retryAt && Date.parse(data.retryAt) > Date.now() && (
+        <div className="ch-callout">Requests are queued until {time(data.retryAt)}. No need to resend.</div>
       )}
       {data.testUsername && (
         <div className="ch-callout">
@@ -189,22 +292,71 @@ export function InstagramRule({ connectionId, reconnect }: { connectionId: strin
           Manual sending is paused.
         </div>
       )}
-      {!data.approved && (
+      {data.invalidAudience ? (
         <div className="ch-callout">
-          Sending is disabled by the installation owner. You can save a draft. No DMs or public replies will
-          be sent.
+          Sending is blocked. Ask the installation owner to correct INSTAGRAM_TEST_USERNAME.
         </div>
+      ) : (
+        !data.approved && (
+          <div className="ch-callout">
+            Sending is disabled by the installation owner. You can save a draft. No DMs or public replies will
+            be sent.
+          </div>
+        )
       )}
       <Form
-        key={data.rule?.revision || 'new'}
+        key={rule?.revision || 'new'}
         connectionId={connectionId}
-        rule={data.rule}
-        ready={data.approved && !data.reconnect}
-        done={reload}
+        rule={rule}
+        onEdit={() => setDraft(rule)}
+        stale={rule?.revision !== data.rule?.revision}
+        discard={() => setDraft(undefined)}
+        ready={ready}
+        done={() => {
+          setDraft(undefined)
+          reload()
+        }}
       />
+      <Activity connectionId={connectionId} firstPage={data} refresh={reload} />
+    </div>
+  )
+}
+
+// Paging through history must never reset the unsaved automation above it.
+function Activity({
+  connectionId,
+  firstPage,
+  refresh,
+}: {
+  connectionId: string
+  firstPage: Summary
+  refresh: () => void
+}) {
+  const [offset, setOffset] = useState(0)
+  const { go } = useApp()
+  const page = useData<Summary>(offset ? 'instagram/summary' : '', { connectionId, offset }, false)
+  const data = offset ? page.data : firstPage
+  if (!data)
+    return page.loading ? (
+      <Loading />
+    ) : (
+      <>
+        <ErrorBox error={page.error} />
+        <Button onClick={() => setOffset(0)}>Back to latest</Button>
+      </>
+    )
+  return (
+    <>
       <div className="ch-bottom">
         <h3>Activity</h3>
-        <Button size="sm" variant="ghost" onClick={reload}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setOffset(0)
+            refresh()
+          }}
+        >
           <RefreshCw size={14} />
           Refresh
         </Button>
@@ -236,7 +388,12 @@ export function InstagramRule({ connectionId, reconnect }: { connectionId: strin
           </small>
           {a.detail && <div>{a.detail}</div>}
           {a.provider_id && <small className="muted">Meta ID {a.provider_id}</small>}
-          {a.retry_at && <small>Retry scheduled for {time(a.retry_at)}</small>}
+          {a.retry_at && (
+            <small>
+              {Date.parse(a.retry_at) > Date.now() ? 'Retry scheduled for ' : 'Retry was scheduled for '}
+              {time(a.retry_at)}
+            </small>
+          )}
           {a.conversation_id && (
             <Button size="sm" variant="ghost" onClick={() => go('inbox', a.conversation_id!)}>
               Open chat <ArrowUpRight size={14} />
@@ -254,6 +411,6 @@ export function InstagramRule({ connectionId, reconnect }: { connectionId: strin
           </Button>
         </div>
       )}
-    </div>
+    </>
   )
 }

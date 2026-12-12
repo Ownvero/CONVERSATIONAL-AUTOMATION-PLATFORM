@@ -1,5 +1,13 @@
 # API capabilities
 
+## Workspace and delivery checks
+
+The web app sends `X-Ownvero-Workspace` and `X-Ownvero-User` after `account/me`. When present, these must match the session. A mismatch returns HTTP 409 with `sessionChanged: true`. Reload the workspace and review the current account before issuing any new action. The server still derives identity and permissions from the authenticated session or scoped key.
+
+- `dashboard/search` returns page, ID, label (`name`), channel and a short snippet when available. Message text requires two characters. Internal notes are excluded. Percent and underscore are literal characters.
+- `dashboard/overview` includes `instagram` for owner and administrator sessions on the dedicated installation. The accepted and blocked totals count distinct private replies during the requested period. Accepted requires a recorded Meta reference. Pending and uncertain counts describe the current queue. The worker indicator reads `GET /api/v1/health` and checks for a heartbeat within 90 seconds.
+- For edits, send the last observed `revision` to `instagram/save` and `instagram/pause`. Send `null` for a new rule. A conflicting update returns 409. Fetch `instagram/summary` and review the saved version before resubmitting.
+
 ## Instagram with Unified Login
 
 In the [separate installation](docs/instagram-live.md), an administrator starts `POST channels/oauth` with channel `instagram`, returns to `GET /api/v1/channels/oauth` with one-use state and selects an assigned account using `channels/select`. Meta's app callback is `GET|POST /api/v1/instagram/webhook`. Account subscription uses the selected Instagram ID with comments and messages only.

@@ -387,7 +387,7 @@ export function routes(app: FastifyInstance) {
     for (const route of rows)
       await tenant(route.workspace_id, async (c) => {
         const [n] = await c.q(
-          `select k.id,k.name from connections k join instagram_routes r on r.connection_id=k.id and r.workspace_id=k.workspace_id
+          `select k.id,coalesce(k.config->>'verifiedName',k.name) as name from connections k join instagram_routes r on r.connection_id=k.id and r.workspace_id=k.workspace_id
         where k.id=$1 and k.account=$2 and r.account=k.account and k.channel='instagram' and k.config->>'unified'='true' and k.status='connected'`,
           [route.connection_id, route.account]
         )

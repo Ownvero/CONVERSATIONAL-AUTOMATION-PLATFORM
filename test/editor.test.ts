@@ -9,6 +9,7 @@ import {
   destination,
   entry,
   History,
+  matchesSave,
   paste,
   privateReply,
   SaveQueue,
@@ -179,4 +180,76 @@ test('comment content may use rich formats only after a reply on every path', ()
   const joined = connect(g, { id: 'listen', port: 'timeout' }, 'guide')
   assert.equal(privateReply(joined, 'guide'), true)
   assert.equal(privateReply(quickGraph('instagram', 'guide', 'hello'), 'answer'), false)
+})
+
+test('undo during a save keeps navigation blocked until the reversal is acknowledged', async () => {
+  const original = { name: 'Original', draft: blankGraph() }
+  const queue = new SaveQueue(original, 1)
+  const history = new History(original)
+  history.change({ ...original, name: 'Edited' })
+  const first = Promise.withResolvers<void>()
+  const requests: [string, number][] = []
+  const persist = async (d: Draft, revision: number) => {
+    requests.push([d.name, revision])
+    await first.promise
+    return { revision: revision + 1 }
+  }
+  const saving = queue.flush(() => history.current, persist)
+  history.move('undo')
+  assert.equal(history.current, original)
+  assert.equal(queue.hasChanges(history.current), true)
+  assert.throws(() => queue.reset(original, 2), /current save/)
+  assert.equal(
+    queue.flush(() => history.current, persist),
+    saving
+  )
+  first.resolve()
+  await saving
+  assert.deepEqual(requests, [
+    ['Edited', 1],
+    ['Original', 2],
+  ])
+  assert.equal(queue.hasChanges(history.current), false)
+})
+
+test('a lost response followed by Undo does not falsely mark the editor as saved', async () => {
+  const original = { name: 'Original', draft: blankGraph() }
+  const queue = new SaveQueue(original, 1)
+  const edit = { ...original, name: 'Edited' }
+  await assert.rejects(
+    queue.flush(
+      () => edit,
+      async () => {
+        throw new Error('The service did not respond.')
+      }
+    )
+  )
+  assert.equal(queue.hasChanges(original), true)
+  queue.reset(edit, 2)
+  assert.equal(queue.hasChanges(edit), false)
+  assert.equal(queue.revision, 2)
+})
+
+test('recover only the exact committed revision after a lost save response', () => {
+  const sent = { name: 'Guide ', draft: blankGraph() }
+  const latest = {
+    ...sent,
+    draft: { edges: sent.draft.edges, nodes: sent.draft.nodes },
+    name: 'Guide',
+    id: 'flow',
+    revision: 5,
+    version: 2,
+    updated_at: '',
+    status: 'live' as const,
+    runs: 0,
+    completed: 0,
+  }
+  assert.equal(matchesSave(latest, sent, 4, 2), true)
+  assert.equal(matchesSave(latest, sent, 3, 2), false)
+  assert.equal(matchesSave(latest, sent, 4, 1), false)
+  assert.equal(matchesSave({ ...latest, name: 'Other' }, sent, 4, 2), false)
+  assert.equal(
+    matchesSave({ ...latest, draft: quickGraph('instagram', 'guide', 'A different reply') }, sent, 4, 2),
+    false
+  )
 })

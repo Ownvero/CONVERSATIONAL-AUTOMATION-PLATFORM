@@ -351,7 +351,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
   }
   if (b.object !== (channel === 'instagram' ? 'instagram' : 'page')) return events
   for (const entry of list(b.entry)) {
-    if (String(entry.id) !== account) continue
+    if (String(entry?.id) !== account) continue
     if (channel === 'messenger') {
       for (const change of list(entry.changes)) {
         const v = change?.value
@@ -385,11 +385,13 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
     }
     if (channel === 'instagram')
       for (const change of list(entry.changes)) {
-        const v = change.value
+        const v = change?.value
         if (
-          change.field !== 'comments' ||
-          !v?.id ||
-          !v.from?.id ||
+          change?.field !== 'comments' ||
+          !/^\d{1,40}$/.test(v?.id) ||
+          !/^\d{1,40}$/.test(v.from?.id) ||
+          (v.from.username != null && typeof v.from.username !== 'string') ||
+          (v.text != null && typeof v.text !== 'string') ||
           String(v.from.id) === account ||
           v.is_self ||
           v.from?.is_self ||
@@ -418,9 +420,10 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         })
       }
     for (const m of list(entry.messaging)) {
-      const address = String(m.sender?.id || '')
+      const address = String(m?.sender?.id || '')
       if (
         !address ||
+        (channel === 'instagram' && !/^\d{1,40}$/.test(address)) ||
         address === account ||
         (channel === 'instagram' && (m.is_self || m.message?.is_self || m.sender?.is_self)) ||
         m.message?.is_echo ||
@@ -458,6 +461,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
             ? 'referral'
             : 'message'
       const text = msg.text || m.postback?.title || payload || referral?.ref || ''
+      if (channel === 'instagram' && typeof text !== 'string') continue
       const media = readMedia(attachment)
       if (!text && !media && !story && type === 'message') continue
       events.push({

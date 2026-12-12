@@ -780,3 +780,18 @@
 .ib-tabs select[aria-label] {
   box-shadow: none;
 }
+.ib-draft {
+  font-size: 11px;
+  margin-inline: 5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  line-height: 1.25;
+}
+.ib-draft:not(.ib-failed) {
+  color: var(--muted);
+}
+.ib-latest {
+  align-self: center;
+  margin: 5px auto;
+  flex-shrink: 0;
+}
