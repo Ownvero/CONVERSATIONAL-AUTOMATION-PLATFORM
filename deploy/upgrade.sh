@@ -31,20 +31,12 @@ fi
 echo "Building updated images..."
 "${compose[@]}" build
 
-echo "Applying database migrations..."
-"${compose[@]}" run --rm api node --import tsx scripts/migrate.ts
-
-echo "Restarting services..."
-"${compose[@]}" up -d --remove-orphans
-
-echo "Waiting for health check..."
-for i in $(seq 1 30); do
-  if "${compose[@]}" exec -T api node -e "fetch('http://127.0.0.1:4000/api/v1/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))" 2>/dev/null; then
-    echo "Upgrade complete. API health check passed."
-    exit 0
-  fi
-  sleep 2
-done
-
-echo "API did not pass health check within 60 seconds. Inspect logs with: docker compose logs api worker" >&2
-exit 1
+echo "Stopping writers before migration..."
+"${compose[@]}" stop web api worker
+echo "Applying migrations as the installation owner and waiting for all services..."
+"${compose[@]}" up -d --no-build --wait --wait-timeout 240
+"${compose[@]}" exec -T api node -e '
+fetch("http://127.0.0.1:3101/api/v1/health").then(r=>r.json()).then(h=>{
+  if(!h.ok || !h.database || !h.worker)process.exit(1)
+}).catch(()=>process.exit(1))'
+echo "Upgrade complete. Database, API and worker are healthy."

@@ -4,6 +4,7 @@ import { pool, tenant, type Ctx } from './core'
 import { dispatch, dispatchPublic, deadDelivery, type DeliveryLease } from './deliveries'
 import { cleanupFiles } from './inbox-files'
 export async function runJob(c: Ctx, kind: string, b: any) {
+  if (kind === 'sales.checkout') return (await import('./sales-stripe')).handleCheckout(c, b)
   if (kind.startsWith('flow.')) return (await import('./engine')).handleJob(c, kind, b)
   if (kind.startsWith('crm.')) return (await import('./crm')).handleJob(c, kind, b)
   if (kind.startsWith('channels.')) return (await import('./channels')).handleJob(c, kind, b)
@@ -38,23 +39,31 @@ function backoff(attempts: number) {
   return Math.min(3600, base + Math.floor(Math.random() * base * 0.2))
 }
 export async function tick(onlyWorkspace?: string) {
-  // Fair workspace allocation: when claiming globally across tenants, prioritize
-  // workspaces with the fewest active working jobs so one high-volume workspace
-  // cannot starve smaller workspaces under backpressure.
+  // Rank one ready head per workspace, never the whole backlog. When
+  // activity ties, favour the least recently served workspace. Keep the
+  // locking scan inside LIMIT so idle workers can skip a contended head.
+  const next = onlyWorkspace
+    ? `select id from jobs where status in ('pending','working') and due_at<=now()
+       and workspace_id=$1 order by due_at,id for update skip locked limit 1`
+    : `with ready as materialized (
+       select w.id from workspaces w
+       join lateral (
+         select due_at from jobs where workspace_id=w.id and status in ('pending','working')
+           and due_at<=now() order by due_at,id limit 1
+       ) head on true
+       order by (select count(*) from jobs where workspace_id=w.id and status='working' and due_at>now()),
+         (select claimed_at from jobs where workspace_id=w.id and claimed_at is not null
+          order by claimed_at desc limit 1) nulls first, head.due_at,w.id
+     )
+     select j.id from ready cross join lateral (
+       select id from jobs where workspace_id=ready.id and status in ('pending','working')
+         and due_at<=now() order by due_at,id for update skip locked limit 1
+     ) j limit 1`
   const [job] = (
     await pool.query(
-      onlyWorkspace
-        ? `update jobs set lease=gen_random_uuid(),status='working',attempts=attempts+1,due_at=now()+interval '180 seconds'
- where id=(select id from jobs where status in ('pending','working') and due_at<=now() and workspace_id=$1 order by due_at,id for update skip locked limit 1)
- returning *`
-        : `update jobs set lease=gen_random_uuid(),status='working',attempts=attempts+1,due_at=now()+interval '180 seconds'
- where id=(
-   select j.id from jobs j
-   where j.status in ('pending','working') and j.due_at<=now()
-   order by (select count(*) from jobs w where w.workspace_id=j.workspace_id and w.status='working' and w.due_at>now()), j.due_at, j.id
-   for update skip locked limit 1
- )
- returning *`,
+      `update jobs set lease=gen_random_uuid(),status='working',attempts=attempts+1,
+       claimed_at=clock_timestamp(),due_at=clock_timestamp()+interval '180 seconds'
+       where id=(${next}) returning *`,
       onlyWorkspace ? [onlyWorkspace] : []
     )
   ).rows

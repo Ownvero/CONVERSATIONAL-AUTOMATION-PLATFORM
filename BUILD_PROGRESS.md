@@ -1,3 +1,14 @@
+# Ownvero V1 candidate work
+
+## 14 December 2026 · dev/ownvero-v1
+
+- The fetched main tip was `e0272245bf43e38657f428c986986b9d62e0006b`. The six additional commits on `dev/v1-completion` end at `473206b47c7fd021fdc05e7de17d5c4d5053d5b0`. Both are preserved. The older register below describes that baseline only.
+- Reproduced on Node 24.22.3 and PostgreSQL 17.12 with a new cluster. Type checking passed, 88 unit tests and 75 PostgreSQL cases passed. Worktrees have separate databases. No hosted CI. The public repository contains no private staging configuration.
+- Instagram permissions are reported granted. No new provider sign-in per operator instruction. Use only already connected authorised accounts and consenting recipients. Do not enable live sending on the sample server. No live acceptance inferred from local tests.
+- To resume, fetch `origin dev/ownvero-v1`, switch to that branch, check `git status`, run `npm ci` and follow [development setup](docs/development.md) on an isolated cluster. Run `npm run migrate` before integration checks. For scale tests use one empty migrated database named `bench_10000`, `bench_100000` or `bench_1000000` per case and run `node --import tsx scripts/bench-scale.ts 10000` with the corresponding size and DATABASE_URL. Retire the disposable database after measurement.
+
+---
+
 # Ownvero V1 Completion Progress Register
 
 Branch: `dev/v1-completion`
@@ -62,3 +73,17 @@ Status taxonomy: `VERIFIED` (local PostgreSQL 17 / unit / Chromium verified), `P
 3. Verify encrypted backup & recovery with `OWNVERO_BACKUP_KEY_FILE=/path/to/key bash deploy/backup.sh` followed by `OWNVERO_BACKUP_KEY_FILE=/path/to/key bash deploy/verify-backup.sh <backup-file>`.
 4. Enable MFA in **Settings → General → Two-factor authentication** for all administrator accounts.
 5. Complete external provider live gates E01–E05 (Meta Instagram/Messenger/WhatsApp, TikTok Business Messaging partner approval, Telegram/LINE/Viber/Resend/Twilio) using authorized staging accounts and consenting test recipients before considering promotion from `dev/v1-completion` to `main`.
+
+### Recovery and load checkpoint
+
+The new recovery migration expires outstanding reset links, scopes team resets to original membership records, and makes session revocation on member removal durable. Installation operators can reissue links through the recovery CLI. Five security/workspace PostgreSQL cases passed. The first signed fixture scale run processed 120/120 events at each size. At one million initial contacts and 600,000 messages, median inbox list time was 534.58 ms. Investigate unfiltered queue counts before signing off.
+
+### Operations checkpoint
+
+Fixed queue count joins and duplicate Instagram account counts, Compose environment propagation, recovery database selection, upgrade health checks, verification cleanup and key rotation across credentials, embedded AI gateway secrets and pending event bodies. Eleven PostgreSQL tests and six installer tests passed locally. For a key change stop writers and use the migration owner. Rotation refuses external objects, which require separate migration before retiring a key.
+
+### Integrated development candidate
+
+- Restored direct Instagram rule processing, Studio routing and grant checks. The new rule migration leaves previously inert non-comment rules paused pending review. Signed fixture tests include forced worker death and loss of database connectivity after dispatch.
+- Integrated 41 templates, review and draft history, per-agent limits, retrieval and evaluations, catalogues, team bookings, signed Stripe callbacks, optional Ownvero exchanges, opt-in demo presets, Growth, Sales and first-touch analytics. The new funnel counts confirmed customers separately from recorded conversions.
+- For local browser testing use TEST_BROWSER=chromium, firefox or webkit and TEST_URL against a separately seeded installation. Keep credentials in ignored settings. The Dockerfile can use a transient BuildKit proxy_ca secret for builds behind an intercepting proxy.

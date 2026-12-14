@@ -87,12 +87,18 @@ A live workspace admin can add an HTTPS webhook under **Integrations**. In the s
 
 ## Commercial interfaces
 
+See [version 1 exchange contracts](docs/ownvero-exchange.md) for setup, evidence, permission boundaries and recovery.
+
 | Connection | Configuration and effect | Boundary |
 |---|---|---|
-| OVELIO journey | Full `/api/public/hooks/{id}` URL and shared secret. On `contact.created` and `contact.changed` the worker reads the current unsuppressed profile with an email. It sends `email`, `firstName`, `lastName` and `ownveroId`. `X-OVELIO-Signature` is `sha256=` plus the hex HMAC of the raw body. The event ID is the idempotency key. | One way. No consent, suppression or deletion synchronization. Set appropriate journey restrictions and process rights requests separately. |
-| OVELIO analytics | Base origin, website UUID and bearer secret. POST `/api/v1/events` with an events array. Topics are `contact.created`, `campaign.sent`, `message.received`, `flow.completed` and `conversion.created`. The receiver must accept the event and return JSON. | Analytics only. Two-way contact, campaign and opportunity CRUD contracts remain unverified. |
-| PROSPECTRA and OVELIO CSV | See [column mappings](docs/crm.md#file-exchange). Supports arbitrary custom column `mapping` and `dedupe: 'skip' | 'update'`. | Predicted addresses never become message permissions. |
-| PACTORA | Base origin and read key. GET `/api/v1/templates` with Bearer authorization. Expect `object` equal to `list` and a `data` array of template names and string role arrays. | Read-only. No envelope creation or signature request. |
+| OVELIO journey | Full `/api/public/hooks/{id}` URL and shared secret. On `contact.created` and `contact.changed` the worker reads the current unsuppressed profile with an email. It sends `email`, `firstName`, `lastName` and `ownveroId`. `X-OVELIO-Signature` is `sha256=` plus the hex HMAC of the raw body. The event ID is the idempotency key. | One way. Opt-outs use the separate suppression connection. Set appropriate journey restrictions and process rights requests separately. |
+| OVELIO analytics | Base origin, website UUID and bearer secret. POST `/api/v1/events` with an events array. Topics are `contact.created`, `campaign.sent`, `message.received`, `flow.completed` and `conversion.created`. The receiver must acknowledge the original event ID as accepted or duplicate. | Analytics only. Two-way contact, campaign and opportunity CRUD contracts remain unverified. |
+| OVELIO opt-outs | Separate suppression credential. POST `/api/delivery/suppress` after an authenticated email unsubscribe and a local revocation check. | One-way opt-out only. Other permission, deletion and suppression changes need separate handling. |
+| PROSPECTRA and OVELIO CSV | See [column mappings](docs/crm.md#file-exchange). Generic CSV supports custom column mapping and skip or update deduplication. PROSPECTRA project exports require original headers and accepted records. | Predicted addresses never become message permissions. |
+| PACTORA | A read key lists templates. Write permission allows an approved single-signer draft. Check status by reading the matching envelope and request metadata. | Review and signature invitations happen in PACTORA. |
+| SIGNAL | Signed project webhook with observed form submissions and linked, settled Stripe orders in GBP. | No estimates, unverified payments or synthetic referrers. |
+| AI Workforce | Service principal, signing key and scoped CRM agent. Review returned evidence against the current digest. | The inspected connector uses test data projections. |
+| Customer Service OS | Scoped bearer and existing customer UUID. Create a case with reviewed text. Check status and open or overdue commitment counts. | No automatic identity matching or copying of transcripts. |
 | Business-Core | Shared design practices for jobs, access and events. Signed HTTPS exports and scoped incoming events can support an authorized receiver. | Standalone. No verified remote Business-Core adapter or shared database. |
 | Product, booking and payment | Save an approved public HTTPS URL as an inbox reply. The Gift finder and Appointment requests templates support suggestions and staff handoff. | The merchant handles item availability, booking, payment, refunds and confirmation. No catalog sync, calendar reservation or checkout API. |
 
@@ -104,7 +110,7 @@ Overview groups incoming messages and accepted outbound messages by day. The cha
 
 ## Console action index
 
-Minimum roles are cumulative from viewer to agent, editor, admin and owner. Owner-only safeguards also apply to administrator appointments, membership edits, invitations, and workspace creation. Viewer access includes customer records and private notes. This index lists all **113** registered JSON actions on branch `dev/v1-completion` (in addition to the 15 `/api/v1/auth/*` routes). The nine scopes above are the complete bearer allowlist. See [action registration](src/server/api.ts) and the relevant server schema before implementing a client.
+Minimum roles are cumulative from viewer to agent, editor, admin and owner. Owner-only safeguards also apply to administrator appointments, membership edits, invitations, and workspace creation. Viewer access includes customer records and private notes. This index covers core JSON actions in addition to the `/api/v1/auth/*` routes. The nine scopes above are the complete bearer allowlist. See [action registration](src/server/api.ts) and the relevant server schema before implementing a client.
 
 | Domain | Minimum role | Action names after the slash |
 |---|---|---|
@@ -134,7 +140,7 @@ Minimum roles are cumulative from viewer to agent, editor, admin and owner. Owne
 | `inbox` | admin | `settings`, `widget`, `widget-save` |
 | `instagram` | admin | `delete`, `media`, `pause`, `reconcile`, `rules`, `save`, `studio-comments`, `summary` |
 | `integrations` | viewer | `list` |
-| `integrations` | admin | `add`, `key`, `remove`, `revoke`, `rotate-key`, `templates` |
+| `integrations` | admin | `add`, `check`, `handoff`, `key`, `people`, `remove`, `review`, `revoke`, `rotate-key`, `templates` |
 | `ops` | admin | `list`, `reconcile`, `retry` |
 | `social` | viewer | `links`, `share` |
 | `social` | editor | `change`, `create` |

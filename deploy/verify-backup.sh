@@ -19,6 +19,9 @@ actual=$("${sha[@]}" < "$1" | awk '{print $1}')
   exit 1
 }
 
+# Complete decryption and the integrity check before opening pg_restore.
+# The checksum is only a transport check and can be replaced with the dump.
+gpg --batch --no-symkey-cache --decrypt --pinentry-mode loopback --passphrase-file "$OWNVERO_BACKUP_KEY_FILE" "$1" >/dev/null
 db=(docker compose exec -T db)
 if [ "${OWNVERO_INSTAGRAM:-}" = 1 ]; then db=(sh deploy/instagram/compose.sh exec -T db); fi
 
@@ -26,10 +29,9 @@ verify_db="restore_verify_$$"
 cleanup() {
   "${db[@]}" dropdb --if-exists -U ownvero "$verify_db" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
-
 "${db[@]}" createdb -U ownvero "$verify_db"
-gpg --batch --decrypt --pinentry-mode loopback --passphrase-file "$OWNVERO_BACKUP_KEY_FILE" "$1" \
+trap cleanup EXIT
+gpg --batch --no-symkey-cache --decrypt --pinentry-mode loopback --passphrase-file "$OWNVERO_BACKUP_KEY_FILE" "$1" \
   | "${db[@]}" pg_restore --exit-on-error --single-transaction -U ownvero -d "$verify_db"
 
 "${db[@]}" psql -U ownvero -d "$verify_db" -v ON_ERROR_STOP=1 -c \

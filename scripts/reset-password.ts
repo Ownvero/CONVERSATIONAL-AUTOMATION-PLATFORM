@@ -16,9 +16,10 @@ async function main() {
     process.exit(1)
   }
   const token = randomBytes(32).toString('base64url')
-  await pool.query('delete from password_resets where user_id=$1 and used_at is null', [user.id])
   await pool.query(
-    `insert into password_resets(user_id,digest,expires_at) values($1,$2,now()+interval '1 hour')`,
+    `insert into password_resets(user_id,digest,expires_at) values($1,$2,now()+interval '1 hour')
+     on conflict(user_id) where used_at is null do update set digest=excluded.digest,
+     expires_at=excluded.expires_at,issued_by=null,issuer_member=null,target_member=null`,
     [user.id, hash(token)]
   )
   console.log(`Password reset link (valid 1 hour, single-use) for ${user.email}:`)

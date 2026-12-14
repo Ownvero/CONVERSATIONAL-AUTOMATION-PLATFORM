@@ -77,12 +77,12 @@ async function identity(req: FastifyRequest) {
   const result = await pool.query(
     bearer
       ? `select k.id as key_id,k.user_id,k.workspace_id,k.scopes,m.role from api_keys k
-         join members m using(workspace_id,user_id)
+         join members m using(workspace_id,user_id) join workspaces w on w.id=k.workspace_id and w.demo=$2
          where k.digest=$1 and (k.expires_at is null or k.expires_at>now())`
       : `select s.id as session_id,s.user_id,s.workspace_id,null as scopes,m.role from sessions s
-         join members m using(workspace_id,user_id)
+         join members m using(workspace_id,user_id) join workspaces w on w.id=s.workspace_id and w.demo=$2
          where s.id=$1 and expires_at>now()`,
-    [digest]
+    [digest, preview]
   )
   if (!result.rowCount) fail('Sign in to continue.', 401)
   const ident = result.rows[0]
@@ -128,16 +128,25 @@ export const actions: Record<string, Action> = {
       const [user] = await c.q('select id,name,email from users where id=$1', [c.uid])
       const {
         rows: [mfa],
-      } = await pool.query('select mfa_enabled,mfa_enrolled_at from users where id=$1', [c.uid])
+      } = c.demo
+        ? { rows: [] }
+        : await pool.query('select mfa_enabled,mfa_enrolled_at from users where id=$1', [c.uid])
       const [workspace] = await c.q('select id,name,settings,demo from workspaces where id=$1', [c.wid])
-      const { rows: workspaces } = c.demo
-        ? { rows: [{ ...workspace, role: c.role }] }
-        : await pool.query(
-            'select w.id,w.name,w.demo,m.role from members m join workspaces w on w.id=m.workspace_id where user_id=$1 order by w.name',
-            [c.uid]
-          )
+      // The hosted demo has one isolated visitor workspace and one database connection.
+      const { rows: workspaces } =
+        process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1'
+          ? { rows: [{ ...workspace, role: c.role }] }
+          : await pool.query(
+              'select w.id,w.name,w.demo,m.role from members m join workspaces w on w.id=m.workspace_id where user_id=$1 and w.demo=$2 order by w.name',
+              [c.uid, c.demo]
+            )
       return {
-        user: { ...user, mfa_enabled: !!mfa?.mfa_enabled, mfa_enrolled_at: mfa?.mfa_enrolled_at || null, role: c.role },
+        user: {
+          ...user,
+          mfa_enabled: !!mfa?.mfa_enabled,
+          mfa_enrolled_at: mfa?.mfa_enrolled_at || null,
+          role: c.role,
+        },
         workspace,
         workspaces,
         preview,
@@ -192,11 +201,18 @@ export const actions: Record<string, Action> = {
         fail('Only a workspace owner can issue password resets for administrators.', 403)
       const token = randomBytes(32).toString('base64url')
       const expiresAt = new Date(Date.now() + 3600 * 1000)
-      await pool.query('delete from password_resets where user_id=$1 and used_at is null', [targetId])
-      await pool.query(
-        'insert into password_resets(user_id,digest,issued_by,expires_at) values($1,$2,$3,$4)',
-        [targetId, hash(token), c.uid, expiresAt]
+      const issued = await pool.query(
+        `insert into password_resets(user_id,digest,issued_by,expires_at,issuer_member,target_member)
+         select t.user_id,$2,a.user_id,$4,a.id,t.id from members t join members a using(workspace_id)
+         where t.workspace_id=$5 and t.user_id=$1 and a.user_id=$3
+           and (a.role='owner' or (a.role='admin' and t.role not in ('owner','admin')))
+           and not exists (select from members x where x.user_id=t.user_id and x.workspace_id<>t.workspace_id)
+         on conflict(user_id) where used_at is null do update set digest=excluded.digest,
+           issued_by=excluded.issued_by,expires_at=excluded.expires_at,
+           issuer_member=excluded.issuer_member,target_member=excluded.target_member`,
+        [targetId, hash(token), c.uid, expiresAt, c.wid]
       )
+      if (!issued.rowCount) fail('Ask the installation operator to recover this account.', 403)
       await c.emit('audit.password_reset_issued', { targetUserId: targetId })
       return { url: origin + '/#reset/' + token, expiresAt: expiresAt.toISOString() }
     },
@@ -346,10 +362,11 @@ export function authRoutes(app: FastifyInstance) {
       })
       .parse(req.body)
     const demo = preview && input.demo === true
+    if (preview && !demo) fail('Use the sample workspace in preview mode.', 403)
     const result = await pool.query(
       `select u.id,u.password,u.mfa_enabled,u.mfa_secret,m.workspace_id
        from users u join members m on m.user_id=u.id join workspaces w on w.id=m.workspace_id
-       where u.email=$1 and (not $2 or w.demo) order by w.demo,w.created_at limit 1`,
+       where u.email=$1 and w.demo=$2 order by w.created_at,w.id limit 1`,
       [demo ? 'preview@ownvero.invalid' : input.email || '', demo]
     )
     const account = result.rows[0]
@@ -385,10 +402,17 @@ export function authRoutes(app: FastifyInstance) {
     }
     const token = randomBytes(32).toString('base64url')
     const meta = clientMeta(req)
-    await pool.query(
-      "insert into sessions(id,user_id,workspace_id,expires_at,user_agent,ip_hint) values($1,$2,$3,now()+interval '12 hours',$4,$5)",
-      [hash(token), account.id, account.workspace_id, meta.ua, meta.ip]
-    )
+    await transaction(async (db) => {
+      const current = await db.query(
+        'select id from users where id=$1 and password=$2 and mfa_enabled=$3 and mfa_secret=$4 for update',
+        [account.id, account.password, account.mfa_enabled, account.mfa_secret]
+      )
+      if (!current.rowCount) fail('Credentials changed. Sign in again.', 401)
+      await db.query(
+        "insert into sessions(id,user_id,workspace_id,expires_at,user_agent,ip_hint) values($1,$2,$3,now()+interval '12 hours',$4,$5)",
+        [hash(token), account.id, account.workspace_id, meta.ua, meta.ip]
+      )
+    })
     await tenant(account.workspace_id, async (c) => {
       c.uid = account.id
       await c.emit('audit.login')
@@ -412,6 +436,12 @@ export function authRoutes(app: FastifyInstance) {
           `update password_resets r set used_at=now()
            from users u
            where r.user_id=u.id and lower(u.email)=$1 and r.digest=$2 and r.used_at is null and r.expires_at>now()
+             and ((r.issuer_member is null and r.issued_by is null) or exists (
+               select from members a join members t using(workspace_id)
+               where a.id=r.issuer_member and t.id=r.target_member and a.user_id=r.issued_by and t.user_id=r.user_id
+               and (a.role='owner' or (a.role='admin' and t.role not in ('owner','admin')))
+               and not exists (select from members x where x.user_id=t.user_id and x.workspace_id<>t.workspace_id)
+             ))
            returning r.user_id`,
           [data.email, hash(data.token)]
         )
@@ -431,7 +461,11 @@ export function authRoutes(app: FastifyInstance) {
     if (!u) fail('Account not found.', 404)
     if (u.mfa_enabled) fail('Two-factor authentication is already enabled.', 409)
     const secret = generateTotpSecret()
-    await pool.query('update users set mfa_secret=$1 where id=$2', [seal(secret), auth.user_id])
+    const prepared = await pool.query('update users set mfa_secret=$1 where id=$2 and not mfa_enabled', [
+      seal(secret),
+      auth.user_id,
+    ])
+    if (!prepared.rowCount) fail('Two-factor authentication is already enabled.', 409)
     const uri = otpauthUri(u.email, secret)
     return { secret, otpauthUrl: uri, qr: await qrDataUrl(uri) }
   })
@@ -440,13 +474,20 @@ export function authRoutes(app: FastifyInstance) {
     const auth = await identity(req)
     if (auth.scopes || preview) fail('MFA management requires a live browser session.', 403)
     const { code } = z.object({ code: z.string().trim().min(6).max(16) }).parse(req.body)
-    const [u] = (await pool.query('select mfa_secret,mfa_enabled from users where id=$1', [auth.user_id])).rows
+    const [u] = (await pool.query('select mfa_secret,mfa_enabled from users where id=$1', [auth.user_id]))
+      .rows
     if (!u?.mfa_secret) fail('Start MFA setup first.')
     if (u.mfa_enabled) fail('Two-factor authentication is already enabled.', 409)
-    if (!verifyTotp(unseal(u.mfa_secret), code)) fail('Check the 6-digit code from your authenticator app.', 400)
+    if (!verifyTotp(unseal(u.mfa_secret), code))
+      fail('Check the 6-digit code from your authenticator app.', 400)
     const recoveryCodes = generateRecoveryCodes(10)
     await transaction(async (db) => {
-      await db.query('update users set mfa_enabled=true,mfa_enrolled_at=now() where id=$1', [auth.user_id])
+      const changed = await db.query(
+        'update users set mfa_enabled=true,mfa_enrolled_at=now() where id=$1 and not mfa_enabled and mfa_secret=$2',
+        [auth.user_id, u.mfa_secret]
+      )
+      if (!changed.rowCount) fail('MFA setup changed. Start again.', 409)
+      await db.query('delete from sessions where user_id=$1 and id<>$2', [auth.user_id, auth.session_id])
       await db.query('delete from user_recovery_codes where user_id=$1', [auth.user_id])
       for (const rc of recoveryCodes) {
         await db.query('insert into user_recovery_codes(user_id,digest) values($1,$2)', [
@@ -472,13 +513,15 @@ export function authRoutes(app: FastifyInstance) {
         recoveryCode: z.string().max(32).optional(),
       })
       .parse(req.body)
-    const [u] = (await pool.query('select password,mfa_enabled,mfa_secret from users where id=$1', [auth.user_id]))
-      .rows
+    const [u] = (
+      await pool.query('select password,mfa_enabled,mfa_secret from users where id=$1', [auth.user_id])
+    ).rows
     if (!u?.mfa_enabled) fail('Two-factor authentication is not enabled.')
     if (!(await checkPassword(p.password, u.password))) fail('Current password is incorrect.', 403)
     let ok = false
     if (p.code && u.mfa_secret) ok = verifyTotp(unseal(u.mfa_secret), p.code)
-    if (!ok && (p.recoveryCode || p.code)) ok = await consumeRecoveryCode(auth.user_id, p.recoveryCode || p.code!)
+    if (!ok && (p.recoveryCode || p.code))
+      ok = await consumeRecoveryCode(auth.user_id, p.recoveryCode || p.code!)
     if (!ok) fail('Enter a valid authenticator or recovery code.', 403)
     await transaction(async (db) => {
       await db.query("update users set mfa_enabled=false,mfa_secret='',mfa_enrolled_at=null where id=$1", [
@@ -497,7 +540,8 @@ export function authRoutes(app: FastifyInstance) {
     const auth = await identity(req)
     if (auth.scopes || preview) fail('MFA management requires a live browser session.', 403)
     const { code } = z.object({ code: z.string().trim().min(6).max(16) }).parse(req.body)
-    const [u] = (await pool.query('select mfa_enabled,mfa_secret from users where id=$1', [auth.user_id])).rows
+    const [u] = (await pool.query('select mfa_enabled,mfa_secret from users where id=$1', [auth.user_id]))
+      .rows
     if (!u?.mfa_enabled || !u.mfa_secret) fail('Enable two-factor authentication first.')
     if (!verifyTotp(unseal(u.mfa_secret), code)) fail('Enter a current 6-digit authenticator code.', 403)
     const recoveryCodes = generateRecoveryCodes(10)
@@ -521,9 +565,9 @@ export function authRoutes(app: FastifyInstance) {
       `select left(s.id,16) as ref, s.id=$2 as current, s.workspace_id, w.name as workspace_name,
               s.created_at, s.last_seen_at, s.expires_at, s.user_agent, s.ip_hint
        from sessions s join workspaces w on w.id=s.workspace_id
-       where s.user_id=$1 and s.expires_at>now()
+       where s.user_id=$1 and s.expires_at>now() and w.demo=$3
        order by s.created_at desc`,
-      [auth.user_id, current]
+      [auth.user_id, current, preview]
     )
     return { sessions: rows }
   })
@@ -532,10 +576,10 @@ export function authRoutes(app: FastifyInstance) {
     const auth = await identity(req)
     if (auth.scopes) fail('Session management requires a browser session.', 403)
     const { ref } = z.object({ ref: z.string().regex(/^[0-9a-f]{16}$/i) }).parse(req.body)
-    const res = await pool.query('delete from sessions where user_id=$1 and left(id,16)=$2', [
-      auth.user_id,
-      ref.toLowerCase(),
-    ])
+    const res = await pool.query(
+      'delete from sessions where user_id=$1 and left(id,16)=$2 and workspace_id in (select id from workspaces where demo=$3)',
+      [auth.user_id, ref.toLowerCase(), preview]
+    )
     if (!res.rowCount) fail('Session not found.', 404)
     return { ok: true }
   })
@@ -543,7 +587,10 @@ export function authRoutes(app: FastifyInstance) {
     checkOrigin(req)
     const auth = await identity(req)
     if (auth.scopes) fail('Session management requires a browser session.', 403)
-    const res = await pool.query('delete from sessions where user_id=$1 and id<>$2', [auth.user_id, cookie(req)])
+    const res = await pool.query(
+      'delete from sessions where user_id=$1 and id<>$2 and workspace_id in (select id from workspaces where demo=$3)',
+      [auth.user_id, cookie(req), preview]
+    )
     return { revoked: res.rowCount || 0 }
   })
   app.get('/api/v1/auth/config', async () => ({ preview }))
@@ -560,8 +607,8 @@ export function authRoutes(app: FastifyInstance) {
     if (auth.scopes) fail('Switch workspaces with a browser session.', 403)
     const { id } = z.object({ id: z.uuid() }).parse(req.body)
     const r = await pool.query(
-      'update sessions set workspace_id=$2 where id=$1 and workspace_id=$3 and expires_at>now() and exists(select from members m where m.workspace_id=$2 and m.user_id=sessions.user_id)',
-      [cookie(req), id, auth.workspace_id]
+      'update sessions set workspace_id=$2 where id=$1 and workspace_id=$3 and expires_at>now() and exists(select from members m join workspaces w on w.id=m.workspace_id where m.workspace_id=$2 and m.user_id=sessions.user_id and w.demo=$4)',
+      [cookie(req), id, auth.workspace_id, preview]
     )
     if (!r.rowCount) fail('No access to this workspace.', 403)
     return { ok: true }
@@ -593,7 +640,13 @@ export function authRoutes(app: FastifyInstance) {
     const [user] = (await pool.query('select password from users where id=$1', [auth.user_id])).rows
     if (!(await checkPassword(data.existing, user.password))) fail('Current password is incorrect.', 403)
     await transaction(async (db) => {
-      await db.query('update users set password=$1 where id=$2', [await password(data.next), auth.user_id])
+      const changed = await db.query('update users set password=$1 where id=$2 and password=$3', [
+        await password(data.next),
+        auth.user_id,
+        user.password,
+      ])
+      if (!changed.rowCount) fail('Password changed. Sign in again.', 409)
+      await db.query('delete from password_resets where user_id=$1 and used_at is null', [auth.user_id])
       await db.query('delete from sessions where user_id=$1', [auth.user_id])
     })
     setCookie(reply, '')

@@ -23,7 +23,7 @@ export async function instagramOverview(c: Ctx, start: Date) {
     [c.wid]
   )
   const accounts = await c.q(
-    `select n.status, n.config->>'expiresAt' expires, n.secret<>'' as access,
+    `select n.id, n.status, n.config->>'expiresAt' expires, n.secret<>'' as access,
         n.config->>'subscribedAt' is not null and r.account is not null as registered,
         a.keyword,a.enabled_at, s.next_at
      from connections n left join instagram_rules a on a.workspace_id=n.workspace_id and a.connection_id=n.id
@@ -47,11 +47,11 @@ export async function instagramOverview(c: Ctx, start: Date) {
     configured: !!settings() && origin.startsWith('https://'),
     approved: approved(),
     audience: testAudience(),
-    connected: connected.length,
-    reconnect: accounts.length - connected.length,
+    connected: new Set(connected.map((n) => n.id)).size,
+    reconnect: new Set(accounts.map((n) => n.id)).size - new Set(connected.map((n) => n.id)).size,
     drafts: connected.filter((n) => n.keyword && !n.enabled_at).length,
     enabled: active.length,
     keyword: active.length === 1 ? active[0].keyword : null,
-    delayed: delayed.length,
+    delayed: new Set(delayed.map((n) => n.id)).size,
   }
 }

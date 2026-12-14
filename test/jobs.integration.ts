@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import test, { type TestContext } from 'node:test'
 import { fixture } from './support'
 import { id, pool, seal, tenant } from '../src/server/core'
-import { queueMessage } from '../src/server/deliveries'
+import { dispatch, queueMessage } from '../src/server/deliveries'
 import { metaTransport } from '../src/server/instagram-meta'
 import { tick } from '../src/server/worker'
 
@@ -203,6 +205,151 @@ test('dead letters clear the pending public attempt without downgrading a sent D
     assert.deepEqual(await rows(wid, 'select status from jobs'), [{ status: 'dead' }])
     assert.equal(request.mock.callCount(), 0)
   })
+})
+
+test('a killed worker leaves one durable attempt and recovery never posts it again', async (t) => {
+  await fixture(async (wid) => {
+    const mid = await setup(wid)
+    // Stop a real child process inside the provider transport. No external
+    // connection is used. Only the reservation transaction can have committed.
+    const child = spawn(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        `
+      import { tick } from './src/server/worker.ts'
+      import { metaTransport } from './src/server/instagram-meta.ts'
+      metaTransport.request=async()=>{
+        process.send('transport')
+        await new Promise(()=>{})
+      }
+      await tick(process.env.TEST_WORKSPACE_ID)
+      process.exit(1)
+    `,
+      ],
+      {
+        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+        env: { ...process.env, TEST_WORKSPACE_ID: wid },
+      }
+    )
+    const exited = once(child, 'exit')
+    try {
+      const [message] = await Promise.race([
+        once(child, 'message', { signal: AbortSignal.timeout(15000) }),
+        exited,
+      ])
+      assert.equal(message, 'transport')
+      assert.equal((await rows(wid, 'select status from messages where id=$1', [mid]))[0].status, 'sending')
+    } finally {
+      child.kill('SIGKILL')
+      await exited
+    }
+    const req = t.mock.method(metaTransport, 'request', async () => {
+      throw Error('unexpected repeat')
+    })
+    await rows(wid, "update jobs set due_at=now()-interval '1 second' where status='working'")
+    await Promise.all([tick(wid), tick(wid)])
+    assert.equal(req.mock.callCount(), 0)
+    assert.equal((await rows(wid, 'select status from messages where id=$1', [mid]))[0].status, 'uncertain')
+    assert.deepEqual(await rows(wid, 'select status,attempts from jobs'), [{ status: 'done', attempts: 2 }])
+  })
+})
+
+test('revocation after reservation fences the provider and member permission is checked again', async () => {
+  await fixture(async (wid, uid) => {
+    const mid = await setup(wid)
+    let calls = 0,
+      stage = 0
+    const transport = async () => ({ providerId: String(++calls) })
+    await dispatch(wid, mid, 1, transport, {
+      lock: async () => {
+        if (++stage === 2) await rows(wid, "update identities set consent='revoked'")
+        return true
+      },
+      finish: async () => {},
+    })
+    assert.equal(stage, 2)
+    assert.equal(calls, 0)
+    assert.equal((await rows(wid, 'select status from messages'))[0].status, 'blocked')
+    await rows(wid, "update identities set consent='granted'")
+    const [i] = await rows(wid, 'select id from identities')
+    const second = await tenant(wid, (c) =>
+      queueMessage(c, { identityId: i.id, key: id(), body: 'Manual', userId: uid })
+    )
+    await rows(wid, "update members set role='viewer'")
+    await dispatch(wid, second, 1, transport)
+    assert.equal(calls, 0)
+    assert.equal((await rows(wid, 'select status from messages where id=$1', [second]))[0].status, 'blocked')
+  })
+})
+
+test('a pending opt-out transaction wins over a competing dispatch that sees old consent', async () => {
+  await fixture(async (wid) => {
+    const mid = await setup(wid)
+    let calls = 0
+    const entered = Promise.withResolvers<void>()
+    const commit = Promise.withResolvers<void>()
+    const withdrawal = tenant(wid, async (c) => {
+      await c.q("update identities set consent='revoked'")
+      entered.resolve()
+      await commit.promise
+    })
+    await entered.promise
+    // Use a lock_timeout on the dispatch DB session and wait for its lock
+    // conflict to prove the write was not issued using the old snapshot.
+    let databasePid = 0
+    const start = Promise.withResolvers<void>()
+    const send = dispatch(wid, mid, 1, async () => ({ providerId: String(++calls) }), {
+      lock: async (c) => {
+        const [row] = await c.q('select pg_backend_pid() as pid')
+        databasePid = row.pid
+        start.resolve()
+        return true
+      },
+      finish: async () => {},
+    })
+    try {
+      await start.promise
+      let waiting = false
+      for (let n = 0; n < 100 && !waiting && !calls; n++) {
+        const {
+          rows: [row],
+        } = await pool.query('select cardinality(pg_blocking_pids($1))>0 as blocked', [databasePid])
+        waiting = row.blocked
+        if (!waiting) await new Promise((r) => setTimeout(r, 10))
+      }
+      assert(waiting)
+    } finally {
+      commit.resolve()
+      await Promise.all([withdrawal, send])
+    }
+    assert.equal(calls, 0)
+    assert.equal((await rows(wid, 'select status from messages'))[0].status, 'blocked')
+  })
+})
+
+test('one global worker alternates tied queues despite a deep backlog of older jobs', async () => {
+  await fixture(async (a) =>
+    fixture(async (b) => {
+      await rows(
+        a,
+        `insert into jobs(kind,payload,key,due_at)
+         select 'maintenance','{}','a-'||i,now()-interval '1 hour' from generate_series(1,200) i`
+      )
+      await rows(
+        b,
+        `insert into jobs(kind,payload,key,due_at)
+         select 'maintenance','{}','b-'||i,now()-interval '1 minute' from generate_series(1,5) i`
+      )
+      for (let n = 0; n < 6; n++) assert.equal(await tick(), true)
+      for (const wid of [a, b]) {
+        assert.equal((await rows(wid, "select id from jobs where status='done'")).length, 3)
+      }
+    })
+  )
 })
 
 test.after(async () => {

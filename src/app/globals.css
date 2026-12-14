@@ -1,7 +1,8 @@
 @import 'tailwindcss';
 @source "../ui";
 :root {
-  --bg: #f7f8fb;
+  --bg: #f6f7f9;
+  --control-line: #868d9c;
   --panel: #fff;
   --soft: #f5f6fa;
   --line: #e5e7ef;
@@ -18,7 +19,8 @@
   color-scheme: light;
 }
 :root[data-theme='dark'] {
-  --bg: #10121b;
+  --bg: #10131a;
+  --control-line: #727c91;
   --panel: #191d29;
   --soft: #222739;
   --line: #313748;
@@ -67,7 +69,7 @@ a {
   text-decoration: none;
 }
 :focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  outline: 2px solid var(--primary);
   outline-offset: 3px;
 }
 svg {
@@ -153,7 +155,7 @@ textarea {
 .card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 11px;
   box-shadow: var(--shadow);
   min-width: 0;
 }
@@ -505,13 +507,12 @@ textarea {
   color: var(--muted);
 }
 .nav-label {
-  font-size: 10.5px;
+  font-size: 12px;
   line-height: 1.4;
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  font-weight: 550;
+  letter-spacing: 0;
   color: light-dark(#69728a, #a5aec4);
-  margin: 25px 13px 9px;
+  margin: 16px 13px 6px;
 }
 .ov-rail nav a {
   display: flex;
@@ -1059,5 +1060,24 @@ textarea {
   }
   .ov-login {
     padding: 14px;
+  }
+}
+
+@media (max-width: 800px) {
+  .ov-rail nav a {
+    min-height: 44px;
+  }
+  .ov-rail .workspace-select,
+  .ov-rail .user-card {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -1,3 +1,4 @@
+import { extractTemplateVariables, renderTemplate } from './whatsapp'
 import { z } from 'zod'
 
 export type Kind =
@@ -493,6 +494,12 @@ export function validateGraph(g: Graph): Issue[] {
           (channel === 'whatsapp' && !d.template))
       )
         add(n.id, 'Scheduled messages need email, SMS, Telegram or an approved WhatsApp template')
+      if (d.template) {
+        const {valid, count} = extractTemplateVariables(d.text)
+        const params: string[] = d.template.params || []
+        if (!valid || count !== params.length || params.some(p => !p.trim()))
+          add(n.id, 'Fill in every approved WhatsApp template parameter')
+      }
       const err = messageError(d, channel)
       if (err) add(n.id, err)
     }
@@ -668,7 +675,7 @@ export function graphWarnings(g: Graph): Issue[] {
   }
   for (const n of g.nodes) {
     const d = n.data || {}
-    scan(n.id, d.text)
+    if (!d.template) scan(n.id, d.text)
     scan(n.id, d.value)
     scan(n.id, d.body)
     scan(n.id, d.tag)
@@ -825,6 +832,8 @@ export function simulate(
     replies?: string[]
     approvals?: boolean[]
     contact?: Data
+    meta?: Data
+    now?: Date
     seed?: string
     subflows?: Record<string, Graph>
   }
@@ -840,7 +849,7 @@ export function simulate(
     {
       text: input.text,
       type: trigger?.data.event === 'keyword' ? 'message' : trigger?.data.event,
-      meta: { source: trigger?.data.source },
+      meta: { source: trigger?.data.source, ...input.meta },
       channel: trigger?.data.channel,
     },
     structuredClone(input.contact || {})
@@ -862,7 +871,7 @@ export function simulate(
     let block = graph.nodes.find((n) => n.type === 'trigger')
     while (block && !waiting && steps.length < 500) {
       const d = block.data
-      let port = choose(block, vars, input.seed || 'preview')
+      let port = choose(block, vars, input.seed || 'preview', input.now)
       let detail = applyLocal(block, vars)
       switch (block.type) {
         case 'trigger':
@@ -870,7 +879,9 @@ export function simulate(
           break
         case 'message':
           detail =
-            interpolate(d.text, vars) ||
+            (d.template
+              ? renderTemplate(d.text, (d.template.params || []).map((s:string) => interpolate(s, vars)))
+              : interpolate(d.text, vars)) ||
             d.media?.url ||
             d.carousel?.map((x: Data) => x.title).join(', ') ||
             ''

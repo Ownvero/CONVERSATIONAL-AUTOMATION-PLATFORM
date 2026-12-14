@@ -7,7 +7,7 @@ import { escalation, objectFrom, unsafeContent } from './ai-rules'
 
 // An untrusted model may propose a constrained plan. Only our compiler can
 // create nodes, ports, IDs, assignments and variable names.
-const phrase = (max: number) =>
+export const phrase = (max: number) =>
   z
     .string()
     .trim()
@@ -161,12 +161,20 @@ export async function generate(c: Ctx, prompt: string) {
     )
   )
     fail('Describe a conversation without restricted actions or external calls.')
+  const draft = rulePlan(prompt)
+  // A specific quoted reply with a known channel and keyword is fully
+  // expressible by the local compiler and needs no paid inference.
+  if (
+    draft?.draft.nodes[0].data.channel &&
+    draft.draft.nodes[0].data.keyword &&
+    /\b(?:reply(?: with)?|send|ask)\s+["“]/i.test(prompt)
+  )
+    return { ...draft, provider: 'rules' }
   const result = await complete(c, 'generate', planInstructions, JSON.stringify({ request: prompt }))
   if (result) {
     const draft = compilePlan(objectFrom(result.text))
     if (draft) return { ...draft, provider: result.provider }
   }
-  const draft = rulePlan(prompt)
   if (!draft) fail('Try a simpler trigger, a reply in quotes and an optional handoff.')
   return { ...draft, provider: 'rules' }
 }

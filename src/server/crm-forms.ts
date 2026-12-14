@@ -204,10 +204,13 @@ export function routes(app: FastifyInstance) {
     if (data.wid !== p.wid) fail('Invalid link')
     await tenant(uuid.parse(p.wid), async (c) => {
       const [i] = await c.q(
-        'select i.contact_id,p.suppressed from identities i join contacts p on p.id=i.contact_id and p.workspace_id=i.workspace_id where i.workspace_id=$1 and i.id=$2 for update of p',
+        'select i.id,i.channel,i.contact_id,p.suppressed from identities i join contacts p on p.id=i.contact_id and p.workspace_id=i.workspace_id where i.workspace_id=$1 and i.id=$2 for update of p',
         [c.wid, uuid.parse(data.identityId)]
       )
-      if (i && !i.suppressed) await suppressContact(c, i.contact_id, 'Email unsubscribe')
+      if (i && !i.suppressed) {
+        await suppressContact(c, i.contact_id, 'Email unsubscribe')
+        if (i.channel === 'email') await c.emit('email.unsubscribed', { identityId: i.id })
+      }
     })
     return html(reply, 'Unsubscribed', '<p>Your request has been processed.</p>')
   })

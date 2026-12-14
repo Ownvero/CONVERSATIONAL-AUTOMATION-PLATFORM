@@ -1,0 +1,198 @@
+.ov-funnel {
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.fn-head,
+.fn-row,
+.fn-rate,
+.ov-funnel dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fn-head {
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.fn-head p {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.fn-controls {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.fn-controls label,
+.fn-rate {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.fn-controls select,
+.fn-rate input,
+.growth-actions select {
+  display: block;
+  color: var(--ink);
+  margin-top: 4px;
+  background: var(--panel);
+  border: 1px solid var(--control-line);
+  border-radius: 7px;
+  min-height: 38px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.fn-body {
+  padding: 24px 24px 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr);
+  gap: 36px;
+}
+.fn-stages,
+.ov-funnel dl {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  align-content: center;
+}
+.fn-step {
+  display: grid;
+  grid-template-columns: 100px 1fr 66px 50px;
+  gap: 12px;
+  font-size: 13px;
+  align-items: center;
+}
+.fn-step b,
+.fn-step small {
+  text-align: right;
+}
+.fn-step small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fn-track {
+  height: 18px;
+  background: var(--soft);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.fn-track i {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  border-radius: 4px;
+}
+.fn-step:last-child i {
+  background: var(--green);
+}
+.ov-funnel dl {
+  border-left: 1px solid var(--line);
+  padding-left: 24px;
+  font-size: 13px;
+}
+.ov-funnel dt {
+  color: var(--muted);
+}
+.ov-funnel dd {
+  font-weight: 600;
+  font-size: 17px;
+  margin: 0;
+}
+.fn-note {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 14px 24px 18px;
+  max-width: 100ch;
+}
+.ov-funnel details {
+  border-top: 1px solid var(--line);
+}
+.ov-funnel summary {
+  cursor: pointer;
+  padding: 16px 24px;
+  font-weight: 560;
+  font-size: 14px;
+}
+.fn-scroll {
+  overflow: auto;
+}
+.fn-scroll table {
+  min-width: 640px;
+}
+.fn-scroll :is(th, td):nth-child(n + 3) {
+  text-align: right;
+}
+.fn-scroll td {
+  overflow-wrap: anywhere;
+  max-width: 240px;
+}
+.fn-scroll :is(td, th):first-child {
+  padding-left: 24px;
+}
+.fn-scroll :is(td, th):last-child {
+  padding-right: 24px;
+}
+.fn-row,
+.fn-rate {
+  padding: 12px 24px;
+  width: 100%;
+  border-top: 1px solid var(--hair);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.fn-channel,
+.fn-row span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+button.fn-row:hover {
+  background: var(--soft);
+}
+@media (max-width: 1050px) {
+  .fn-body {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .ov-funnel dl {
+    padding: 16px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    gap: 8px;
+  }
+}
+@media (max-width: 600px) {
+  .fn-head,
+  .fn-body,
+  .fn-note,
+  .ov-funnel summary,
+  .fn-row,
+  .fn-rate {
+    padding: 16px;
+  }
+  .fn-step {
+    grid-template-columns: 90px 1fr 46px 44px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .fn-controls {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fn-controls label:last-child {
+    grid-column: 1/-1;
+  }
+  .fn-controls select,
+  .fn-rate input {
+    min-height: 44px;
+    width: 100%;
+    padding: 0 6px;
+  }
+  .ov-funnel dl > div {
+    gap: 4px;
+  }
+}

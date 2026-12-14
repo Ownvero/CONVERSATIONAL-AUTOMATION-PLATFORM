@@ -41,6 +41,7 @@ import {
   Loading,
   ErrorBox,
 } from './kit'
+import { Funnel } from './funnel'
 import { Launch, Pulse, Walkthrough } from './launch'
 import './overview.css'
 
@@ -48,7 +49,7 @@ const metrics = [
   ['outgoing', 'Messages sent', Send, '#6b55ec'],
   ['contacts', 'New contacts', Users, '#17ad85'],
   ['runs', 'Automation runs', Workflow, '#4284fa'],
-  ['conversions', 'Conversions', Goal, '#f09036'],
+  ['conversions', 'Recorded outcomes', Goal, '#f09036'],
 ] as const
 const colors: Record<string, string> = {
   instagram: '#7053eb',
@@ -85,7 +86,7 @@ function Kpi({ item, data, past }: { item: (typeof metrics)[number]; data: any[]
     pct = prev ? (total / prev - 1) * 100 : 0
   const Direction = pct < 0 ? ArrowDownRight : ArrowUpRight
   return (
-    <article className="card kpi" style={{ '--k': color } as any}>
+    <article className="kpi" style={{ '--k': color } as any}>
       <div className="kpi-label">
         <span>
           <Icon size={17} strokeWidth={2.05} />
@@ -407,7 +408,7 @@ export function Overview({ analytics = false }: { analytics?: boolean }) {
           ? 'Track engagement, conversions and response times across your channels.'
           : fresh
             ? 'Start with Instagram, then invite your team to the workspace.'
-            : `Welcome back, ${user.name.split(' ')[0]}. Here’s what’s happening in your workspace.`
+            : 'Conversation activity and delivery across your connected channels.'
       }
       actions={
         <>
@@ -435,10 +436,18 @@ export function Overview({ analytics = false }: { analytics?: boolean }) {
           ) : (
             edit &&
             !fresh && (
-              <Button onClick={() => go('automations', 'new')}>
-                <Plus size={17} />
-                New automation
-              </Button>
+              <>
+                {['admin', 'owner'].includes(user.role) && (
+                  <Button variant="outline" onClick={() => go('channels', 'instagram')}>
+                    <ChannelIcon channel="instagram" size={17} />
+                    Instagram rules
+                  </Button>
+                )}
+                <Button onClick={() => go('automations', 'new')}>
+                  <Plus size={17} />
+                  New automation
+                </Button>
+              </>
             )
           )}
         </>
@@ -466,7 +475,8 @@ export function Overview({ analytics = false }: { analytics?: boolean }) {
             {!fresh && (
               <>
                 {!analytics && !d.instagram && <Pulse totals={d.totals} />}
-                <div className="ov-kpis">
+                {analytics && <Funnel days={days} />}
+                <div className="ov-kpis card">
                   {metrics.map((m) => (
                     <Kpi key={m[0]} item={m} data={now} past={past} />
                   ))}

@@ -21,6 +21,9 @@ import {
   Workflow,
 } from 'lucide-react'
 import {
+  agentChannels,
+  channelIds,
+  type AgentChannel,
   providerLabels,
   taskLabels,
   tasks,
@@ -34,6 +37,7 @@ import {
 } from '../shared/ai'
 import { AgentDialog, ProvidersDialog, SourceDialog, UsageDialog, failure, kinds } from './ai-dialogs'
 import { api, Badge, Button, Empty, ErrorBox, Loading, Page, useApp, useData } from './kit'
+import { Checks, KnowledgeGaps } from './ai-review'
 import './ai.css'
 
 const canEdit = (role: string) => ['owner', 'admin', 'editor'].includes(role)
@@ -91,6 +95,10 @@ const hint: Partial<Record<Task, string>> = {
 function Playground({ data, agent, reload }: { data: Overview; agent?: Agent; reload: () => void }) {
   const available = agent?.tasks || tasks
   const [task, choose] = useState<Task>(available[0])
+  const [testChannel, setTestChannel] = useState<AgentChannel>(agent?.channels?.[0] || 'instagram')
+  const [checks, showChecks] = useState(false)
+  const { user } = useApp()
+  const models = data.enabled && !agent?.channels && agent?.monthly_limit !== 0
   const [message, setMessage] = useState('')
   const [instructions, setInstructions] = useState('')
   const [answer, setAnswer] = useState<Answer>()
@@ -103,7 +111,8 @@ function Playground({ data, agent, reload }: { data: Overview; agent?: Agent; re
     setAnswer(undefined)
     try {
       setAnswer(
-        await api('ai/assist', {
+        await api(agent?.channels ? 'ai/preview' : 'ai/assist', {
+          ...(agent?.channels ? { channel: testChannel } : {}),
           text: message,
           task,
           instructions: direct ? '' : instructions,
@@ -130,6 +139,26 @@ function Playground({ data, agent, reload }: { data: Overview; agent?: Agent; re
           void run()
         }}
       >
+        {agent?.channels && (
+          <label className="field">
+            Preview channel
+            <select
+              value={testChannel}
+              disabled={busy}
+              onChange={(e) => {
+                setAnswer(undefined)
+                setTestChannel(e.target.value as AgentChannel)
+              }}
+            >
+              {channelIds.map((k) => (
+                <option key={k} value={k}>
+                  {agentChannels[k]}
+                </option>
+              ))}
+            </select>
+            <small className="muted">Channel previews use local rules and knowledge only.</small>
+          </label>
+        )}
         <label className="field">
           Task
           <select
@@ -163,7 +192,7 @@ function Playground({ data, agent, reload }: { data: Overview; agent?: Agent; re
             }}
           />
         </label>
-        {!direct && (data.enabled || task === 'classify' || task === 'translate') && (
+        {!direct && (models || task === 'classify' || task === 'translate') && (
           <label className="field">
             {task === 'translate'
               ? 'Target language'
@@ -183,8 +212,10 @@ function Playground({ data, agent, reload }: { data: Overview; agent?: Agent; re
             />
           </label>
         )}
-        {task === 'translate' && !data.enabled ? (
-          <div className="ai-notice">Enable a model provider to translate messages.</div>
+        {task === 'translate' && !models ? (
+          <div className="ai-notice">
+            Translation requires model access. For channel-restricted agents, use a permitted Inbox thread.
+          </div>
         ) : (
           <Button type="submit" disabled={busy || !message.trim()}>
             <Play size={15} />
@@ -194,7 +225,7 @@ function Playground({ data, agent, reload }: { data: Overview; agent?: Agent; re
         <small className="muted">
           {direct
             ? 'Direct match from saved knowledge.'
-            : data.enabled
+            : models
               ? 'This test may use model tokens.'
               : 'Uses local rules.'}{' '}
           No message will be sent.
@@ -220,22 +251,30 @@ function Playground({ data, agent, reload }: { data: Overview; agent?: Agent; re
             {answer.sources.map((hit) => (
               <span key={hit.id} className="row muted">
                 <BookOpen size={14} />
-                {hit.title}
+                <span>{hit.title}</span> · v{hit.revision}
               </span>
             ))}
           </div>
         )}
       </div>
+      {agent && canEdit(user.role) && (
+        <Button variant="outline" onClick={() => showChecks(true)}>
+          Regression checks
+        </Button>
+      )}
+      {agent && checks && <Checks agent={agent} close={() => showChecks(false)} />}
     </section>
   )
 }
 function AgentRow({
   agent,
+  used,
   selected,
   select,
   edit,
 }: {
   agent: Agent
+  used: number
   selected: boolean
   select: () => void
   edit?: () => void
@@ -249,6 +288,20 @@ function AgentRow({
         </span>
         <span className="ai-agent-content">
           <span className="ai-bold">{agent.name}</span>
+          {agent.purpose && <span>{agent.purpose}</span>}
+          <span className="muted">
+            {agent.channels === null
+              ? 'All channels'
+              : agent.channels.length
+                ? agent.channels.map((k) => agentChannels[k]).join(', ')
+                : 'No channels'}
+            {' · '}
+            {agent.monthly_limit === 0
+              ? 'Rules and knowledge only'
+              : used.toLocaleString() +
+                (agent.monthly_limit === null ? '' : ' / ' + agent.monthly_limit.toLocaleString()) +
+                ' tokens this month'}
+          </span>
           <span className="muted">
             {agent.source_ids === null
               ? 'All sources'
@@ -344,6 +397,7 @@ export function Agents() {
                   data.agents.map((a) => (
                     <AgentRow
                       agent={a}
+                      used={data.agentUsage[a.id] || 0}
                       key={a.id}
                       selected={agent?.id === a.id}
                       select={() => choose(a.id)}
@@ -392,7 +446,36 @@ export function Agents() {
   )
 }
 
-function Retrieval({ vector, open }: { vector: boolean; open: (id: string) => void }) {
+function Retrieval({
+  data,
+  open,
+  reload,
+}: {
+  data: Overview
+  open: (id: string) => void
+  reload: () => void
+}) {
+  const { user } = useApp()
+  const vector = data.vector
+  const model =
+    data.enabled && canEdit(user.role) && data.providers.find((p) => p.provider === 'local')?.embedding
+  const indexed = data.sources.reduce((n, row) => n + row.semantic, 0)
+  const left = data.sources.reduce((n, row) => n + row.chunks, 0) - indexed
+  const [semantic, setSemantic] = useState(false)
+  const [indexing, setIndexing] = useState(false)
+  async function index() {
+    setIndexing(true)
+    setError('')
+    setHits(undefined)
+    try {
+      await api('ai/index-semantic')
+      reload()
+    } catch (e) {
+      setError(failure(e))
+    } finally {
+      setIndexing(false)
+    }
+  }
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<Hit[]>()
   const [busy, setBusy] = useState(false)
@@ -402,7 +485,7 @@ function Retrieval({ vector, open }: { vector: boolean; open: (id: string) => vo
     setError('')
     setHits(undefined)
     try {
-      setHits(await api('ai/search', { query }))
+      setHits(await api(model && semantic ? 'ai/semantic-search' : 'ai/search', { query }))
     } catch (e) {
       setError(failure(e))
     } finally {
@@ -438,13 +521,40 @@ function Retrieval({ vector, open }: { vector: boolean; open: (id: string) => vo
             }}
           />
         </label>
-        <Button type="submit" disabled={busy || !query.trim()}>
+        {model && (
+          <div className="stack ai-group">
+            <label className="row ai-check">
+              <input
+                type="checkbox"
+                checked={semantic}
+                disabled={!indexed || busy || indexing}
+                onChange={(e) => {
+                  setSemantic(e.target.checked)
+                  setHits(undefined)
+                }}
+              />
+              Search by meaning
+            </label>
+            <small className="muted">
+              {indexed} passages indexed with {model}. Manual indexing and semantic queries send text to your
+              local model and use tokens. Suggestions are for review only.
+            </small>
+            {left > 0 && (
+              <Button variant="outline" size="sm" onClick={() => void index()} disabled={busy || indexing}>
+                {indexing
+                  ? 'Indexing…'
+                  : 'Index next ' + Math.min(8, left) + ' ' + (left === 1 ? 'passage' : 'passages')}
+              </Button>
+            )}
+          </div>
+        )}
+        <Button type="submit" disabled={busy || indexing || !query.trim()}>
           <Search size={15} />
           {busy ? 'Searching…' : 'Find passages'}
         </Button>
       </form>
       <small className="muted">
-        {vector ? 'Word and vector search' : 'Word search'} runs locally. Agent permissions and reply
+        {vector ? 'Word and trigram search' : 'Word search'} runs locally. Agent permissions and reply
         thresholds can narrow these results.
       </small>
       <ErrorBox error={error} />
@@ -456,7 +566,9 @@ function Retrieval({ vector, open }: { vector: boolean; open: (id: string) => vo
             hits.map((hit) => (
               <button key={hit.id} type="button" className="ai-hit" onClick={() => open(hit.id)}>
                 <span className="row ai-between">
-                  <strong>{hit.title}</strong>
+                  <strong>
+                    {hit.title} · v{hit.revision}
+                  </strong>
                   <ChevronRight size={16} />
                 </span>
                 <span className="ai-pre">{hit.excerpt}</span>
@@ -472,10 +584,14 @@ export function Knowledge() {
   const { user, go } = useApp()
   const { data, error, reload } = useData<Overview>('ai/list')
   const [dialog, open] = useState<string>()
+  const [question, review] = useState<string>()
   const [filter, setFilter] = useState<Source['kind'] | ''>('')
   const [text, setText] = useState('')
   const edit = canEdit(user.role)
-  const close = () => open(undefined)
+  const close = () => {
+    open(undefined)
+    review(undefined)
+  }
   function saved() {
     reload()
     close()
@@ -491,6 +607,11 @@ export function Knowledge() {
       description="Manage the answers, documents and web pages your agents can quote."
       actions={
         <>
+          {edit && (
+            <Button variant="outline" onClick={() => open('gaps')}>
+              Knowledge gaps
+            </Button>
+          )}
           <Button variant="outline" onClick={() => go('agents')}>
             <Bot size={16} />
             AI agents
@@ -574,8 +695,8 @@ export function Knowledge() {
                     <span className="ai-agent-content">
                       <span className="ai-bold">{s.title}</span>
                       <small className="muted">
-                        {name} · {s.chunks.toLocaleString()} {s.chunks === 1 ? 'passage' : 'passages'} ·{' '}
-                        {s.characters.toLocaleString()} characters
+                        {name} · v{s.revision} · {s.chunks.toLocaleString()}{' '}
+                        {s.chunks === 1 ? 'passage' : 'passages'} · {s.characters.toLocaleString()} characters
                       </small>
                     </span>
                     <small className="muted ai-date">
@@ -591,9 +712,24 @@ export function Knowledge() {
               })
             )}
           </div>
-          <Retrieval key={data.sources.map((s) => s.updated_at).join('')} vector={data.vector} open={open} />
-          {dialog && (
+          <Retrieval
+            key={data.sources.map((s) => s.updated_at).join('')}
+            data={data}
+            open={open}
+            reload={reload}
+          />
+          {dialog === 'gaps' && edit && (
+            <KnowledgeGaps
+              close={close}
+              draft={(q) => {
+                review(q)
+                open('new')
+              }}
+            />
+          )}
+          {dialog && dialog !== 'gaps' && (
             <SourceDialog
+              question={question}
               id={dialog === 'new' ? undefined : dialog}
               close={close}
               saved={saved}

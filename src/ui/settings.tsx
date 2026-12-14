@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, api, Avatar, Badge, Modal, Page, useApp, useData, ErrorBox, Empty, Loading } from './kit'
+import { NewHandoff, HandoffLog, type Target } from './handoffs'
 import { WidgetSettings } from './inbox'
 import './settings.css'
 function useSubmit() {
@@ -519,16 +520,46 @@ function Operations() {
         )}
       </Block>
       <Block
+        title="Interrupted workflow requests"
+        desc="Use the idempotency key to check the receiving system. Record a confirmed result before replaying. This review sends no request."
+      >
+        {data.requests.length ? (
+          data.requests.map((r: any) => (
+            <div className="ov-rule" key={r.id}>
+              <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                <strong>{r.name}</strong>
+                <p className="muted">
+                  {new Date(r.created_at).toLocaleString()} · Run {r.run_id}
+                </p>
+                <small>Idempotency key · {r.key}</small>
+              </div>
+              <Button size="sm" onClick={() => set({ ...r, http: true })}>
+                Review
+              </Button>
+            </div>
+          ))
+        ) : (
+          <p className="muted">No unresolved workflow requests.</p>
+        )}
+      </Block>
+      <Block
         title="Background jobs"
         desc="Jobs stop after five failed attempts. Review a failed automation in its execution history before replaying it."
       >
         <div className="row">
+          <Button size="sm" variant="outline" onClick={reload}>
+            <RefreshCw size={14} /> Refresh
+          </Button>
           {data.counts.map((x: any) => (
             <Badge tone={x.status === 'dead' ? 'red' : 'gray'} key={x.status}>
               {x.count} {x.status}
             </Badge>
           ))}
         </div>
+        <p className="muted">
+          Ready now · {data.pressure.ready} · Expired leases · {data.pressure.expired} · Oldest overdue job ·{' '}
+          {data.pressure.lag}s
+        </p>
         {data.failed.map((r: any) => (
           <div className="ov-rule" key={r.id}>
             <div>
@@ -537,7 +568,7 @@ function Operations() {
                 {r.id} · {r.last_error}
               </p>
             </div>
-            {!['send', 'flow.step', 'flow.http'].includes(r.kind) && (
+            {!['send', 'instagram.public', 'flow.step', 'flow.http'].includes(r.kind) && (
               <Button size="sm" variant="outline" onClick={() => submit('ops/retry', { id: r.id }, reload)}>
                 <RefreshCw size={14} />
                 Retry
@@ -551,22 +582,39 @@ function Operations() {
           <form
             className="stack"
             onSubmit={(e) =>
-              submit('ops/reconcile', { id: row.id, ...fields(e) }, () => {
+              submit(row.http ? 'ops/reconcile-http' : 'ops/reconcile', { id: row.id, ...fields(e) }, () => {
                 set(null)
                 reload()
               })
             }
           >
+            {row.http && (
+              <small style={{ overflowWrap: 'anywhere' }}>
+                {row.name} · {row.key}
+              </small>
+            )}
             <label className="field">
-              Status
-              <select name="status">
-                <option value="sent">Sent</option>
-                <option value="failed">Failed</option>
+              Confirmed result
+              <select name="status" required defaultValue="">
+                <option value="" disabled>
+                  Choose a result
+                </option>
+                {row.http ? (
+                  <>
+                    <option value="applied">Applied at destination</option>
+                    <option value="not_applied">Confirmed no effect</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="sent">Sent</option>
+                    <option value="failed">Failed</option>
+                  </>
+                )}
               </select>
             </label>
             <label className="field">
               Provider reference
-              <input name="reference" required />
+              <input name="reference" required maxLength={300} />
             </label>
             <Button type="submit" disabled={busy}>
               Confirm
@@ -633,7 +681,21 @@ const catalogue = [
     CloudUpload,
     'Sync contact names and emails to an inbound journey hook.',
   ],
-  ['pactora', 'PACTORA', FileSignature, 'Read signing templates and roles from your instance.'],
+  [
+    'ovelio-suppression',
+    'OVELIO opt-outs',
+    ShieldCheck,
+    'Forward confirmed email unsubscribe requests to OVELIO.',
+  ],
+  ['pactora', 'PACTORA', FileSignature, 'Browse templates, prepare drafts and check signing status.'],
+  [
+    'service',
+    'Customer Service OS',
+    MessagesSquare,
+    'Create a case for an existing customer and check open commitments.',
+  ],
+  ['workforce', 'AI Workforce', Users, 'Delegate a CRM record check and review the returned result.'],
+  ['signal', 'SIGNAL', Activity, 'Send signed form enquiries and linked, settled GBP orders.'],
   ['product', 'Product recommendation', ShoppingBag, 'Save a product URL as an inbox reply.'],
   ['booking', 'Booking link', CalendarDays, 'Share your calendar provider’s booking page.'],
   ['payment', 'Payment link', CreditCard, 'Save a hosted checkout link for your team.'],
@@ -642,6 +704,7 @@ export function Integrations() {
   const { workspace, user, go } = useApp(),
     { data, error, reload } = useData('integrations/list'),
     { submit, busy } = useSubmit()
+  const [target, choose] = useState<Target | null>(null)
   const [kind, set] = useState(''),
     [token, setToken] = useState(''),
     [templates, show] = useState<any[]>([])
@@ -709,6 +772,11 @@ export function Integrations() {
                   Rotate
                 </Button>
               )}
+              {admin && ['pactora', 'workforce', 'service'].includes(x.kind) && (
+                <Button variant="outline" size="sm" onClick={() => choose(x)}>
+                  New handoff
+                </Button>
+              )}
               {admin && x.kind === 'pactora' && (
                 <Button
                   size="sm"
@@ -744,6 +812,24 @@ export function Integrations() {
               )}
             </div>
           ))}
+        </Block>
+      )}
+      {target && (
+        <NewHandoff
+          target={target}
+          close={() => choose(null)}
+          done={() => {
+            choose(null)
+            reload()
+          }}
+        />
+      )}
+      {admin && !!data?.handoffs?.length && (
+        <Block
+          title="Recent handoffs"
+          desc="The latest 50 requests. Check status to read the current provider record."
+        >
+          <HandoffLog rows={data.handoffs} reload={reload} />
         </Block>
       )}
       <div className="int-grid">
@@ -810,7 +896,9 @@ export function Integrations() {
             ) : (
               <>
                 <label className="field">
-                  {['pactora', 'ovelio'].includes(kind) ? 'Instance URL' : 'HTTPS URL'}
+                  {['pactora', 'ovelio', 'workforce', 'service', 'ovelio-suppression'].includes(kind)
+                    ? 'Instance URL'
+                    : 'HTTPS URL'}
                   <input name="url" type="url" required placeholder="https://" />
                 </label>
                 {kind === 'ovelio' && (
@@ -821,9 +909,41 @@ export function Integrations() {
                 )}
                 {!links.includes(kind) && (
                   <label className="field">
-                    {kind.includes('hook') ? 'Signing secret' : 'API key'}
+                    {kind.includes('hook') || kind === 'signal' ? 'Signing secret' : 'API key'}
                     <input type="password" name="secret" autoComplete="off" required minLength={16} />
                   </label>
+                )}
+                {kind === 'ovelio-suppression' && (
+                  <p className="muted">
+                    Use the dedicated suppression webhook secret. This forwards the unsubscribed address only,
+                    without granting marketing permission.
+                  </p>
+                )}
+                {kind === 'workforce' && (
+                  <>
+                    <label className="field">
+                      CRM agent ID
+                      <input name="agentId" required />
+                    </label>
+                    <label className="field">
+                      Webhook signing key
+                      <input type="password" name="signingKey" autoComplete="off" required minLength={32} />
+                    </label>
+                    <p className="muted">
+                      Use an owner-bound service key. The CRM check runs on the Workforce test connector.
+                    </p>
+                  </>
+                )}
+                {kind === 'signal' && (
+                  <p className="muted">
+                    Paste the project’s full /api/webhooks/ovelio/… URL. Future form URLs, event references
+                    and eligible order values are shared automatically.
+                  </p>
+                )}
+                {kind === 'pactora' && (
+                  <p className="muted">
+                    Use a read key for templates or read and write access for draft requests.
+                  </p>
                 )}
                 {kind === 'ovelio-hook' && (
                   <p className="muted">
@@ -859,7 +979,7 @@ export function Integrations() {
         <Modal open title="Signing templates" onClose={() => set('')}>
           {templates.length ? (
             templates.map((t) => (
-              <div className="ov-rule" key={t.name}>
+              <div className="ov-rule" key={t.id || t.name}>
                 {t.name}
                 <span>{t.roles.join(', ')}</span>
               </div>
