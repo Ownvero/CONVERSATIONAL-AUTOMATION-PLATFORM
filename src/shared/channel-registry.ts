@@ -62,7 +62,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     product: 'Instagram API with Instagram Login & Meta Unified Login',
     apiVersion: 'Graph v23.0 / Unified Login v27.0',
     docsUrl: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
       { id: 'comment', label: 'Post & reel comments', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'message', label: 'Direct messages & keywords', enabled: true, verification: 'FIXTURE-VERIFIED' },
@@ -74,7 +74,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
         id: 'live_comment',
         label: 'Live broadcast comments',
         enabled: false,
-        verification: 'IMPLEMENTED',
+        verification: 'FIXTURE-VERIFIED',
         entitlementRequired: 'INSTAGRAM_LIVE_COMMENTS_ENTITLED',
         disabledReason: 'Requires documented Meta Live comments entitlement and active broadcast window.',
       },
@@ -106,7 +106,11 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
       restricted: ['EEA/EU messaging feature limits apply to some rich templates'],
       notes: 'Requires a Professional (Business or Creator) Instagram account linked to approved Meta app.',
     },
-    grants: ['Meta App Review for instagram_business_manage_comments and instagram_business_manage_messages'],
+    grants: [
+      'Instagram Login uses the instagram_business permissions listed above.',
+      'Unified Login needs instagram_basic, instagram_manage_comments and instagram_manage_messages.',
+      'Manual Unified Login token renewal also requires a confirmed business_management grant.',
+    ],
     restrictions: [
       'Exactly one text-only private reply per eligible comment within 7 days.',
       'Further DMs require a user reply within the rolling 24-hour customer service window.',
@@ -114,7 +118,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     ],
     rateLimits: {
       defaultSpacingMs: 200,
-      notes: 'Respects Meta X-App-Usage / Retry-After and per-account rate slots with exponential backoff.',
+      notes: 'Account-level backoff on throttling. Ambiguous writes require review.',
     },
     operations: {
       auth: 'Instagram OAuth 2.0 or Meta Business Unified Login',

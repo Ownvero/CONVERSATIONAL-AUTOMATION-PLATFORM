@@ -1,9 +1,10 @@
 import { createHmac } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { fixture } from './support'
 import { instagramFixture, appSecret, business, token, random, scopes } from './instagram-fixture'
-import { tenant, unseal } from '../src/server/core'
+import { id, tenant, unseal } from '../src/server/core'
 import { actions, buildAPI } from '../src/server/api'
 import { tick } from '../src/server/worker'
 import { metaTransport, instagramHook, sendInstagram } from '../src/server/instagram-meta'
@@ -63,7 +64,7 @@ async function workspace(t: TestContext, wid: string, uid: string) {
   const run = (path: string, input: any = {}) =>
     tenant(wid, (c) => {
       c.uid = uid
-      return actions[path].run(c, path.startsWith('flows/') ? input : { connectionId, ...input })
+      return actions[path].run(c, /^(channels|instagram)\//.test(path) ? { connectionId, ...input } : input)
     })
   const rule = (triggerType: string, message: string, extra: any = {}) =>
     run('instagram/save', {
@@ -98,7 +99,7 @@ async function workspace(t: TestContext, wid: string, uid: string) {
         ...m,
       })),
     })
-  const comment = (id: string, text = 'GUIDE', live = false) =>
+  const comment = (id: string, text = 'GUIDE', live = false, organic = false) =>
     hook({
       changes: [
         {
@@ -111,17 +112,25 @@ async function workspace(t: TestContext, wid: string, uid: string) {
             media: {
               id: live ? '44' : '111',
               media_product_type: live ? 'LIVE' : 'REELS',
-              ad_id: '873',
-              original_media_id: '987',
+              ...(organic ? {} : { ad_id: '873', original_media_id: '987' }),
             },
           },
         },
       ],
     })
   const drain = async () => {
-    for (let i = 0; i < 40; i++) {
-      await sql("update rate_slots set next_at=now()-interval '1 second'")
-      if (!(await tick(wid))) return
+    // A multi-event envelope can defer several sends into the same channel slot.
+    for (let i = 0; i < 160; i++) {
+      if (await tick(wid)) continue
+      // Let the real channel throttle elapse. Leave delayed replies, long
+      // provider backoff and workflow timeouts untouched for their own tests.
+      const [send] = await sql(
+        `select ceil(extract(epoch from due_at-clock_timestamp())*1000)::int as ms
+         from jobs where status='pending' and kind='send' and due_at<=now()+interval '250 milliseconds'
+         order by due_at limit 1`
+      )
+      if (!send) return
+      await wait(Math.max(1, send.ms))
     }
     assert.fail('Queue did not drain')
   }
@@ -370,10 +379,20 @@ test('Repeated rate limits exhaust the per-attempt retry budget and retain provi
     await rule('comment', 'Guide')
     state.sendStatus = 429
     await comment('888')
-    for (let i = 0; i < 7; i++) {
+    await drain()
+    assert.equal(sends.length, 1)
+    // A prematurely scheduled worker must still respect the provider's hold.
+    await sql("update jobs set due_at=now() where kind='send' and status='pending'")
+    await drain()
+    assert.equal(sends.length, 1)
+    for (let i = 1; i < 5; i++) {
+      assert.equal((await sql("select 1 from rate_slots where next_at>now()+interval '1 minute'")).length, 1)
+      // Advance both clocks for this fixture only, avoiding a multi-minute sleep.
+      await sql("update rate_slots set next_at=now()-interval '1 second'")
       await sql("update jobs set due_at=now() where kind='send' and status='pending'")
       await drain()
     }
+    assert.equal((await sql("select 1 from rate_slots where next_at>now()+interval '1 minute'")).length, 1)
     const [message] = await sql("select * from messages where direction='out'")
     assert.equal(sends.length, 5)
     assert.equal(message.status, 'failed')
@@ -396,4 +415,127 @@ test('Reconnect discards older inbound events and contact deletion removes linke
     const [person] = await sql('select id,name from contacts')
     await run('contacts/delete', { id: person.id, confirm: person.name })
     assert.equal((await sql('select * from instagram_activity')).length, 0)
+  }))
+
+test('Creator journey from a signed reel comment through private reply and qualification to a verified local booking', async (t) =>
+  fixture(async (wid, uid) => {
+    const { connectionId, sql, run, messages, comment, drain, sends } = await workspace(t, wid, uid)
+    const report = () => run('dashboard/funnel', { channel: 'instagram', outcome: 'calendar' })
+    const service = await run('sales/create', {
+      name: 'Creator consultation',
+      kind: 'service',
+      currency: 'GBP',
+      price: 0,
+      minutes: 30,
+    })
+    const start = new Date(Date.now() + 86400000).toISOString()
+    const [slot] = await run('sales/availability', { itemId: service.id, resource: 'Creator studio', start })
+    const question = 'Reply BOOK to request a free consultation at ' + start
+    await run('instagram/studio-comments', { enabled: true })
+    const { name, graph } = compileGuidedAutomation({
+      goal: 'instagram_comment_dm',
+      name: 'Book a creator consultation',
+      mediaId: '111',
+      keywords: 'CONSULT',
+      openingMessage: question,
+      askFollowUp: true,
+      followUpField: 'appointment_request',
+      followUpMessage: 'We will review your request and confirm availability.',
+      scoreDelta: 60,
+      tag: 'consultation-requested',
+    })
+    // Only a specific affirmative answer meets the qualification threshold.
+    graph.nodes.push({
+      id: 'affirmative',
+      type: 'condition',
+      data: { field: 'appointment_request', op: 'eq', value: 'BOOK' },
+      position: { x: -330, y: 600 },
+    })
+    graph.edges.find((e) => e.source === 'save_field')!.target = 'affirmative'
+    graph.edges.push(
+      { id: 'requested', source: 'affirmative', sourceHandle: 'yes', target: 'add_tag' },
+      { id: 'declined', source: 'affirmative', sourceHandle: 'no', target: 'no_reply' }
+    )
+    const flow = await run('flows/save', { name, draft: graph })
+    await run('flows/publish', { id: flow.id, revision: flow.revision })
+    const startConsultation = () => comment('654', 'CONSULT', false, true)
+    await Promise.all([startConsultation(), startConsultation()])
+    await drain()
+    assert.deepEqual([...sends], [{ recipient: { comment_id: '654' }, message: { text: question } }])
+    const [identity] = await sql('select contact_id,last_inbound from identities where connection_id=$1', [
+      connectionId,
+    ])
+    assert.equal(identity.last_inbound, null)
+    const contactId = identity.contact_id
+    const profile = () => run('contacts/portable', { id: contactId })
+    const pending = await report()
+    assert.deepEqual([pending.entered, pending.answered, pending.qualified, pending.verified], [1, 1, 0, 0])
+    const confirmInterest = () => messages([{ message: { mid: 'ig-affirmative', text: 'BOOK' } }])
+    await Promise.all([confirmInterest(), confirmInterest()])
+    await drain()
+    assert.equal(sends.length, 2)
+    assert.deepEqual(sends[1].recipient, { id: '551' })
+    const qualified = await profile()
+    assert.equal(qualified.person.fields.appointment_request, 'BOOK')
+    assert.equal(qualified.person.score, 60)
+    assert(qualified.person.tags.includes('consultation-requested'))
+    assert.equal(qualified.conversions.length, 0)
+    assert.equal(qualified.appointments.length, 0)
+    assert.equal((await report()).qualified, 1)
+
+    // An operator reviews the captured answer and books the original slot via Sales.
+    const pipeline = await run('sales/pipeline', {
+      name: 'Consultations',
+      stages: ['Requested', 'Scheduled'],
+      criteria: ['Requested consultation', 'Selected time'],
+    })
+    const opportunity = await run('sales/opportunity', {
+      name: service.name,
+      contactId,
+      pipelineId: pipeline.id,
+      requestId: id(),
+      confirmed: [0, 1],
+      stage: 0,
+      estimate: 0,
+      currency: 'GBP',
+      request: '',
+    })
+    assert.equal((await run('sales/opportunities', { pipelineId: pipeline.id })).rows[0].score, 100)
+    const request = { requestId: id(), contactId, slotId: slot.id }
+    const [booking, retry] = await Promise.all([run('sales/book', request), run('sales/book', request)])
+    assert.equal(retry.id, booking.id)
+    await startConsultation()
+    await confirmInterest()
+    await drain()
+    const result = await profile()
+    assert.equal(result.messages.length, 4)
+    assert.equal(sends.length, 2)
+    assert.equal(result.opportunities[0].id, opportunity.id)
+    assert.equal(result.appointments.length, 1)
+    assert.equal(result.appointments[0].id, booking.id)
+    assert.equal(result.appointments[0].starts_at.toISOString(), start)
+    assert.equal(result.conversions.length, 1)
+    const conversion = result.conversions[0]
+    assert.equal(conversion.id, booking.id)
+    assert.equal(conversion.source, 'instagram')
+    assert.equal(conversion.evidence, 'calendar')
+    assert.equal(conversion.name, 'Appointment booked')
+    assert.equal(conversion.value, '0.00')
+    const booked = await report()
+    assert.deepEqual(
+      [booked.entered, booked.answered, booked.qualified, booked.converted, booked.verified],
+      [1, 1, 1, 1, 1]
+    )
+    assert.equal(booked.sources[0].connection_id, connectionId)
+    assert.equal(booked.sources[0].content, 'Post 111')
+    assert.equal(booked.sources[0].converted, 1)
+    assert.deepEqual(booked.revenue, [])
+    assert.equal((await sql("select id from events where topic='conversion.created'")).length, 1)
+
+    await run('sales/change', { id: booking.id, revision: booking.revision, action: 'cancel' })
+    assert.equal((await report()).verified, 0)
+    const cancelled = await profile()
+    assert.equal(cancelled.appointments[0].cancelled, true)
+    assert.equal(cancelled.conversions.length, 0)
+    assert.equal(sends.length, 2)
   }))

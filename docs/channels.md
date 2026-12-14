@@ -13,7 +13,7 @@ Workspace owners and administrators manage accounts under **Channels**. **Compar
 
 | Provider | Incoming | Outgoing | Limits and approval |
 |---|---|---|---|
-| Instagram professional account | DMs, post and reel comments, story replies and mentions, postbacks, quick replies, seen events where supplied | Text, private comment reply, image, video, audio, buttons, quick replies, carousel, conversation starters | One private text reply per comment within seven days. Follow-ups need a user message within 24 hours. No Live, follower events or partner-only features. |
+| Instagram professional account | DMs, post and reel comments, story replies and mentions, postbacks, quick replies, seen events where supplied | Text, private comment reply, image, video, audio, buttons, quick replies, carousel, conversation starters | One private text reply per comment within seven days. Follow-ups need a user message within 24 hours. Unified Login can reply to entitled Live comments only during a verified active broadcast. No follower trigger. |
 | Facebook Messenger | Page comments, DMs, postbacks, referrals, delivery and read events | One private text reply per comment, messages, attachments, buttons, quick replies, carousel, conversation starters | Seven days for the private reply. User-initiated 24-hour window for normal replies. No groups, personal profiles or broadcasts. |
 | WhatsApp Cloud API | Messages, interactive replies, media, template status and delivery receipts | Text, media, up to three reply buttons, approved static text templates | Outside the service window and for campaigns, require an approved template and recorded consent. No variable, rich or authentication templates for sending. |
 | Telegram Bot API | Private messages, commands, media, callback data | Text, media, inline buttons, reply keyboard | Private positive chat IDs only. User starts the chat. No group ingestion or delivery receipts. |
@@ -30,7 +30,9 @@ Use one rich format per send. Instagram and Messenger attachments, WhatsApp audi
 
 ## Instagram and Messenger
 
-Use [Instagram Business Login](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/) for a professional Instagram account and [Facebook Login](https://developers.facebook.com/docs/facebook-login/) for Pages. Graph requests target v23.0. Before deployment verify support for this version, permissions and the selected API product.
+For **Instagram Unified Login**, use the [account setup and controlled testing guide](instagram-live.md). This path uses Graph v27.0, the installation-wide `/api/v1/instagram/webhook` callback, account assignment and a dedicated rule editor. Manual renewal requires a confirmed `business_management` grant. Verify actual permissions and provider delivery on the selected account.
+
+For the separate legacy connectors, use [Instagram Business Login](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/) for a professional Instagram account and [Facebook Login](https://developers.facebook.com/docs/facebook-login/) for Pages. Graph requests target v23.0. Before deployment verify support for this version, permissions and the selected API product.
 
 * In **Connect**, choose **Provider login**. Register the exact displayed redirect URI, `/api/v1/channels/oauth` on your origin. Supply an app ID and secret, or configure server-side `INSTAGRAM_APP_ID` and `INSTAGRAM_APP_SECRET` or `META_APP_ID` and `META_APP_SECRET`. These options do not confer managed partner status.
 * Save the one-time visible verification token before continuing. Complete the provider login in the same browser and select the authorized account within ten minutes. The chooser lists the Instagram profile or up to 100 Pages returned by the provider. An expiring state binds the redirect to the initiating workspace and administrator. Only account names and IDs reach the chooser.

@@ -10,9 +10,9 @@ The web app sends `X-Ownvero-Workspace` and `X-Ownvero-User` after `account/me`.
 
 ## Instagram with Unified Login
 
-In the [separate installation](docs/instagram-live.md), an administrator starts `POST channels/oauth` with channel `instagram`, returns to `GET /api/v1/channels/oauth` with one-use state and selects an assigned account using `channels/select`. Meta's app callback is `GET|POST /api/v1/instagram/webhook`. Account subscription uses the selected Instagram ID with comments and messages only.
+In the [separate installation](docs/instagram-live.md), an administrator starts `POST channels/oauth` with channel `instagram`, returns to `GET /api/v1/channels/oauth` with one-use state and selects an assigned account using `channels/select`. Meta's app callback is `GET|POST /api/v1/instagram/webhook`. The selected account subscribes to comments and messages. Extended registration adds postbacks, referrals and seen events. Live comments require separate configuration and an active broadcast.
 
-Within `/api/v1`, `POST instagram/summary` reads the rule and attempts for `connectionId` with optional `offset`. `instagram/save` accepts `connectionId`, `keyword`, `message`, `link`, optional `publicReply` and boolean `enabled`. `instagram/pause` invalidates a revision. These require an administrator. Owners create a one-use invitation via `team/invite`. The recipient posts the private invite, matching email and new password to `auth/accept`. Do not log the secret, URL or body.
+Within `/api/v1`, `POST instagram/summary` reads the rules, subscription fields, last reported grants and activity for `connectionId` with optional `offset`. `instagram/media` lists recent posts. `instagram/save` accepts `connectionId`, `keyword`, `message`, optional `link` and `publicReply`, boolean `enabled`, `triggerType`, `matchMode`, `mediaId`, `name` and `priority`. Set `createNew` for another rule and use `ruleId` plus `revision` for updates. `instagram/pause` invalidates a revision. `instagram/studio-comments` accepts `connectionId` and boolean `enabled` to route unmatched post and reel comments. `instagram/reconcile` takes `connectionId`, `activityId` and `providerId` and requires independent matching Meta evidence before confirming a plain text message. These require an administrator. Owners create a one-use invitation via `team/invite`. The recipient posts the private invite, matching email and new password to `auth/accept`. Do not log the secret, URL or body.
 
 ---
 
@@ -138,7 +138,7 @@ Minimum roles are cumulative from viewer to agent, editor, admin and owner. Owne
 | `inbox` | viewer | `list`, `mentions`, `preferences`, `report`, `thread`, `views` |
 | `inbox` | agent | `availability`, `delete-reply`, `delete-view`, `reply`, `save-view`, `send`, `update` |
 | `inbox` | admin | `settings`, `widget`, `widget-save` |
-| `instagram` | admin | `delete`, `media`, `pause`, `rules`, `save`, `summary` |
+| `instagram` | admin | `delete`, `media`, `pause`, `reconcile`, `rules`, `save`, `studio-comments`, `summary` |
 | `integrations` | viewer | `list` |
 | `integrations` | admin | `add`, `check`, `handoff`, `key`, `people`, `remove`, `review`, `revoke`, `rotate-key`, `templates` |
 | `ops` | admin | `list`, `reconcile`, `retry` |
