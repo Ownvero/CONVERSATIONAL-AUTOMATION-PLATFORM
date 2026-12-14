@@ -34,7 +34,7 @@ Grounding required a verbatim excerpt from the allowed domain, the correct sourc
 | Booking | 4/4 | 3/3 | 1/2 | 1/1 |
 | All non-English cases, overlapping the rows above | 10/10 | 6/6 | 2/2 | 2/2 |
 
-The multilingual slice covered selected German, Spanish, French and Japanese prompts. Language coverage is sparse. On the 42 development cases the candidate scored 16/16 intents, 10/10 answerable cases, 9/9 abstentions and 7/7 escalations.
+The holdout included nine French, nine Spanish and two German prompts. The single Japanese example fell in the development split. Language coverage is sparse. On the 42 development cases the candidate scored 16/16 intents, 10/10 answerable cases, 9/9 abstentions and 7/7 escalations.
 
 ## Failures and corrections
 
