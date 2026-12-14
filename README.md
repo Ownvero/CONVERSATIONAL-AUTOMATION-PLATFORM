@@ -2,7 +2,7 @@
 
 ## Evaluate privately without signing in
 
-This branch is the 14 December 2026 development candidate. For a local sample with no provider account or user login, install Docker Compose v2, then run the following in a new checkout.
+This branch is the 14 December 2026 internal candidate 1.0.0-rc.2. For a local sample with no provider account or user login, install Docker Compose v2, then run the following in a new checkout.
 
 ```sh
 sh deploy/demo.sh build
@@ -66,7 +66,7 @@ curl --fail http://127.0.0.1:3000/api/v1/health
 
 Use the email you specified and the generated `ADMIN_PASSWORD` in the private `.env` file at [localhost](http://localhost:3000). Change the initial password and protect both the file and its backups. The one-shot migrator should exit with status 0. The other four services should be healthy and the health response should include `"worker":true`.
 
-**For the sample workspace**, use a separate checkout, unused port and separate Compose project. After running the installer and before starting any containers, set `PREVIEW=true` in that checkout's `.env`. Run the Compose commands with `docker compose -p ownvero-demo`. Keep `APP_ORIGIN` and `PORT` consistent. The sample workspace signs visitors in automatically with owner access and uses synthetic records. Keep it private and isolated. Never put personal data or real credentials there. Use a fresh database for an empty, authenticated installation.
+**For the sample workspace**, use a separate checkout, unused port and separate Compose project. After running the installer and before starting any containers, set `PREVIEW=true` in that checkout's `.env`. Run the Compose commands with `docker compose -p ownvero-demo-rc2`. Keep `APP_ORIGIN` and `PORT` consistent. The sample workspace signs visitors in automatically with owner access and uses synthetic records. Keep it private and isolated. Never put personal data or real credentials there. Use a fresh database for an empty, authenticated installation.
 
 ## Find your way around
 

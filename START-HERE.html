@@ -336,18 +336,39 @@
     <header>
       <div class="wrap bar">
         <div class="logo"><img width="33" height="33" alt="" src="src/app/icon.svg" />Ownvero</div>
-        <span class="badge">Self-hosted · Instagram pilot</span>
+        <span class="badge">1.0.0-rc.2 · Internal testing</span>
       </div>
     </header>
     <main class="wrap">
       <div class="intro">
         <div class="kicker">Conversations / Installation</div>
-        <h1>Set up your workspace</h1>
+        <h1>Try Ownvero privately</h1>
         <p>
-          Start with a private laptop check or install on your own server. Both start empty, with a real
-          sign-in and Instagram sending switched off.
+          Explore four sample businesses without signing in. This local demo uses synthetic data and
+          keeps external sends off. Begin with <b>Growth → Creator → Comment to DM</b>.
         </p>
       </div>
+      <article>
+        <h2>Start the demo without a login</h2>
+        <p>Install Docker with Compose v2 and OpenSSL. For the Linux AMD64 offline kit, verify the archive
+          against the supplied digest before extracting it. In the folder containing SHA256SUMS run</p>
+        <pre>sha256sum -c SHA256SUMS
+docker load -i ownvero-linux-amd64-images.tar.gz
+cd ownvero
+sh deploy/demo.sh start</pre>
+        <p>With source alone, run <code>sh deploy/demo.sh build</code> in this project first, then
+        <code>sh deploy/demo.sh start</code>. The build needs registry access.</p>
+        <p><a href="http://localhost:3080">Open the local demo</a> after startup. Stop with
+          <code>sh deploy/demo.sh stop</code>. A restart preserves sample edits.</p>
+        <p class="note">Any local visitor can edit this demo. Keep it private. Never connect customers
+          or live credentials. Live Instagram acceptance is still open.</p>
+        <p><a href="INTERNAL-TESTING-GUIDE.md">Testing guide</a> ·
+          <a href="INTERNAL-ACCEPTANCE-MATRIX.md">Acceptance checklist</a> ·
+          <a href="RELEASE-STATUS.md">Release decision</a></p>
+      </article>
+      <h2 class="sub">Separate installation for an authorised operator</h2>
+      <p>The following installer creates an empty, password-protected workspace. It is optional for
+        demo testers. Use a separate folder. Only connect live accounts in an approved environment.</p>
       <div class="grid">
         <article>
           <h2>1. Choose where to run it</h2>
@@ -370,7 +391,7 @@
           </p>
           <h2 class="sep">2. Run the installer</h2>
           <p class="short">
-            Unzip on the target machine. Open a terminal in the folder containing <code>install.sh</code>.
+            Extract the source archive on the target machine. Open a terminal in the folder containing <code>install.sh</code>.
             Copy this command. With no details entered, it will prompt you.
           </p>
           <div class="line"><strong>Terminal</strong><button data-copy="command">Copy command</button></div>
@@ -389,7 +410,7 @@
             <code>ADMIN_PASSWORD</code>. Change it under <b>Settings → General</b>.
           </p>
           <div class="note">
-            Share only the original ZIP. Anyone with the installed folder could have database access and the
+            Share only an approved, unconfigured archive. Anyone with the installed folder could have database access and the
             key that protects your Instagram credentials.
           </div>
         </article>
@@ -450,9 +471,8 @@
           </li>
           <li>
             Under <b>Configure your app</b>, create an Instagram-compatible configuration. Choose
-            <b>Edit permissions</b>. Keep only <code>instagram_basic</code>,
-            <code>instagram_manage_comments</code> and <code>instagram_manage_messages</code>. Remove ad
-            access and publishing. Choose <b>Use this configuration</b> and save the exact redirect URI above.
+            <b>Edit permissions</b>. For a dedicated pilot, select <code>instagram_basic</code>,
+            <code>instagram_manage_comments</code> and <code>instagram_manage_messages</code>. Keep existing production grants intact. Choose <b>Use this configuration</b> and save the exact redirect URI above.
           </li>
           <li>
             In <b>Generate access tokens → Add account</b>, invite the professional account as an Instagram
@@ -474,9 +494,7 @@
             <b>comments</b> and <b>messages</b>.
           </li>
           <li>
-            Meta requires the app to be published or Live for account notifications. Standard Access supports
-            role-based testing. Outside customers require business verification, Advanced Access and App
-            Review. Read the <a href="docs/instagram-live.md">full setup guide</a> before publishing.
+            For an existing connection, confirm the selected account, granted scopes and subscriptions with the operator. Read the <a href="docs/instagram-live.md">full setup guide</a> before changing anything.
           </li>
         </ol>
       </details>

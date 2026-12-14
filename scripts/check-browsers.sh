@@ -5,6 +5,7 @@ set -eu
 : "${TEST_URL:?Set TEST_URL to the isolated local demo origin}"
 case "$TEST_URL" in http://127.0.0.1:*|http://localhost:*) ;; *) echo 'Use a local test server.' >&2; exit 1;; esac
 case "${TEST_BROWSER:-chromium}" in chromium|webkit|firefox) ;; *) exit 1;; esac
-npx playwright test --shard=1/2 --output=test-results/first
-sleep 61
-npx playwright test --shard=2/2 --output=test-results/second
+for shard in 1 2 3; do
+  if [ "$shard" != 1 ]; then sleep 61; fi
+  npx playwright test --shard="$shard/3" --output="test-results/${TEST_BROWSER:-chromium}/$shard"
+done

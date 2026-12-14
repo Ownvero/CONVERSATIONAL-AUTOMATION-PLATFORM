@@ -1,4 +1,4 @@
-# Internal testing guide · Ownvero V1
+# Internal testing guide · Ownvero 1.0.0-rc.2
 
 ## First run without signing in
 
@@ -16,7 +16,7 @@ sh deploy/demo.sh status
 
 For a source-only checkout use `sh deploy/demo.sh build` in the project root before `sh deploy/demo.sh start`. That path requires registry access and a native build. ARM64 hardware has not been tested here.
 
-Open **http://localhost:3080** on the same computer. Use only sample information. This profile assumes any local visitor can edit the synthetic tenant. It creates `.env.demo` and a separate `ownvero-demo` Compose project. The database, worker and API use an internal Docker network. Only the web frontend publishes a port, bound to loopback. The demo does not need provider credentials, a hosted AI account or a platform subscription. Never expose it to the internet or turn a sample database into a customer installation.
+Open **http://localhost:3080** on the same computer. Use only sample information. This profile assumes any local visitor can edit the synthetic tenant. It creates `.env.demo-rc2` and a separate `ownvero-demo-rc2` Compose project. The database, worker and API use an internal Docker network. Only the web frontend publishes a port, bound to loopback. The demo does not need provider credentials, a hosted AI account or a platform subscription. Never expose it to the internet or turn a sample database into a customer installation.
 
 ## Acceptance walkthrough
 
@@ -38,7 +38,7 @@ The [provider report](PROVIDER-ACCEPTANCE.md) distinguishes this walkthrough, si
 
 Run `sh deploy/demo.sh stop` from the source directory to stop the preview. It preserves its database and generated keys for the next start. To inspect startup problems use `sh deploy/demo.sh status` and check the local port and installed image tags. The successful migrator should exit with status 0. Investigate the first failing service privately before sharing redacted excerpts.
 
-For a **separate protected installation**, follow [operations](docs/operations.md). In another clean source directory generate fresh private settings with `sh deploy/init.sh owner@example.test http://localhost:3000`. Set `OWNVERO_IMAGE=ownvero:candidate` and `OWNVERO_DB_IMAGE=ownvero:postgres17` in that new .env to select the preloaded images. Leave PREVIEW false. Use `docker compose up -d --pull never --no-build --wait`. Check `bash deploy/diagnostics.sh`. This profile protects real data with authentication.
+For a **separate protected installation**, follow [operations](docs/operations.md). In another clean source directory generate fresh private settings with `sh deploy/init.sh owner@example.test http://localhost:3000`. Set `OWNVERO_IMAGE=ownvero:1.0.0-rc.2` and `OWNVERO_DB_IMAGE=ownvero:postgres17-rc2` in that new .env to select the preloaded images. Leave PREVIEW false. Use `docker compose up -d --pull never --no-build --wait`. Check `bash deploy/diagnostics.sh`. This profile protects real data with authentication.
 
 Before updating, preserve the old source, image IDs, credentials and keys. Use `OWNVERO_BACKUP_KEY_FILE=/secure/backup-key bash deploy/upgrade.sh --no-build` with preloaded tags. If migration fails, keep writers stopped, restore to a fresh restore_ database with the previous image and matching keys, and reconcile outstanding work before cutover. See [backup and restore](docs/operations.md#back-up-verify-and-restore). `bash deploy/uninstall.sh --confirm` removes ordinary Compose services while preserving data volumes. Do not purge data as part of troubleshooting.
 
@@ -58,4 +58,16 @@ TEST_URL=http://localhost:3080 node --import tsx --test --test-concurrency=1 tes
 node --import tsx --test --test-name-pattern='Creator journey' test/instagram-rules.integration.ts
 ```
 
-For each Playwright engine use a fresh local demo and installed browser binaries. Set CHROME_BIN if Chromium is outside /usr/bin/chromium. Run `TEST_URL=http://localhost:3080 TEST_BROWSER=chromium sh scripts/check-browsers.sh`, then repeat with firefox and webkit. The launcher splits the suite and waits between batches to respect login limits. Avoid parallel suites on the same sample tenant. For a new empty database named verify_delivery, point TEST_SETUP_URL to it, export the same test RUNTIME_PASSWORD and run `node --import tsx test/install.mjs`. Run `npm run build:demo` in a separate checkout to avoid replacing the ordinary Next output. No public deployment is needed.
+For each Playwright engine use a fresh local demo and installed browser binaries. Set CHROME_BIN if Chromium is outside /usr/bin/chromium. Run `TEST_URL=http://localhost:3080 TEST_BROWSER=chromium CHECK_DEMO_WORKER=1 sh scripts/check-browsers.sh`, then repeat with firefox and webkit. The launcher splits the suite and waits between batches to respect login limits. Avoid parallel suites on the same sample tenant. For a new empty database named verify_delivery, point TEST_SETUP_URL to it, export the same test RUNTIME_PASSWORD and run `node --import tsx test/install.mjs`. Run `npm run build:demo` in a separate checkout to avoid replacing the ordinary Next output. No public deployment is needed.
+
+## RC2 checks for the tester
+
+Use [START-HERE.html](START-HERE.html) for the local commands. Record the source ID from BUILD.txt, clock time, browser and viewport on a private copy of the [acceptance matrix](INTERNAL-ACCEPTANCE-MATRIX.md). Run each scenario with a clean sample. Founder review is a separate decision.
+
+1. Open Automations and use the text assistant to draft a comment trigger for GUIDE. Review the selected account and missing integration warnings. Change it to wait for a reply and tag the lead. Simulate a non-match, then GUIDE and a valid reply. Confirm the trace, no send, and that rollback produces a new published version. See [observed journeys](docs/experience-acceptance.md).
+2. In AI Agents select sales and set a zero model budget. Check a sourced FAQ, a conflicting answer and a sensitive quote. Expect a citation for supported facts and human review where evidence or permission is missing.
+3. In the inbox, use keyboard search to find a synthetic lead. Pause automation, add a note, qualify the contact and book a free slot. Inspect the contact timeline and booking funnel. Confirm a blocked overlap, and a payment total unchanged by a link click.
+4. Preview a campaign with an opted-out contact. Confirm exclusion, review the audience and queue only the synthetic demo test. Verify the activity log. Open an intentionally failed contact update, inspect the trace, repair and replay once. Escalate any uncertain send instead of replaying it.
+5. Check keyboard focus, Escape, reduced motion, 200% browser zoom and screen-reader announcements. Repeat the main journeys in both themes and on a phone and tablet. Record manual findings, including failures. See the [provider gate](PROVIDER-ACCEPTANCE.md) before any live test.
+
+For a disposable local database, run the security sensitivity check using `SECURITY_TEST_DATABASE=<database-name> node scripts/check-security-mutations.mjs` with the exact local database name and matching DATABASE_URL. Run `node --import tsx scripts/ai-evaluation.ts development` and then the same command with `holdout`. These data have already been revealed. Use [the reliability drill](docs/reliability-drill.md) on a private test machine and the [performance procedures](PERFORMANCE-REPORT.md) for sustained workloads. Read [operator instructions](docs/operations.md) before upgrades.

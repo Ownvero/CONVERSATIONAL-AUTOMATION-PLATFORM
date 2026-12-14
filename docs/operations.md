@@ -74,3 +74,22 @@ For recovery, isolate writes and external traffic. Validate migration checksums,
 Protect host disks and backup media. Conversation text and profile fields remain readable to authorized database operators. Attachment content and provider secrets use authenticated encryption. Set appropriate retention in **Settings**. Zero disables age-based message pruning. Hourly maintenance clears old terminal workflow inputs, old channel payloads and eligible messages. Queued, sending and uncertain messages remain for review. Completed jobs are pruned after 30 days. Contact inactivity review, suppression, export and deletion are separate [CRM controls](crm.md#privacy-controls).
 
 Document a lawful basis, privacy notice, promotional permission per channel, unsubscribe procedure, processor agreements, transfer safeguards, retention schedule and a rights-request process. Treat suppression fingerprints and event identifiers as potentially personal data. Include backups, audit records, exports, downstream integrations, bucket versions and AI providers in any review. Honor opt-outs after a restore. These controls support GDPR and PECR processes. Legal compliance requires assessment for the actual jurisdiction and deployment.
+
+## Internal kit 1.0.0-rc.2
+
+The packaged images target Linux AMD64. The installation scripts use POSIX shell, Bash, OpenSSL and Docker Compose v2. The demo and a protected installation must have distinct project directories, environments and storage. Reserve the cluster for one installation. Its PostgreSQL roles are cluster-wide. Do not run migrations for different databases in one cluster concurrently. In a parallel test on two databases the final ALTER ROLE returned XX000, tuple concurrently updated. The recorded migrations were intact. Confirm the cluster is dedicated, stop competing provisioning, check the intended password source and rerun the same installer. Never share an application role across unrelated customers.
+
+Before upgrading read [the security migration notes](security-review.md) and check available space. Migration 130 builds a lookup row per distinct contact tag and indexes team queues. Plan a maintenance window for the backfill. The 134 series binds files to messages within one workspace, adds a deadline to old undated keys and invalidates outstanding team resets. Review any orphaned references with the operator before migration. Reissue team links through the authorised administrator. Back up the keys, database and any external bucket consistently. Restore an older database with its matching binaries if rollback is required.
+
+Use the [worker monitor](monitoring.md) for pending reconciliations, queue age, failure counts and optional SMTP notifications. Keep provider callback URLs on the HTTPS origin of the protected installation. See the [Instagram operator procedure](instagram-live.md) and [channel guide](channels.md) for route and subscription details.
+
+### Additional platform checks
+
+| Platform | Operator steps and current evidence |
+| --- | --- |
+| Linux AMD64 | Use the [testing guide](../INTERNAL-TESTING-GUIDE.md). Docker 29.9.2 and Compose 2.40.3 on the test host. |
+| Linux ARM64 | In a new source checkout use a native builder, verify the Docker architecture with `docker info --format '{{.Architecture}}'`, then run `sh deploy/demo.sh build` and `sh deploy/demo.sh start`. Both pinned bases have ARM64 variants. Only a subset ran under user-mode emulation. |
+| macOS | Use Docker Desktop with Linux containers and Compose v2. Work from Terminal. Verify with `shasum -a 256 -c SHA256SUMS`. Use a native source build on Apple Silicon. On Intel, load the AMD64 archive. Confirm loopback forwarding and volume persistence after a stop and restart. Untested here. |
+| Windows | Use Docker Desktop in Linux container mode, with WSL2 integration enabled for a Linux distribution. Extract under the Linux home directory and run the Linux instructions inside WSL with LF line endings. Verify with `sha256sum -c SHA256SUMS`. Check the Windows browser can reach localhost port 3080 and the port stays private. Untested here. |
+
+On every target, verify the migrator exits 0, the four services are healthy and the health URL returns database and worker true. Save a synthetic edit, stop, restart and verify persistence. Run backup and isolated restore before using an installation with protected data. Record OS, CPU, image digests, Docker versions, results and any emulation separately.
