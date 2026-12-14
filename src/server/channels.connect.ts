@@ -144,6 +144,27 @@ export async function getConnection(c: Ctx, b: any, lock = false, includeDisconn
     fail('Connection unavailable', 404)
   return connection
 }
+// Twilio only returns number-specific capabilities. Owning an SMS number
+// never implies an MMS entitlement, even within a single Account SID.
+export async function twilioSender(account: string, keys: Keys, request = callProvider) {
+  const profile = await request({
+    url: twilio + '/' + keys.sid + '/IncomingPhoneNumbers.json?PhoneNumber=' + encodeURIComponent(account),
+    headers: basic(keys),
+  })
+  const number = profile.incoming_phone_numbers?.find((p: any) =>
+    p.phone_number === account && (!p.account_sid || p.account_sid === keys.sid)
+  )
+  if (number?.capabilities?.sms !== true)
+    throw permanent('Twilio did not confirm SMS capability for this number.')
+  return { verifiedName: account, mms: number.capabilities.mms === true }
+}
+
+async function checkedSender(provider: Provider, account: string, keys: Keys) {
+  return provider === 'sms'
+    ? twilioSender(account, keys)
+    : { verifiedName: await checkedName(provider, account, keys), mms: undefined }
+}
+
 export async function checkedName(provider: Provider, account: string, k: Keys) {
   let profile
   switch (provider) {
@@ -179,13 +200,7 @@ export async function checkedName(provider: Provider, account: string, k: Keys) 
       if (String(profile.result?.id) === account) return profile.result.username || account
       break
     case 'sms':
-      profile = await callProvider({
-        url: twilio + '/' + k.sid + '/IncomingPhoneNumbers.json?PhoneNumber=' + encodeURIComponent(account),
-        headers: basic(k),
-      })
-      if (profile.incoming_phone_numbers?.some((p: any) => p.phone_number === account && p.capabilities?.sms))
-        return account
-      break
+      return (await twilioSender(account, k)).verifiedName
     case 'email': {
       const domain = account.slice(account.lastIndexOf('@') + 1)
       profile = await callProvider({ url: resend + '/domains?limit=100', headers: bearer(k.token) })
@@ -210,10 +225,11 @@ async function register(
     fail('Set APP_ORIGIN to a public HTTPS address before connecting a provider')
   if (provider === 'instagram' && instagram.unified())
     fail('Use Connect with Meta for this Instagram installation.')
-  const verifiedName = await checkedName(provider, account, keys)
+  const { verifiedName, mms } = await checkedSender(provider, account, keys)
   if (provider === 'viber') keys.senderName = verifiedName
   const config = {
     verifiedName,
+    mms,
     checkedAt: verifiedName ? new Date().toISOString() : null,
     generation: id(),
     ...extras,
@@ -248,6 +264,7 @@ async function refresh(c: Ctx, row: any) {
     const config = {
       ...row.config,
       generation: id(),
+      grantedScopes: grant.grantedScopes,
       expiresAt: grant.expiresAt,
       checkedAt: new Date().toISOString(),
     }
@@ -497,7 +514,7 @@ async function choose(c: Ctx, b: any) {
       refreshToken: selection.refreshToken,
       clientKey: selection.clientKey,
     },
-    { oauth: true, expiresAt: selection.expiresAt }
+    { oauth: true, expiresAt: selection.expiresAt, grantedScopes: selection.grantedScopes }
   )
 }
 
@@ -724,6 +741,39 @@ export const actions: Record<string, Action> = {
     run: async (c) => ({
       version: REGISTRY_VERSION,
       providers: providerRegistry,
+      // Per-account evidence is distinct from the catalogue and from consent.
+      // Expose only recognized scopes, never raw config or credentials.
+      secondaryAccounts: (
+        await c.q(
+          `select id,channel,status,config,secret<>'' as has_secret,
+                  case when channel='tiktok' then account end as account,
+                  case when channel='tiktok' then secret end as secret
+             from connections where workspace_id=$1 and channel=any($2::text[]) order by created_at`,
+          [c.wid, ['messenger', 'whatsapp', 'tiktok', 'telegram', 'line', 'viber', 'email', 'sms']]
+        )
+      ).map((row) => {
+        const state = resolveChannelState(row)
+        const active = !c.demo && state === 'connected' && row.has_secret
+        const spec = providerRegistry[row.channel as Provider]
+        const scopes = row.config.grantedScopes
+        const business = active && row.channel === 'tiktok' && canMessageTikTok(row)
+        const mms = row.channel === 'sms' && row.config.mms === true
+        return {
+          id: row.id,
+          channel: row.channel,
+          state,
+          checkedAt: row.config.checkedAt ?? null,
+          subscribedAt: row.config.subscribedAt ?? null,
+          grantedScopes: Array.isArray(scopes) ? spec.requiredScopes.filter((scope) => scopes.includes(scope)) : null,
+          // Local dispatch formats only. Final policy, address, approval and
+          // conversation checks happen separately at dispatch time.
+          outboundFormats: !active ? [] : row.channel === 'tiktok'
+            ? business ? ['business_dm'] : []
+            : spec.supportedMessageTypes.filter((item) =>
+                item.enabled && (row.channel !== 'sms' || item.id !== 'media' || mms)
+              ).map((item) => item.id),
+        }
+      }),
       // The catalogue describes adapter capabilities. Account snapshots contain
       // only the stored evidence, never secrets, raw config or requested scopes.
       instagramAccounts: (
@@ -847,7 +897,7 @@ export const actions: Record<string, Action> = {
       const row = await getConnection(c, b, true)
       if (row.channel === 'tiktok' && !row.config.oauth)
         fail('Send a signed test event in TikTok Developer Portal to check this webhook')
-      let verifiedName, error, grantedScopes
+      let verifiedName, error, grantedScopes, mms
       try {
         if (row.channel === 'instagram' && row.config.unified) {
           const profile = await instagram.graphCall(
@@ -865,7 +915,11 @@ export const actions: Record<string, Action> = {
               error: 'Instagram permissions changed. Reconnect to restore comments and messages.',
             }
           }
-        } else verifiedName = await checkedName(row.channel, row.account, credentials(row))
+        } else {
+          const sender = await checkedSender(row.channel, row.account, credentials(row))
+          verifiedName = sender.verifiedName
+          mms = sender.mms
+        }
       } catch (e: any) {
         if (e instanceof instagram.MetaError) {
           if (e.outcome === 'reconnect') await instagram.revoke(c, row)
@@ -879,7 +933,7 @@ export const actions: Record<string, Action> = {
         [
           c.wid,
           row.id,
-          { verifiedName, grantedScopes, checkedAt: new Date().toISOString() },
+          { verifiedName, grantedScopes, mms, checkedAt: new Date().toISOString() },
           error ? 'error' : 'connected',
         ]
       )
@@ -904,7 +958,7 @@ export const actions: Record<string, Action> = {
     run: async (c, b) => {
       allowLive(c)
       const row = await getConnection(c, b)
-      if (row.channel !== 'tiktok' || !row.config.oauth || row.status !== 'connected')
+      if (row.channel !== 'tiktok' || !row.config.oauth || resolveChannelState(row) !== 'connected')
         fail('Connect a TikTok account through Login Kit first.')
       return tikTokVideos(credentials(row), z.int().positive().optional().parse(b.cursor))
     },

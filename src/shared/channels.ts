@@ -52,7 +52,7 @@ export const channels: Record<
     inbound: 'Messages, media, interactive replies, delivery and read receipts',
     outbound: 'Text, media, 3 reply buttons, approved text templates',
     limits:
-      'Outside the 24-hour service window use an approved template with consent. Variable and rich templates cannot be sent here.',
+      'Outside the 24-hour service window use an approved template with consent. Only utility and marketing text templates with optional numbered body variables are supported.',
     docs: 'https://developers.facebook.com/docs/whatsapp/cloud-api/',
   },
   telegram: {
@@ -80,7 +80,7 @@ export const channels: Record<
     summary: 'Exchange text and multimedia messages from your own number.',
     inbound: 'SMS, MMS, delivery receipts',
     outbound: 'SMS and MMS',
-    limits: 'Confirm regional registration and opt-in requirements. MMS depends on carrier and destination.',
+    limits: 'Confirm regional registration and opt-in requirements. Check the number to confirm MMS capability. Carrier and destination limits still apply.',
     docs: 'https://www.twilio.com/docs/messaging',
   },
   youtube: {
@@ -128,9 +128,9 @@ export const channels: Record<
     product: 'Display API',
     summary: 'Review videos and engagement, then track leads from your bio.',
     inbound: 'Authorized profile, public videos, engagement and signed app events',
-    outbound: 'Unavailable',
+    outbound: 'Tracked links. Text replies require a separate Business Messaging grant.',
     limits:
-      'The business messaging contract and partner access are unverified. Direct messages, campaigns and automations are disabled.',
+      'Login Kit grants no DM access. The partner messaging contract is not live verified. Campaigns and automatic comment replies are disabled.',
     docs: 'https://developers.tiktok.com/doc/login-kit-web/',
   },
 }

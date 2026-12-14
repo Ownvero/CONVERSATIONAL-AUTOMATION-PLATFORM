@@ -11,7 +11,7 @@ import { authenticated } from './auth'
 import { safeFetch } from './safe'
 import { inbound } from './inbox'
 import { suppressContact } from './crm'
-import { metaProviders, providers, type Provider } from '../shared/channels'
+import { metaProviders, providers, resolveChannelState, type Provider } from '../shared/channels'
 import {
   type Keys,
   permanent,
@@ -97,6 +97,10 @@ export async function send(
     if (unified() || process.env.INSTAGRAM_LIVE_SENDS === 'false')
       throw permanent('Connect through Meta and enable Instagram sending first.')
   }
+  if (connection.channel !== 'instagram' && resolveChannelState(connection) !== 'connected')
+    throw permanent('Credentials expired or unavailable. Check this account.')
+  if (connection.channel === 'sms' && message.media && Object.keys(message.media).length && connection.config?.mms !== true)
+    throw permanent('MMS is unconfirmed. Check this Twilio number before sending media.')
   if (connection.channel === 'tiktok') {
     if (!canMessageTikTok(connection)) throw permanent('A separate TikTok Business Messaging grant is required')
     message = { ...message, meta: { ...message.meta, tiktokMessagingEligible: true } }
@@ -333,7 +337,8 @@ async function mediaBytes(c: Ctx, messageId: string) {
     where m.workspace_id=$1 and m.id=$2 and m.direction='in' and k.status='connected'`,
     [c.wid, messageId]
   )
-  if (!row?.media?.providerId) fail('Attachment unavailable', 404)
+  if (!row?.media?.providerId || (row.channel !== 'instagram' && resolveChannelState(row) !== 'connected'))
+    fail('Attachment unavailable', 404)
   const k = credentials(row),
     mediaId = String(row.media.providerId)
   let url = '',
