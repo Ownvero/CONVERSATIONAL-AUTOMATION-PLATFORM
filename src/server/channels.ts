@@ -67,6 +67,7 @@ async function authorizedTemplate(c: Ctx, connection: any, message: any, k: Keys
   await saveTemplate(c, connection.id, current)
   const validNow =
     current.status === 'APPROVED' &&
+    current.category === existing.category &&
     (expectedVars === 0
       ? current.usable && current.body === message.body
       : current.parameterized && supportedTemplate(current) && current.variables === expectedVars && current.body === existing.body)
@@ -171,6 +172,7 @@ async function emailContent(e: Incoming, k: Keys, account: string) {
     headers: bearer(k.token),
   })
   if (
+    body.id !== e.eventId ||
     emailAddress(body.from) !== e.address ||
     !Array.isArray(body.to) ||
     !body.to.some((item: any) => emailAddress(item) === account)

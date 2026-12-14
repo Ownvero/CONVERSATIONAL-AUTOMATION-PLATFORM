@@ -296,8 +296,8 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         })
       return events
     }
-    if (emailAddress(data.from) !== account) return events
-    return receipt(data.email_id, String(b.type).replace(/^email\./, ''))
+    if (emailAddress(data.from) !== account || typeof b.type !== 'string' || !b.type.startsWith('email.')) return events
+    return receipt(data.email_id, b.type.slice(6))
   }
   if (channel === 'telegram') {
     const cb = b.callback_query,
@@ -347,7 +347,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
             status: v.event,
           })
         }
-        if (String(v.metadata?.phone_number_id) !== account) continue
+        if ((change.field && change.field !== 'messages') || String(v.metadata?.phone_number_id) !== account) continue
         for (const r of list(v.statuses)) events.push(...receipt(r.id, r.status))
         for (const m of list(v.messages)) {
           const at = time(m.timestamp)
