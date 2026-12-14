@@ -1082,3 +1082,8 @@ textarea {
     scroll-behavior: auto !important;
   }
 }
+
+/* Keep small confirmation text legible against the light green toast. */
+[data-sonner-theme='light'] [data-sonner-toast][data-type='success'] {
+  --success-text: var(--green);
+}
