@@ -118,6 +118,37 @@ sh install.sh check
 4. Open **Channels → Instagram → Activity → Refresh**. Check the private reply, Meta ID and timestamp. **Sent** requires a Meta message ID. It confirms acceptance, not arrival. Confirm receipt separately on Instagram. Click **Open chat**, refresh and verify that the same conversation opens.
 5. Click **Pause to edit**, restore `INSTAGRAM_LIVE_SENDS=false` and apply the change. Leave wider access disabled until explicitly approved. Clearing the test username on an enabled deployment allows matching comments from any eligible user.
 
+### Check an existing staging account without sending
+
+Run this check from the installation folder on the authorised staging host. Keep the existing database, encrypted account and Meta configuration. **Do not export or paste a token.** Set the agreed test username and leave sending off for the baseline. With one routed account use the command below. For more than one, append `--connection UUID` using **Manage → Studio routing and Meta permissions → Installation check reference**. This is an internal connection reference.
+
+```sh
+sh deploy/instagram/compose.sh exec -T api node --import tsx scripts/instagram-acceptance.ts
+```
+
+The default report reads the local installation only. Check the worker, HTTPS configuration, matching account route, credential readability, recorded registration and restricted audience. Confirm which fields are actually enabled in the [Meta Webhooks dashboard](https://developers.facebook.com/documentation/instagram-platform/webhooks/setup). A registration record describes the last acknowledged subscription request. It cannot establish current callback delivery.
+
+With approval for read-only provider checks, record the UTC start of the test and run the second command before and after steps 2–5 above. Keep the same test username, account and start time. Sending may remain disabled for both reports. The account must already be connected. This command reads assigned assets, attempts a permissions read, and can compare one recent signed comment and its private reply against Graph. It never initiates a login, posts a message, renews credentials or changes a database record.
+
+```sh
+pilot_start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+sh deploy/instagram/compose.sh exec -T api node --import tsx scripts/instagram-acceptance.ts --since "$pilot_start" --read-meta
+```
+
+Repeat **only the second line** with the same start time after the pilot. Without `--since` the window is 30 minutes. The maximum window is seven days. The output contains no account identifiers, usernames, message text, links, raw events, request signatures or credentials. Record the build revision, UTC times and tester consent reference separately in a restricted internal record.
+
+| Evidence | Interpretation |
+| --- | --- |
+| `pilot.signedComments` equals 1, `processed` is true | One designated tester's new signed post or reel comment entered the current account and the worker completed ingestion. Older records without callback provenance are excluded. Multiple comments require a narrower interval. |
+| `outboundMessages` equals 1, `privateReservation` and `acceptanceRecorded` are true | One local reservation corresponds to one recorded provider acceptance. Check that uncertain attempts and unexpected public attempts are zero. This cannot prove that Meta retried the webhook. Record provider retry evidence separately if available. |
+| `remote` values show `matches` | Independent Graph reads matched the business and account assignment, required scopes where available, comment ID and time, and reply ID, sender, recipient, text and send time. Message detail access may cover only the latest 20 messages. |
+| `unavailable`, `mismatch` or `not requested` | Leave the relevant gate open. If the token cannot enumerate grants, verify them in Meta. Do not repeat a send or disclose the raw error to obtain a passing report. |
+| `readReceiptRecorded` | A corresponding seen receipt was recorded. Ask the tester to confirm receipt, link and exact count independently. |
+
+A zero exit status means a report was produced. Its observations require review. Synthetic callbacks and fixture tests cannot establish live acceptance. Confirm the real provider event source and the tester's result before recording any live evidence.
+
+**Disconnect** erases this installation's credential, callback route and pending events. To revoke the underlying grant as well, review the business integration in Meta and remove access there with portfolio-owner approval. Removing the integration can affect other assets shared under the same business token.
+
 ## 7. Before other businesses connect
 
 Ownvero reports that its Instagram permissions are already approved. Verify the selected configuration, account assignment, current grants and webhook subscriptions against the existing app. The following instructions apply only to a separate app or a missing permission. Standard Access supports accounts with the appropriate app roles. For users outside those roles, connect the app to a verified business, publish the app and request Advanced Access for each required permission. In **App settings → Basic → Verification** select **Start Verification** or follow the business portfolio's **Security Center** prompt. Complete Meta's legal name, address, contact and document checks. In **API setup with Unified login → Complete App Review → Go to app review**, request the three permissions above. Provide a working reviewer login, accessible test account, screen recording and written steps showing login, comments, private replies, Inbox, privacy, deletion and disconnect. Follow any Data Use Checkup or access verification requests in the dashboard. Verify existing grants individually. Meta decides approval.
