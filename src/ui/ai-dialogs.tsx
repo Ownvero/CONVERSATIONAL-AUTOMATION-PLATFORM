@@ -594,7 +594,12 @@ export function AgentDialog({ data, agent, ...dialog }: Library & { agent?: Agen
           busy={busy}
           save={agent ? 'Save changes' : 'Create agent'}
           cancel={dismiss}
-          remove={agent ? () => void submit('ai/delete-agent', { id: agent.id }, 'Agent deleted') : undefined}
+          remove={
+            agent
+              ? () =>
+                  void submit('ai/delete-agent', { id: agent.id, revision: agent.revision }, 'Agent deleted')
+              : undefined
+          }
           warning="Delete this agent? Automations that reference it will stop for human review."
         />
       </form>
@@ -609,7 +614,7 @@ export function SourceDialog({
   question,
   ...dialog
 }: Dismiss & { id?: string; canEdit: boolean; question?: string }) {
-  const { data, error } = useData<Draft>(id ? 'ai/get-source' : '', { id })
+  const { data, error } = useData<Draft>(id ? 'ai/get-source' : '', { id }, false)
   if (id && !data)
     return (
       <Modal open title="Knowledge source" onClose={dialog.close}>
@@ -628,6 +633,9 @@ function SourceEditor({
   const [draft, set] = useState<Draft>(
     initial || { kind: 'faq', revision: 1, id: '', title: '', url: '', body: '' }
   )
+  const { data: catalog, error: catalogError } = useData<
+    { id: string; name: string; kind: string; minutes: number | null; description: string }[]
+  >(draft.kind === 'document' && canEdit ? 'ai/catalog' : '', {}, false)
   const [reading, setReading] = useState(false)
   const { data: versions, error: versionError } = useData<SourceVersion[]>(
     initial && canEdit ? 'ai/source-history' : '',
@@ -765,7 +773,41 @@ function SourceEditor({
           <small className="muted">Public website imports are unavailable in the demo workspace.</small>
         )}
         {draft.kind === 'document' && canEdit && (
-          <div className="ai-upload">
+          <div className="ai-upload stack">
+            {catalogError && <ErrorBox error={catalogError} />}
+            {catalog && catalog.length > 0 && (
+              <label className="field">
+                Start from the sales catalog
+                <select
+                  value=""
+                  disabled={busy || reading}
+                  onChange={(e) => {
+                    const item = catalog.find((s) => s.id === e.target.value)
+                    if (!item) return
+                    const body = [
+                      item.name + (item.minutes ? ' · ' + item.minutes + ' minutes' : ''),
+                      item.description,
+                    ]
+                      .filter(Boolean)
+                      .join('\n')
+                    patch({ title: item.name, body })
+                  }}
+                >
+                  <option value="" disabled>
+                    Select a product or service
+                  </option>
+                  {catalog.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+                <small className="muted">
+                  Selecting an item replaces the draft. Review this snapshot before saving. Check current
+                  prices and stock in Sales.
+                </small>
+              </label>
+            )}
             <label className="field">
               <span className="row">
                 <Upload size={16} />
@@ -868,7 +910,12 @@ function SourceEditor({
             cancel={close}
             remove={
               initial
-                ? () => void submit('ai/delete-source', { id: initial.id }, 'Source deleted')
+                ? () =>
+                    void submit(
+                      'ai/delete-source',
+                      { id: initial.id, revision: draft.revision },
+                      'Source deleted'
+                    )
                 : undefined
             }
             warning="Delete this source, its entire revision history and all indexed passages? This removes access for every agent."

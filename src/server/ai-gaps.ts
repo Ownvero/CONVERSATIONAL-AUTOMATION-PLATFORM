@@ -14,7 +14,7 @@ export async function gapReport(c: Ctx): Promise<GapReport> {
     )
     select m.id,m.body,i.channel,not exists (
       select 1 from messages r where r.workspace_id=m.workspace_id and r.conversation_id=m.conversation_id
-      and r.direction='out' and r.status in ('sent','delivered','read') and r.created_at>m.created_at
+      and r.direction='out' and r.status in ('sent','delivered','read','demo') and r.created_at>m.created_at
     ) as unanswered
     from recent m join conversations t on (t.workspace_id,t.id)=(m.workspace_id,m.conversation_id)
     join identities i on (i.workspace_id,i.id)=(t.workspace_id,t.identity_id)

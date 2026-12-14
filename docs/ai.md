@@ -10,6 +10,20 @@
 
 Model calls start disabled. Local matching, simple intent and sentiment rules, extractive summaries, field extraction, lead qualification and basic draft generation remain available. Translation requires an enabled provider. Without one, the assistant asks for human review. The demo workspace blocks all model calls and remote website imports.
 
+## Specialist setup and review
+
+Use **New agent** to start with a sales adviser, lead qualifier, support specialist, booking assistant, shop assistant, retention specialist or creator concierge. Review the purpose, model instructions, allowed tasks, knowledge and escalation phrases before saving. The presets provide editable guidance and task selections. They grant no authority to send messages, access accounts, take payments or make reservations. Exact quotations bypass model instructions.
+
+Choose **Selected channels only** to restrict the agent. The server reads the conversation identity for Inbox requests and the current identity of a workflow run for automation requests. A missing identity or an unlisted channel triggers handoff. Selecting zero channels prevents use everywhere. The unrestricted workspace assistant remains available separately to roles with assistant access.
+
+Leave the agent's limit blank to share the workspace budget. A limit of zero disables model requests for that agent. A positive limit applies within the workspace allowance. Both limits reset monthly in UTC. Changing or deleting an agent does not release previously reserved tokens. The gateway checks the agent revision before each new provider attempt, including fallback.
+
+- **Regression checks** in the playground lets editors save up to 25 fictional test cases per agent. Compare an exact answer or an expected handoff on a selected channel. Opening the dialog or choosing **Run again** evaluates current rules and knowledge locally. The channel preview and this suite never invoke models. They cannot measure translation or generated output quality. Test those separately with a permitted conversation and an authorized provider.
+- **Inbox → Conversation assistant → Conversation insights** analyzes the newest inbound text and looks for a team promise among the last twelve eligible messages. Intent, urgency, objections, qualification, sentiment and possible commitments are rule-based suggestions. Quoted text and timestamps help reviewers check the inference. There is no proof that a promise is still outstanding. Private notes and unsuccessful sends are excluded. No profile is changed.
+- **Knowledge gaps** screens the latest 100 incoming text messages for short questions with no strong lexical match across the library. Results group identical questions by channel. Unanswered means there was no later successfully dispatched message in that thread. This is a heuristic. The report skips common sensitive strings and retains no extra transcript. Write a general public FAQ from scratch after checking the example and removing any private details.
+- **Knowledge → Add source → Document** can copy a product or service from the first 250 sales catalog items for review. This snapshot includes the name, duration when applicable and any description. Price and stock fields stay in Sales. Review descriptions for outdated or sensitive content, and update documents manually when the catalog changes.
+- Each source edit creates a new numbered revision and reindexes the current text. Editors can load a previous version and save it as a new revision. Old versions cannot be retrieved by an agent. Deleting a source removes all of its versions and vectors. Removing text from the current version alone retains it in history. Delete the whole source if it contains personal data and address any separate retention in backups or exports. Saved regression examples have their own retention until removed or the agent is deleted.
+
 ## Models, budget and privacy
 
 An administrator can open **AI agents → Providers**, choose a primary and optionally a different fallback, supply each model ID and key and enable model calls. Enter a compact model ID for classification, sentiment, intent, extraction and qualification. Check model availability, capacity and data handling with the provider. A saved configuration only confirms local validation. Test the model with a non-sensitive translation in the playground.
@@ -36,6 +50,14 @@ Keys use application encryption. A blank key field preserves the saved key for t
 - Matching uses normalized word segments, a GIN index and overlap scoring. Direct replies require at least half the distinct non-stopwords of the query to match. Title words contribute to ranking. Lexical matches can still be misleading. Review ambiguous questions and prefer precise FAQ titles. The retrieval test intentionally exposes weaker candidates.
 - Optional pgvector support uses 384-dimensional local character trigram hashes to break ties among lexical matches. There is no remote embedding service or semantic similarity guarantee. Install pgvector and run `CREATE EXTENSION vector` in the target database before migration 050 to enable the column. An existing installation can add `ALTER TABLE ai_chunks ADD COLUMN embedding vector(384)` after enabling the extension, then resave each source to populate it. The six database cases also passed on a separate PostgreSQL 17.12 instance with pgvector 0.8.0 enabled.
 
+## Optional semantic suggestions
+
+For an operator-approved local server implementing OpenAI-compatible embeddings, set `AI_LOCAL_URL` to the chat endpoint ending in `/chat/completions`. In **AI agents → Providers**, enable a local route and enter its **Embedding model ID**. Leave it empty to disable semantic indexing. The server derives the sibling `/embeddings` endpoint on the same origin and uses the local route's authorization. No other provider receives these requests.
+
+In **Knowledge**, index up to eight passages per click, then enable **Search by meaning**. Each action uses the workspace token ledger. The provider receives selected passages or the search question. The response must contain indexed arrays of 8 to 1,024 finite numbers, at most 256 KiB per batch. PostgreSQL ranks normalized vectors with a cosine comparison and returns up to four positive matches for editorial review. This path scans the indexed library. It has no large-corpus performance guarantee.
+
+Explicit model and endpoint changes require reindexing. Editing a source removes its previous vectors. Use a version-specific model name to avoid mixing embeddings when upgrading a model behind an alias. Automatic quotations still use the lexical threshold and source permissions. Verify meaning-based results against your own corpus before relying on them.
+
 ## API and safety boundaries
 
 All actions use authenticated JSON POST under `/api/v1/ai/`. Each workspace uses tenant row policies and explicit workspace predicates. Shared TypeScript response types are in `src/shared/ai.ts`.
@@ -48,8 +70,14 @@ All actions use authenticated JSON POST under `/api/v1/ai/`. Each workspace uses
 | Editor | `inspect` | Use `kind: website` with `url` or `kind: document` with `name` and base64 `content`. Review before saving. |
 | Editor | `source`, `delete-source` | Save `kind`, `title`, `body`, optional page `url` and optional edit `id`. Delete by `id`. |
 | Editor | `agent`, `delete-agent` | Save `name`, `tasks`, optional `instructions`, `keywords`, `grounded`, `source_ids` and edit `id`. Delete by `id`. |
+| Agent | `preview`, `insights` | Preview a task on a test channel, or supply `conversationId` to inspect local evidence. |
+| Editor | `save-case`, `evaluate`, `delete-case` | Save an agent ID, channel, task, prompt and exact expected result or null for handoff. Evaluate by agent ID and remove by case ID. |
+| Editor | `gaps`, `catalog`, `source-history` | Review recent unmatched questions, catalog entries and source revisions. Supply `id` for history. An optional `revision` on `get-source` selects historical content for editors. |
+| Editor | `index-semantic`, `semantic-search` | Index the next batch or submit `query` to the enabled local embedding route. |
 | Editor | `generate` | Send `prompt`. Returns a validated, unpublished graph, name and provider. |
 | Admin | `configure` | Set `enabled`, `monthlyLimit` and ordered `providers` with `provider`, `model`, optional `compact` and `key`. |
+
+Include the current `revision` when editing an agent or a source. A missing revision on edit assumes revision 1. Include it when deleting to detect conflicting changes. The editor sends it automatically. Agent saves accept `purpose`, `channels` and `monthly_limit`. Omit the latter two on creation for unrestricted channels and the workspace budget.
 
 Tasks include `reply`, `knowledge`, `summary`, `translate`, `sentiment`, `intent`, `classify`, `extract` and `qualify`. For custom classification use an instruction such as `Labels: Sales, Returns, Billing`. The gateway allows only the specified labels or `other`. Extracted JSON fields are limited to name, email, phone and budget with literal evidence. Qualification returns `qualified`, `unqualified` or `needs_review`. Local rules cover common phrases and selected languages. They are heuristic and can miss negation or context.
 
@@ -57,4 +85,4 @@ Untrusted customer and source data are separated from task guidance. The gateway
 
 ## Verification
 
-Run `node --import tsx --test test/ai.test.ts test/ai.integration.ts` after migration. Eight unit tests and six real PostgreSQL tests passed locally, including PDF parsing, graph restrictions, tenant isolation, source deletion, concurrent reservations, outer rollback, provider fallback and a loopback HTTP fixture. Provider response fixtures exercise the adapters without contacting external services. Hosted model credentials, genuine local inference and live website ingestion require separate verification. The demo browser checks in `e2e/ai.spec.ts` exercise source retrieval, file review, exact replies, usage and handoff. See the release report for browser results.
+Run `node --import tsx --test --test-concurrency=1 test/ai.test.ts test/ai*.integration.ts` on a dedicated migrated test database. Run `npm run test:browser -- e2e/ai.spec.ts e2e/ai-studio.spec.ts` on a separate sample installation. Tests include tenant boundaries, source restoration, stale edits, handoff, concurrent budget reservations, context privacy and loopback model adapters. Embedding fixtures test protocol and ranking mechanics. No actual model quality or commercial provider acceptance is implied.

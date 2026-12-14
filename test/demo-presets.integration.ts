@@ -7,6 +7,7 @@ process.env.APP_ORIGIN = 'https://preview.example.test'
 const { fixture } = await import('./support')
 const { examples, seedExample, installExamples } = await import('../scripts/demo-workspaces')
 const { tenant, pool, origin, hash } = await import('../src/server/core')
+const { actions } = await import('../src/server/ai')
 const { buildAPI } = await import('../src/server/api')
 
 test('the four opt-in examples are isolated, idempotent and contain no live jobs or credentials', async () => {
@@ -32,6 +33,14 @@ test('the four opt-in examples are isolated, idempotent and contain no live jobs
         assert.equal((await c.q('select id from ai_sources')).length, 3)
         assert.equal((await c.q("select id from connections where secret<>''")).length, 0)
         assert.equal((await c.q('select id from jobs')).length, 0)
+        const catalog = await actions['ai/catalog'].run(c, {})
+        if ((await c.q("select to_regclass('sales_catalog') as available"))[0].available) {
+          assert.equal(catalog.length, 1)
+          assert.equal(catalog[0].name, example.offer)
+          assert.equal(catalog[0].minutes, example.minutes || null)
+          assert.equal(catalog[0].price, undefined)
+          assert.equal(catalog[0].available, undefined)
+        } else assert.deepEqual(catalog, [])
         assert.ok((await c.q("select id from flows where status='draft'")).length)
         assert.equal((await c.q("select id from campaigns where status='draft'")).length, 1)
       })
