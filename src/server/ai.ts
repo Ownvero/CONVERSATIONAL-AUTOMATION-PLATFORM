@@ -1,5 +1,15 @@
 import { z } from 'zod'
-import { tasks, providers, type Agent, type Answer, type Overview, type Hit } from '../shared/ai'
+import {
+  tasks,
+  providers,
+  channelIds,
+  type AgentChannel,
+  type EvaluationCase,
+  type Agent,
+  type Answer,
+  type Overview,
+  type Hit,
+} from '../shared/ai'
 import { fail, seal, type Action, type Ctx } from './core'
 import { complete, localEndpoint, monthStart, type Route } from './ai-provider'
 import {
@@ -13,6 +23,8 @@ import {
   maxSource,
 } from './ai-knowledge'
 import { checkedResult, escalation, promptFor, ruleResult, unsafeContent } from './ai-rules'
+import { threadInsights } from './ai-insights'
+import { gapReport } from './ai-gaps'
 import { generate } from './ai-graph'
 
 const text = (length: number) => z.string().max(length).transform(clean).pipe(z.string().max(length))
@@ -71,12 +83,12 @@ async function overview(c: Ctx): Promise<Overview> {
   const [gateway] = await c.q('select * from ai_gateways where workspace_id=$1', [c.wid])
   const usersCanEdit = ['owner', 'admin', 'editor'].includes(c.role)
   const agents = await c.q<Agent>(
-    `select id,name,tasks,grounded,source_ids, instructions, keywords
+    `select id,name,tasks,grounded,source_ids, instructions, keywords, purpose, channels, monthly_limit, revision
     from ai_agents where workspace_id=$1 order by updated_at desc,id`,
     [c.wid]
   )
   const sources = await c.q<Overview['sources'][number]>(
-    `select s.id,s.title,s.kind,s.url,s.updated_at,char_length(s.body) as characters,
+    `select s.id,s.title,s.kind,s.url,s.revision,s.updated_at,char_length(s.body) as characters,
     (select count(*)::int from ai_chunks k where k.source_id=s.id and k.workspace_id=s.workspace_id) as chunks
     from ai_sources s where s.workspace_id=$1 order by s.updated_at desc,s.id`,
     [c.wid]
@@ -87,7 +99,13 @@ async function overview(c: Ctx): Promise<Overview> {
     from ai_usage where workspace_id=$1 and created_at>=${monthStart} group by provider,model,task order by sum(tokens) desc`,
     [c.wid]
   )
+  const agentUsage = await c.q(
+    `select agent_id, sum(tokens)::float8 as tokens from ai_usage
+     where workspace_id=$1 and created_at>=${monthStart} and agent_id is not null group by agent_id`,
+    [c.wid]
+  )
   return {
+    agentUsage: Object.fromEntries(agentUsage.map((row) => [row.agent_id, row.tokens])),
     enabled: !c.demo && Boolean(gateway?.enabled),
     monthlyLimit: gateway?.monthly_limit ?? 100000,
     local: Boolean(localEndpoint()),
@@ -108,6 +126,10 @@ async function overview(c: Ctx): Promise<Overview> {
 const agentSchema = z.strictObject({
   id: z.uuid().optional(),
   name: nonempty(80),
+  purpose: text(240).default(''),
+  channels: z.array(z.enum(channelIds)).max(channelIds.length).nullable().default(null),
+  monthly_limit: z.int().min(0).max(1000000000).nullable().default(null),
+  revision: z.int().positive().default(1),
   instructions: text(3000).default(''),
   tasks: z.array(z.enum(tasks)).min(1).max(tasks.length),
   keywords: z.array(nonempty(80)).max(50).default([]),
@@ -116,7 +138,7 @@ const agentSchema = z.strictObject({
 })
 async function saveAgent(c: Ctx, input: unknown) {
   const agent = agentSchema.parse(input)
-  if (unsafeContent(agent.instructions))
+  if (unsafeContent(agent.purpose + ' ' + agent.instructions))
     fail('Remove prompt overrides and credentials from these instructions.')
   const ids = agent.source_ids && [...new Set(agent.source_ids)]
   if (ids?.length) {
@@ -144,25 +166,30 @@ async function saveAgent(c: Ctx, input: unknown) {
     [...new Set(agent.keywords)],
     agent.grounded,
     ids,
+    agent.purpose,
+    agent.channels && [...new Set(agent.channels)],
+    agent.monthly_limit,
   ]
   const [saved] = agent.id
     ? await c.q(
-        `update ai_agents set name=$2,instructions=$3,tasks=$4,keywords=$5,grounded=$6,source_ids=$7,updated_at=now()
-      where workspace_id=$1 and id=$8 returning id`,
-        [...args, agent.id]
+        `update ai_agents set name=$2,instructions=$3,tasks=$4,keywords=$5,grounded=$6,source_ids=$7,
+        purpose=$8,channels=$9,monthly_limit=$10,revision=revision+1,updated_at=now()
+      where workspace_id=$1 and id=$11 and revision=$12 returning id`,
+        [...args, agent.id, agent.revision]
       )
     : await c.q(
-        `insert into ai_agents(workspace_id,name,instructions,tasks,keywords,grounded,source_ids)
-      values($1,$2,$3,$4,$5,$6,$7) returning id`,
+        `insert into ai_agents(workspace_id,name,instructions,tasks,keywords,grounded,source_ids,purpose,channels,monthly_limit)
+      values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
         args
       )
-  if (!saved) fail('Agent not found.', 404)
+  if (!saved) fail('This agent changed or was removed. Reopen the editor to see the latest version.', 409)
   await c.emit('ai.agent.saved', { id: saved.id })
   return saved
 }
 
 const sourceSchema = z.strictObject({
   id: z.uuid().optional(),
+  revision: z.int().positive().default(1),
   title: nonempty(160),
   kind: z.enum(['faq', 'document', 'website']),
   url: text(2048).default(''),
@@ -178,15 +205,21 @@ async function saveSource(c: Ctx, input: unknown) {
   const args = [c.wid, source.title, source.kind, url, source.body]
   const [saved] = source.id
     ? await c.q(
-        `update ai_sources set title=$2,kind=$3,url=$4,body=$5,updated_at=now()
-      where workspace_id=$1 and id=$6 returning id`,
-        [...args, source.id]
+        `update ai_sources set title=$2,kind=$3,url=$4,body=$5,updated_at=now(),revision=revision+1
+      where workspace_id=$1 and id=$6 and revision=$7 returning id`,
+        [...args, source.id, source.revision]
       )
     : await c.q(
         'insert into ai_sources(workspace_id,title,kind,url,body) values($1,$2,$3,$4,$5) returning id',
         args
       )
-  if (!saved) fail('Source not found.', 404)
+  if (!saved) fail('This source changed or was removed. Reopen the editor to see the latest version.', 409)
+  await c.q(
+    `insert into ai_source_versions(workspace_id,source_id,revision,kind,title,body,url,saved_at)
+     select workspace_id,id,revision,kind,title,body,url,updated_at from ai_sources
+     where workspace_id=$1 and id=$2`,
+    [c.wid, saved.id]
+  )
   await indexSource(c, saved.id, source.title, source.body)
   await c.emit('ai.source.saved', { id: saved.id, kind: source.kind })
   return saved
@@ -205,7 +238,8 @@ function handoff(reason: string): Answer {
   return { text: reason, sources: [], handoff: true, provider: 'rules' }
 }
 
-async function assist(c: Ctx, input: unknown): Promise<Answer> {
+type Execution = { identityId: string | null } | { testChannel: AgentChannel }
+async function assist(c: Ctx, input: unknown, execution?: Execution): Promise<Answer> {
   const request = assistSchema.parse(input)
   const { task, conversationId, agentId, instructions } = request
   const agent = agentId
@@ -213,6 +247,30 @@ async function assist(c: Ctx, input: unknown): Promise<Answer> {
     : undefined
   if (agentId && !agent) return handoff('This agent is no longer available.')
   if (agent && !agent.tasks.includes(task)) return handoff('This task is outside the agent’s permissions.')
+  const evaluation = execution && 'testChannel' in execution
+  if (agent?.channels) {
+    // Only the worker or a stored inbox conversation can bind a channel.
+    // Text-only previews and regression checks run without model access.
+    const channel = evaluation
+      ? execution.testChannel
+      : conversationId
+        ? (
+            await c.q(
+              `select i.channel from conversations t join identities i on
+        (i.workspace_id,i.id)=(t.workspace_id,t.identity_id) where t.workspace_id=$1 and t.id=$2`,
+              [c.wid, conversationId]
+            )
+          )[0]?.channel
+        : execution?.identityId
+          ? (
+              await c.q('select channel from identities where workspace_id=$1 and id=$2', [
+                c.wid,
+                execution.identityId,
+              ])
+            )[0]?.channel
+          : undefined
+    if (!agent.channels.includes(channel)) return handoff('This channel is outside the agent’s permissions.')
+  }
   let message = request.text || ''
   let history: { direction: string; body: string }[] = []
   if (conversationId) {
@@ -237,7 +295,7 @@ async function assist(c: Ctx, input: unknown): Promise<Answer> {
           .join('\n')
           .slice(-14000)
       : message
-  if (transcript !== message && escalation(transcript))
+  if (transcript !== message && escalation(transcript, agent?.keywords))
     return handoff('This conversation needs a safety review.')
   const sources: Hit[] =
     task === 'reply' || task === 'knowledge'
@@ -253,8 +311,15 @@ async function assist(c: Ctx, input: unknown): Promise<Answer> {
   if (task === 'knowledge' || (task === 'reply' && (agent?.grounded ?? true))) return useSource()
   if (task === 'translate' && !instructions) return handoff('Choose a target language for the translation.')
 
+  // Avoid model disclosure and spend on unambiguous, bounded local tasks.
+  if (!instructions && ['extract', 'qualify', 'intent', 'sentiment', 'classify'].includes(task)) {
+    const local = ruleResult(task, message)
+    if (local && !['{}', 'needs_review', 'other', 'neutral'].includes(local))
+      return { text: local, sources: [], provider: 'rules' }
+  }
   const system = [
     promptFor(task, instructions),
+    agent?.purpose && 'Agent purpose (within this task only)\n' + agent.purpose,
     agent?.instructions && 'Workspace guidance (within this task only)\n' + agent.instructions,
     instructions && 'Task guidance (within this task only)\n' + instructions,
   ]
@@ -265,7 +330,8 @@ async function assist(c: Ctx, input: unknown): Promise<Answer> {
     ...(includeHistory ? { transcript } : {}),
     ...(sources.length ? { sources: sources.map((h) => ({ title: h.title, excerpt: h.excerpt })) } : {}),
   })
-  const response = await complete(c, task, system, user)
+  const offline = evaluation || agent?.monthly_limit === 0
+  const response = offline ? null : await complete(c, task, system, user, undefined, agent)
   if (response) {
     const result = checkedResult(task, clean(response.text), message, instructions)
     if (result) return { text: result, sources, provider: response.provider }
@@ -282,11 +348,12 @@ async function assist(c: Ctx, input: unknown): Promise<Answer> {
 /** No delivery or mutation authority. The interpreter stops on handoff. */
 export async function runAI(
   c: Ctx,
-  input: { task: string; text: string; agentId?: string; instructions?: string }
+  input: { task: string; text: string; agentId?: string; instructions?: string },
+  identityId: string | null = null
 ): Promise<string> {
   const parsed = assistSchema.safeParse(input)
   const answer = parsed.success
-    ? await assist(c, parsed.data)
+    ? await assist(c, parsed.data, { identityId })
     : handoff('Review the automation input or task.')
   if (answer.handoff) throw Object.assign(new Error(answer.text), { handoff: true })
   if (input.task === 'knowledge' && answer.sources.length) {
@@ -296,7 +363,88 @@ export async function runAI(
   return answer.text
 }
 
+const caseSchema = z.strictObject({
+  agentId: z.uuid(),
+  channel: z.enum(channelIds),
+  task: z.enum(tasks),
+  prompt: nonempty(1000),
+  expected: nonempty(1000).nullable(),
+})
+
+async function saveCase(c: Ctx, input: unknown) {
+  const item = caseSchema.parse(input)
+  if (unsafeContent(item.prompt) || unsafeContent(item.expected || ''))
+    fail('Keep test cases free of credentials and embedded instructions.')
+  const [agent] = await c.q('select tasks from ai_agents where workspace_id=$1 and id=$2 for update', [
+    c.wid,
+    item.agentId,
+  ])
+  if (!agent) fail('Agent not found.', 404)
+  if (!agent.tasks.includes(item.task)) fail('Choose a permitted task.')
+  const [count] = await c.q('select count(*) from ai_cases where workspace_id=$1 and agent_id=$2', [
+    c.wid,
+    item.agentId,
+  ])
+  if (Number(count.count) >= 25) fail('Keep up to 25 regression checks per agent.')
+  const [row] = await c.q(
+    `insert into ai_cases(agent_id,channel,task,prompt,expected) values ($1,$2,$3,$4,$5) returning id`,
+    [item.agentId, item.channel, item.task, item.prompt, item.expected]
+  )
+  return row
+}
+
+async function evaluate(c: Ctx, input: unknown) {
+  const { id } = idBody.parse(input)
+  const cases = await c.q<EvaluationCase>(
+    `select id,task,prompt,channel,expected from ai_cases where workspace_id=$1 and agent_id=$2 order by created_at,id`,
+    [c.wid, id]
+  )
+  const results = []
+  for (const item of cases) {
+    const actual = await assist(
+      c,
+      { task: item.task, text: item.prompt, agentId: id },
+      { testChannel: item.channel }
+    )
+    const passed =
+      item.expected === null ? !!actual.handoff : !actual.handoff && actual.text === item.expected
+    results.push({ ...item, actual, passed })
+  }
+  return results
+}
+
 export const actions: Record<string, Action> = {
+  'ai/insights': { role: 'agent', read: true, run: threadInsights },
+  'ai/preview': {
+    role: 'agent',
+    read: true,
+    run: async (c, b) => {
+      const { channel, ...input } = z
+        .strictObject({
+          task: z.enum(tasks),
+          agentId: z.uuid(),
+          text: nonempty(16000),
+          instructions: text(4000).optional(),
+          channel: z.enum(channelIds),
+        })
+        .parse(b)
+      return assist(c, input, { testChannel: channel })
+    },
+  },
+  'ai/save-case': { role: 'editor', run: saveCase },
+  'ai/evaluate': { role: 'editor', read: true, run: evaluate },
+  'ai/delete-case': {
+    role: 'editor',
+    run: async (c, b) => {
+      const { id } = idBody.parse(b)
+      const [row] = await c.q('delete from ai_cases where workspace_id=$1 and id=$2 returning id', [
+        c.wid,
+        id,
+      ])
+      if (!row) fail('Check not found.', 404)
+      return row
+    },
+  },
   'ai/list': { role: 'viewer', read: true, run: overview },
   'ai/configure': { role: 'admin', run: configure },
   'ai/agent': { role: 'editor', run: saveAgent },
@@ -330,15 +478,34 @@ export const actions: Record<string, Action> = {
     },
   },
   'ai/source': { role: 'editor', run: saveSource },
+  'ai/gaps': { role: 'editor', read: true, run: gapReport },
+  'ai/source-history': {
+    role: 'editor',
+    read: true,
+    run: async (c, b) => {
+      const { id } = idBody.parse(b)
+      return c.q(
+        `select revision,title,saved_at from ai_source_versions
+         where workspace_id=$1 and source_id=$2 order by revision desc`,
+        [c.wid, id]
+      )
+    },
+  },
   'ai/get-source': {
     role: 'viewer',
     read: true,
     run: async (c, b) => {
-      const { id } = idBody.parse(b)
-      const [source] = await c.q(
-        'select id,title,kind,url,body from ai_sources where workspace_id=$1 and id=$2',
-        [c.wid, id]
-      )
+      const { id, revision } = idBody.extend({ revision: z.int().positive().optional() }).parse(b)
+      if (revision && !['owner', 'admin', 'editor'].includes(c.role)) fail('Editor access required.', 403)
+      const [source] = revision
+        ? await c.q(
+            'select source_id as id,title,kind,url,body,revision from ai_source_versions where workspace_id=$1 and source_id=$2 and revision=$3',
+            [c.wid, id, revision]
+          )
+        : await c.q(
+            'select id,title,kind,url,body,revision from ai_sources where workspace_id=$1 and id=$2',
+            [c.wid, id]
+          )
       if (!source) fail('Source not found.', 404)
       return source
     },
@@ -353,7 +520,7 @@ export const actions: Record<string, Action> = {
       ])
       if (!deleted.length) fail('Source not found.', 404)
       await c.q(
-        'update ai_agents set source_ids=array_remove(source_ids,$2),updated_at=now() where workspace_id=$1 and $2=any(source_ids)',
+        'update ai_agents set source_ids=array_remove(source_ids,$2),revision=revision+1,updated_at=now() where workspace_id=$1 and $2=any(source_ids)',
         [c.wid, id]
       )
       await c.emit('ai.source.deleted', { id })

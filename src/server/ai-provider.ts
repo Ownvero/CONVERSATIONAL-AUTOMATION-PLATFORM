@@ -1,4 +1,4 @@
-import type { Provider, Task } from '../shared/ai'
+import type { Agent, Provider, Task } from '../shared/ai'
 import type { Ctx } from './core'
 import { tenant, unseal } from './core'
 import { safeFetch } from './safe'
@@ -158,7 +158,15 @@ async function request({ url, headers, body, local }: Request) {
  * outer transaction rollback retains the upper estimate in the ledger.
  * The single gateway row serializes reservations per workspace only.
  */
-async function reserve(wid: string, route: Route, task: Operation, model: string, estimate: number) {
+type AgentRevision = Pick<Agent, 'id' | 'revision'>
+async function reserve(
+  wid: string,
+  route: Route,
+  task: Operation,
+  model: string,
+  estimate: number,
+  agent?: AgentRevision
+) {
   return tenant(wid, async (c) => {
     if (c.demo) return null
     const [config] = await c.q('select * from ai_gateways where workspace_id=$1 for update', [wid])
@@ -173,16 +181,37 @@ async function reserve(wid: string, route: Route, task: Operation, model: string
       )
     )
       return null
+    const policy =
+      agent &&
+      (
+        await c.q(
+          'select monthly_limit from ai_agents where workspace_id=$1 and id=$2 and revision=$3 for share',
+          [wid, agent.id, agent.revision]
+        )
+      )[0]
+    // Recheck after waiting for the gateway lock, including on provider fallback.
+    if (agent && !policy) return null
     const [spent] = await c.q(
-      `select coalesce(sum(tokens),0)::bigint as total from ai_usage
+      `select coalesce(sum(tokens),0) as total,
+       coalesce(sum(tokens) filter(where agent_id=$2),0) as agent_total from ai_usage
       where workspace_id=$1 and created_at>=${monthStart}`,
-      [wid]
+      [wid, agent?.id || null]
     )
-    const allowed = Number(spent.total) + estimate <= config.monthly_limit
+    const allowed =
+      Number(spent.total) + estimate <= config.monthly_limit &&
+      (policy?.monthly_limit == null || Number(spent.agent_total) + estimate <= policy.monthly_limit)
     const [row] = await c.q(
-      `insert into ai_usage(workspace_id,provider,model,task,tokens,status)
-      values ($1,$2,$3,$4,$5,$6) returning id`,
-      [wid, route.provider, model, task, allowed ? estimate : 0, allowed ? 'reserved' : 'blocked']
+      `insert into ai_usage(workspace_id,provider,model,task,tokens,status,agent_id)
+      values ($1,$2,$3,$4,$5,$6,$7) returning id`,
+      [
+        wid,
+        route.provider,
+        model,
+        task,
+        allowed ? estimate : 0,
+        allowed ? 'reserved' : 'blocked',
+        agent?.id || null,
+      ]
     )
     return allowed ? (row.id as string) : null
   })
@@ -194,7 +223,8 @@ export async function complete(
   task: Operation,
   system: string,
   user: string,
-  transport: Transport = request
+  transport: Transport = request,
+  agent?: AgentRevision
 ): Promise<Outcome> {
   if (c.demo) return null
   const [config] = await c.q('select providers from ai_gateways where workspace_id=$1 and enabled', [c.wid])
@@ -206,7 +236,7 @@ export async function complete(
     const model = (compactTasks.has(task) && route.compact) || route.model
     let attempt: string | null
     try {
-      attempt = await reserve(c.wid, route, task, model, estimate)
+      attempt = await reserve(c.wid, route, task, model, estimate, agent)
     } catch {
       return null
     }

@@ -1,5 +1,6 @@
 'use client'
 import { useState, useEffect, useRef } from 'react'
+import { ConversationInsights } from './ai-insights'
 import type { Overview } from '../shared/ai'
 import {
   ArrowDown,
@@ -618,6 +619,7 @@ export function AssistDialog({ close, id, insert }: Dialog & { id: string; inser
       description="Uses recent messages and your workspace AI settings. Review suggestions before sending."
       onClose={close}
     >
+      <ConversationInsights id={id} />
       <form
         className="stack"
         onSubmit={(e) => {

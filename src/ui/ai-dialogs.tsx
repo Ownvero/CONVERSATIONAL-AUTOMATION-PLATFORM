@@ -17,6 +17,10 @@ import {
 import { toast } from 'sonner'
 import {
   providers,
+  channelIds,
+  agentChannels,
+  specialists,
+  type SourceVersion,
   providerLabels,
   taskLabels,
   tasks,
@@ -342,6 +346,10 @@ export function AgentDialog({ data, agent, ...dialog }: Library & { agent?: Agen
     agent || {
       id: '',
       name: '',
+      purpose: '',
+      channels: null,
+      monthly_limit: null,
+      revision: 1,
       instructions: '',
       tasks: ['reply', 'knowledge'],
       keywords: [],
@@ -375,6 +383,32 @@ export function AgentDialog({ data, agent, ...dialog }: Library & { agent?: Agen
           save()
         }}
       >
+        {!agent && (
+          <label className="field">
+            Specialist starting point
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                const preset = specialists.find((s) => s.name === e.target.value)
+                if (!preset) return
+                patch(preset)
+                setKeywords(preset.keywords.join(', '))
+              }}
+            >
+              <option value="" disabled>
+                Start from scratch or choose a specialist
+              </option>
+              {specialists.map((s) => (
+                <option key={s.name} value={s.name}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <small className="muted">
+              Choosing a specialist replaces the name, purpose, instructions, tasks and escalation phrases.
+            </small>
+          </label>
+        )}
         <label className="field">
           Agent name
           <input
@@ -383,6 +417,15 @@ export function AgentDialog({ data, agent, ...dialog }: Library & { agent?: Agen
             maxLength={80}
             placeholder="Customer support"
             onChange={(e) => patch({ name: e.target.value })}
+          />
+        </label>
+        <label className="field">
+          Purpose
+          <input
+            maxLength={240}
+            value={draft.purpose}
+            placeholder="Help new customers find a service"
+            onChange={(e) => patch({ purpose: e.target.value })}
           />
         </label>
         <label className="field">
@@ -412,6 +455,60 @@ export function AgentDialog({ data, agent, ...dialog }: Library & { agent?: Agen
             </label>
           ))}
         </fieldset>
+        <div className="ai-group stack">
+          <label className="field">
+            Monthly token limit for this agent
+            <input
+              type="number"
+              min={0}
+              max={1000000000}
+              placeholder="Use workspace limit"
+              value={draft.monthly_limit ?? ''}
+              onChange={(e) =>
+                patch({ monthly_limit: e.target.value === '' ? null : Number(e.target.value) })
+              }
+            />
+            <small className="muted">
+              Set zero for rules and knowledge only. The workspace limit always applies.
+            </small>
+          </label>
+          <label className="field">
+            Channel access
+            <select
+              value={draft.channels === null ? 'all' : 'selected'}
+              onChange={(e) => patch({ channels: e.target.value === 'all' ? null : [] })}
+            >
+              <option value="all">All channels</option>
+              <option value="selected">Selected channels only</option>
+            </select>
+          </label>
+          {draft.channels && (
+            <fieldset className="ai-task-grid">
+              <legend>Permitted channels</legend>
+              {channelIds.map((channel) => (
+                <label key={channel} className="row ai-check">
+                  <input
+                    type="checkbox"
+                    checked={draft.channels!.includes(channel)}
+                    onChange={(e) =>
+                      patch({
+                        channels: e.target.checked
+                          ? [...draft.channels!, channel]
+                          : draft.channels!.filter((v) => v !== channel),
+                      })
+                    }
+                  />
+                  {agentChannels[channel]}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {draft.channels && !draft.channels.length && (
+            <small className="muted">
+              No selected channels. All requests for this agent will go to a teammate.
+            </small>
+          )}
+        </div>
         <div className="ai-group stack">
           <label className="row ai-check">
             <input
@@ -486,8 +583,13 @@ export function AgentDialog({ data, agent, ...dialog }: Library & { agent?: Agen
   )
 }
 
-type Draft = Pick<Source, 'kind' | 'title' | 'url' | 'id'> & { body: string }
-export function SourceDialog({ id, canEdit, ...dialog }: Dismiss & { id?: string; canEdit: boolean }) {
+type Draft = Pick<Source, 'kind' | 'title' | 'url' | 'id' | 'revision'> & { body: string }
+export function SourceDialog({
+  id,
+  canEdit,
+  question,
+  ...dialog
+}: Dismiss & { id?: string; canEdit: boolean; question?: string }) {
   const { data, error } = useData<Draft>(id ? 'ai/get-source' : '', { id })
   if (id && !data)
     return (
@@ -495,12 +597,38 @@ export function SourceDialog({ id, canEdit, ...dialog }: Dismiss & { id?: string
         {error ? <ErrorBox error={error} /> : <Loading />}
       </Modal>
     )
-  return <SourceEditor {...dialog} initial={data} canEdit={canEdit} />
+  return <SourceEditor {...dialog} initial={data} canEdit={canEdit} question={question} />
 }
-function SourceEditor({ initial, canEdit, ...dialog }: Dismiss & { initial?: Draft; canEdit: boolean }) {
+function SourceEditor({
+  initial,
+  canEdit,
+  question,
+  ...dialog
+}: Dismiss & { initial?: Draft; canEdit: boolean; question?: string }) {
   const { workspace } = useApp()
-  const [draft, set] = useState<Draft>(initial || { kind: 'faq', id: '', title: '', url: '', body: '' })
+  const [draft, set] = useState<Draft>(
+    initial || { kind: 'faq', revision: 1, id: '', title: '', url: '', body: '' }
+  )
   const [reading, setReading] = useState(false)
+  const { data: versions, error: versionError } = useData<SourceVersion[]>(
+    initial && canEdit ? 'ai/source-history' : '',
+    { id: initial?.id },
+    false
+  )
+  async function previewRevision(revision: number) {
+    if (!initial) return
+    setReading(true)
+    setIssue('')
+    try {
+      const older = await api<Draft>('ai/get-source', { id: initial.id, revision })
+      set({ ...older, revision: initial.revision })
+      setInspected(true)
+    } catch (e) {
+      setIssue(failure(e))
+    } finally {
+      setReading(false)
+    }
+  }
   const [issue, setIssue] = useState('')
   const [inspected, setInspected] = useState(Boolean(initial))
   const { busy, error, submit, dismiss } = useMutation(dialog)
@@ -559,6 +687,36 @@ function SourceEditor({ initial, canEdit, ...dialog }: Dismiss & { initial?: Dra
           save()
         }}
       >
+        {question && (
+          <div className="stack ai-notice">
+            <strong>Customer question for review</strong>
+            <span>{question}</span>
+            <span>Write a general question and a public answer below. Leave out personal details.</span>
+          </div>
+        )}
+        {versionError && <ErrorBox error={versionError} />}
+        {initial && versions && versions.length > 1 && (
+          <label className="field">
+            Version history
+            <select
+              disabled={reading || busy}
+              defaultValue=""
+              onChange={(e) => void previewRevision(Number(e.target.value))}
+            >
+              <option value="" disabled>
+                Load a revision to review
+              </option>
+              {versions.map((v) => (
+                <option key={v.revision} value={v.revision}>
+                  v{v.revision} · {new Date(v.saved_at).toLocaleString()} · {v.title}
+                </option>
+              ))}
+            </select>
+            <small className="muted">
+              Loading a revision replaces unsaved text. Save changes to publish it as a new revision.
+            </small>
+          </label>
+        )}
         {!initial && (
           <div className="ai-type-grid">
             {(Object.keys(kinds) as Source['kind'][]).map((kind) => {
@@ -694,7 +852,7 @@ function SourceEditor({ initial, canEdit, ...dialog }: Dismiss & { initial?: Dra
                 ? () => void submit('ai/delete-source', { id: initial.id }, 'Source deleted')
                 : undefined
             }
-            warning="Delete this source and all its indexed passages? This removes access for every agent."
+            warning="Delete this source, its entire revision history and all indexed passages? This removes access for every agent."
           />
         )}
       </form>
