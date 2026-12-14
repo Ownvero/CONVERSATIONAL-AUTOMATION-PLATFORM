@@ -1,5 +1,12 @@
 # Ownvero V1 candidate work
 
+## 14 December 2026 · dev/ownvero-v1-rc2
+
+- Fresh fetch confirmed `bfd858e76907551977e5ab4b955b1655275ce0c7` as the most advanced verified tip. Both earlier branches remain intact. The six existing independent worktrees were fast-forwarded to that checkpoint for RC2. No hosted CI, provider login, live send or public deployment.
+- The attached profile has only synthetic data, no external Instagram keys and no authorised live pilot. Instagram permissions are reported granted. The operator repeated the no-sign-in requirement. Keep the mandatory live gate blocked in the absence of real acceptance evidence.
+- Reproduced a full contacts scan under the tenant role. Added indexed tag membership with an exact array recheck and an inbox team index (migration 130). Eleven focused PostgreSQL contact and campaign checks passed. Added reproducible 6- and 100-message corpora, four competing readers and timed signed webhook and workflow bursts. Added a ten-minute soak option. Integrated checked-out database failure handling, an aggregate monitor, Instagram scope and recipient checks and campaign labelling fixes.
+- Resume from `dev/ownvero-v1-rc2`. Run `npm ci`, migrate an isolated PostgreSQL 17 cluster, run unit and integration checks and use the updated RC2 reports for the release gates. Everything below the RC2 section describes the previous candidate only.
+
 ## 14 December 2026 · dev/ownvero-v1
 
 - The fetched main tip was `e0272245bf43e38657f428c986986b9d62e0006b`. The six additional commits on `dev/v1-completion` end at `473206b47c7fd021fdc05e7de17d5c4d5053d5b0`. Both are preserved. The older register below describes that baseline only.

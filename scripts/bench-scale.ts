@@ -1,67 +1,16 @@
 // Disposable database only. Retain the corpus for profiling instead of cascading
 // millions of deletes. Each invocation requires a new, migrated bench_* database.
 import assert from 'node:assert/strict'
-import { createHmac, randomBytes } from 'node:crypto'
+import { createHmac } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { buildAPI, actions } from '../src/server/api'
-import { pool, tenant, seal, id } from '../src/server/core'
+import { seedCorpus } from './bench-corpus'
+import { pool, tenant } from '../src/server/core'
 import { tick } from '../src/server/worker'
 
 const size = Number(process.argv[2])
 assert([10000, 100000, 1000000].includes(size))
-const {
-  rows: [info],
-} = await pool.query(
-  "select current_database() db, current_setting('server_version') postgres, (select count(*) from workspaces)::int tenants"
-)
-assert(/^bench_[a-z0-9_]+$/.test(info.db) && info.tenants === 0, 'Use an empty bench_* database')
-const wid = id(),
-  uid = id(),
-  appSecret = randomBytes(32).toString('hex')
-await pool.query("insert into workspaces(id,name) values ($1,'Scale test')", [wid])
-await pool.query(
-  "insert into users(id,name,email,password) values ($1,'Benchmark','scale@example.test','disabled')",
-  [uid]
-)
-await pool.query("insert into members(user_id,workspace_id,role) values ($1,$2,'owner')", [uid, wid])
-const started = performance.now()
-const conn = await tenant(
-  wid,
-  async (c) =>
-    (
-      await c.q(
-        "insert into connections(channel,account,status,secret) values ('instagram','123','connected',$1) returning id",
-        [seal(JSON.stringify({ appSecret, token: appSecret }))]
-      )
-    )[0].id
-)
-for (let n = 0; n < size; n += 10000) {
-  await tenant(wid, async (c) => {
-    await c.q(
-      `with people as (
-    insert into contacts(name,email,score,tags,stage,source,created_at)
-    select 'Sample '||n,'contact'||n||'@example.test',n%100,array[case when n%10=0 then 'Workshop' else 'Newsletter' end],
-      case when n%100>=50 then 'Qualified' else 'Lead' end,'instagram',now()-n*interval '10 seconds'
-    from generate_series($1::int+1,$1::int+10000) n returning id,score,created_at,email
-  ), handles as (
-    insert into identities(contact_id,connection_id,channel,address,last_inbound,created_at)
-    select id,$2,'instagram',substring(email from '[0-9]+'),created_at,created_at from people where score%10=0
-    returning id,contact_id,created_at,address
-  ), threads as (
-    insert into conversations(contact_id,identity_id,status,unread,created_at,updated_at)
-    select contact_id,id,case when address::int%50=0 then 'resolved' else 'open' end,case when address::int%30=0 then 1 else 0 end,created_at,created_at+interval '5 minutes' from handles
-    returning id,created_at
-  )
-  insert into messages(conversation_id,direction,body,status,created_at)
-  select id,case when t%2=0 then 'in' else 'out' end,
-    (array['GUIDE please','Here is your workshop guide.','Can we join this weekend?','How many places do you need?','Two adults','We have space on Sunday.'])[t+1],
-    case when t%2=0 then 'received' else 'delivered' end,created_at+t*interval '1 minute'
-  from threads cross join generate_series(0,5) t`,
-      [n, conn]
-    )
-  })
-}
-await pool.query('analyze contacts; analyze identities; analyze conversations; analyze messages')
+const { wid, uid, appSecret, info, started } = await seedCorpus(size)
 const seeded = performance.now()
 const app = await buildAPI({ realtime: false })
 const acks: number[] = [],

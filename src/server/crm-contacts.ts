@@ -28,7 +28,12 @@ export function selection(wid: string, f: Filters) {
       `(p.name ilike ${a} or p.email ilike ${a} or p.phone ilike ${a} or exists(select from identities i where i.workspace_id=$1 and i.contact_id=p.id and i.address ilike ${a}))`
     )
   }
-  if (f.tag) where.push(`p.tags @> array[${param(f.tag)}]::text[]`)
+  if (f.tag) {
+    const tag = param(f.tag)
+    where.push(`p.id in (select tm.contact_id from contact_tag_members tm
+      where tm.workspace_id=$1 and tm.tag_digest=sha256(convert_to(${tag}::text,'UTF8')))
+      and p.tags @> array[${tag}]::text[]`)
+  }
   if (f.stage) where.push('p.stage=' + param(f.stage))
   if (f.source) where.push('p.source=' + param(f.source))
   if (f.minScore != null) where.push('p.score>=' + param(f.minScore))

@@ -23,12 +23,12 @@ import { tick } from '../src/server/worker'
 import type { Graph } from '../src/shared/graph'
 import { fixture } from '../test/support'
 
-const modes = { smoke: 15, '24h': 86400, '7d': 604800 }
+const modes = { smoke: 15, '10m': 600, '24h': 86400, '7d': 604800 }
 const mode = process.argv[2]
-assert(Object.hasOwn(modes, mode), 'Choose smoke, 24h or 7d')
+assert(Object.hasOwn(modes, mode), 'Choose smoke, 10m, 24h or 7d')
 assert(process.env.DATABASE_URL, 'Use DATABASE_URL for a disposable PostgreSQL database')
 const duration = modes[mode as keyof typeof modes]
-const intervalMs = mode === 'smoke' ? 1000 : 10000
+const intervalMs = mode === 'smoke' || mode === '10m' ? 1000 : 10000
 const burst = 4
 const workers = 4
 const identities = 80
