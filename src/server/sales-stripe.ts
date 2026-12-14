@@ -125,7 +125,7 @@ async function release(c: Ctx, o: Order, status: 'expired' | 'failed') {
     await c.q('update sales_catalog set available=available+1,revision=revision+1 where id=$1', [o.item_id])
   await c.emit('sales.' + status, { id: o.id })
 }
-async function applySession(c: Ctx, o: Order, s: any, requestedId?: string) {
+async function applySession(c: Ctx, o: Order, s: any, revision: string, requestedId?: string) {
   if (
     !sessionID.safeParse(s?.id).success ||
     s.object !== 'checkout.session' ||
@@ -141,12 +141,26 @@ async function applySession(c: Ctx, o: Order, s: any, requestedId?: string) {
     return false
   if (s.status === 'open' && s.payment_status === 'unpaid') {
     const url = checkoutURL(s.url)
-    if (!url || o.status === 'pending') return false
-    await c.q("update sales_orders set status='open',session_id=$2,checkout=$3 where id=$1", [
-      o.id,
-      s.id,
-      seal(url),
-    ])
+    const expiry = s.expires_at * 1000
+    if (
+      !url ||
+      o.status === 'pending' ||
+      !Number.isSafeInteger(expiry) ||
+      expiry <= Date.now() ||
+      expiry > Date.now() + 25 * 3600000
+    )
+      return false
+    await c.q(
+      "update sales_orders set status='open',session_id=$2,checkout=$3,gateway_revision=$4 where id=$1",
+      [o.id, s.id, seal(JSON.stringify({ url, expiry })), revision]
+    )
+    // If the expiry webhook is lost, read Stripe before releasing any stock.
+    await c.job(
+      'sales.checkout',
+      { orderId: o.id, sessionId: s.id },
+      'stripe:expiry:' + o.id,
+      new Date(expiry + 60000)
+    )
     await c.emit('sales.open', { id: o.id })
     return true
   }
@@ -243,7 +257,7 @@ export async function handleCheckout(
   }
   if (!m || m.live !== o.live) fail('Reconnect the matching Stripe account.', 409)
   const result = await stripeRequest(m, o, sid, send).catch(() => null)
-  if (result?.session && (await applySession(c, o, result.session, sid))) return
+  if (result?.session && (await applySession(c, o, result.session, m.revision, sid))) return
   if (sid) fail('Unable to verify this Stripe session. Check the account, amount and session ID.', 409)
   if (result?.rejected && !o.attempts) return release(c, o, 'failed')
   if (result?.session || o.attempts >= 3) return quarantine(c, o)
@@ -280,6 +294,7 @@ export const stripe: Record<string, Action> = {
       const p = z
         .strictObject({
           requestId: z.uuid(),
+          gatewayRevision: z.uuid(),
           itemId: z.uuid(),
           revision: z.int().positive(),
           contactId: z.uuid(),
@@ -296,6 +311,8 @@ export const stripe: Record<string, Action> = {
       if (person.suppressed) fail('This contact is suppressed.', 409)
       const m = await merchant(c)
       if (!m) fail('Set up Stripe for this workspace.', 409)
+      if (m.revision !== p.gatewayRevision)
+        fail('Stripe settings changed. Review the payment mode again.', 409)
       if (
         (
           await c.q(
@@ -330,11 +347,13 @@ export const stripe: Record<string, Action> = {
     run: async (c, b) => {
       const [row] = await c.q(
         `select checkout from sales_orders o join contacts p on p.workspace_id=o.workspace_id and p.id=o.contact_id
-        join sales_gateways g on g.workspace_id=o.workspace_id and g.live=o.live
+        join sales_gateways g on g.workspace_id=o.workspace_id and g.live=o.live and g.revision=o.gateway_revision
         where o.id=$1 and o.status='open' and not p.suppressed`,
         [z.uuid().parse(b.id)]
       )
-      const url = row && checkoutURL(unseal(row.checkout))
+      const sealed = row && unseal(row.checkout)
+      const link = sealed?.startsWith('{') && JSON.parse(sealed)
+      const url = link?.expiry > Date.now() && checkoutURL(link.url)
       if (!url || c.demo || preview) fail('This checkout is no longer available.', 409)
       return { url }
     },

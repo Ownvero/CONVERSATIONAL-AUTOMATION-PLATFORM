@@ -51,7 +51,7 @@ type SalesData = {
   orders: Order[]
   moreOrders: boolean
   totals: { currency: string; minor: string; orders: number }[]
-  gateway: { live: boolean } | null
+  gateway: { revision: string; live: boolean } | null
 }
 type Panel =
   | { kind: 'create'; service: boolean }
@@ -97,6 +97,7 @@ function SalesDialog({
   const order = 'order' in panel ? panel.order : undefined
   const [service, setService] = useState(kind === 'create' ? panel.service : item?.kind === 'service')
   const [requestId] = useState(() => crypto.randomUUID())
+  const [reviewedGateway] = useState(data.gateway)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const link = useData<{ url: string }>(kind === 'link' ? 'sales/link' : '', { id: order?.id }, false)
@@ -161,6 +162,7 @@ function SalesDialog({
           break
         case 'order':
           await api('sales/order', {
+            gatewayRevision: reviewedGateway?.revision,
             itemId: panel.item.id,
             revision: panel.item.revision,
             contactId: value('contactId'),
@@ -344,8 +346,8 @@ function SalesDialog({
         )}
         {kind === 'order' && (
           <p className="muted">
-            {data.gateway?.live
-              ? 'One unit will be reserved at this price.'
+            {reviewedGateway?.live
+              ? 'Live mode reserves a unit at this price and creates a real payment link.'
               : 'Test mode leaves inventory and revenue unchanged.'}{' '}
             Share the payment link from Orders only with permission.
           </p>
