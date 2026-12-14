@@ -131,10 +131,11 @@ export function ProvidersDialog({ data, ...dialog }: Library) {
       {
         enabled,
         monthlyLimit: Number(budget),
-        providers: routes.map(({ provider, model, compact, key }) => ({
+        providers: routes.map(({ provider, model, compact, embedding, key }) => ({
           provider,
           model,
           compact,
+          embedding,
           key: key || undefined,
         })),
       },
@@ -201,6 +202,7 @@ export function ProvidersDialog({ data, ...dialog }: Library) {
                         provider: e.target.value as Route['provider'],
                         model: '',
                         compact: '',
+                        embedding: '',
                         key: '',
                       })
                     }
@@ -253,6 +255,21 @@ export function ProvidersDialog({ data, ...dialog }: Library) {
                   />
                 </label>
               </div>
+              {r.provider === 'local' && (
+                <label className="field">
+                  Embedding model ID
+                  <input
+                    maxLength={150}
+                    value={r.embedding || ''}
+                    onChange={(e) => change(i, { embedding: e.target.value })}
+                    placeholder="Leave blank to disable semantic search"
+                  />
+                  <small className="muted">
+                    Enables manual indexing and searches from Knowledge. Uses the same local provider and
+                    workspace budget. Supports 8 to 1,024 dimensions.
+                  </small>
+                </label>
+              )}
               <small className="muted">
                 {r.provider === 'local' ? 'Uses the server’s configured chat endpoint. ' : ''}A compact model
                 handles classification, extraction, sentiment, intent and lead qualification.
@@ -321,7 +338,9 @@ export function UsageDialog({ data, close }: { data: Overview; close: () => void
                     <td>
                       {r.task === 'generate'
                         ? 'Generate draft'
-                        : taskLabels[r.task as keyof typeof taskLabels]}
+                        : r.task === 'embed'
+                          ? 'Semantic search'
+                          : taskLabels[r.task as keyof typeof taskLabels]}
                     </td>
                     <td>{r.requests.toLocaleString()}</td>
                     <td>{r.failures.toLocaleString()}</td>

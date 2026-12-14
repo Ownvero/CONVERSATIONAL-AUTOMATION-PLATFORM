@@ -1,12 +1,12 @@
 import type { Agent, Provider, Task } from '../shared/ai'
 import type { Ctx } from './core'
-import { tenant, unseal } from './core'
+import { fail, hash, tenant, unseal } from './core'
 import { safeFetch } from './safe'
 
-export type Route = { provider: Provider; model: string; compact: string; secret: string }
+export type Route = { provider: Provider; model: string; compact: string; secret: string; embedding?: string }
 type Request = { url: string; headers: Record<string, string>; body: string; local: boolean }
 type Transport = (request: Request) => Promise<{ status: number; body: string }>
-type Operation = Task | 'generate'
+type Operation = Task | 'generate' | 'embed'
 
 export const monthStart = "date_trunc('month', now() at time zone 'UTC') at time zone 'UTC'"
 const compactTasks = new Set(['classify', 'qualify', 'sentiment', 'intent', 'extract'])
@@ -177,7 +177,8 @@ async function reserve(
           p.provider === route.provider &&
           p.secret === route.secret &&
           p.model === route.model &&
-          p.compact === route.compact
+          p.compact === route.compact &&
+          p.embedding === route.embedding
       )
     )
       return null
@@ -220,7 +221,7 @@ async function reserve(
 type Outcome = { provider: Provider; text: string } | null
 export async function complete(
   c: Ctx,
-  task: Operation,
+  task: Exclude<Operation, 'embed'>,
   system: string,
   user: string,
   transport: Transport = request,
@@ -262,13 +263,7 @@ export async function complete(
       // Never log credentials, model data or provider errors.
     }
     try {
-      await tenant(c.wid, (x) =>
-        x.q(
-          `update ai_usage set status=$3,tokens=$4
-        where workspace_id=$1 and id=$2 and status='reserved'`,
-          [x.wid, attempt, status, tokens]
-        )
-      )
+      await settle(c.wid, attempt, status, tokens)
     } catch {
       return null
     }
@@ -276,4 +271,86 @@ export async function complete(
     if (text) return { provider: route.provider, text }
   }
   return null
+}
+
+function settle(wid: string, attempt: string, status: string, tokens: number) {
+  return tenant(wid, (x) =>
+    x.q(
+      `update ai_usage set status=$3,tokens=$4
+     where workspace_id=$1 and id=$2 and status='reserved'`,
+      [x.wid, attempt, status, tokens]
+    )
+  )
+}
+
+// Never accept a destination from a workspace, source or model. Only the
+// companion endpoint of the operator-configured local chat URL is supported.
+export function embeddingEndpoint() {
+  const chat = localEndpoint()
+  return chat.endsWith('/chat/completions') ? chat.slice(0, -'/chat/completions'.length) + '/embeddings' : ''
+}
+export function embeddingKey(routes: Route[]) {
+  const model = routes.find((r) => r.provider === 'local')?.embedding
+  const url = embeddingEndpoint()
+  return model && url ? hash(JSON.stringify([url, model])) : null
+}
+
+function normalizeVectors(result: unknown, count: number) {
+  if (!Array.isArray(result) || result.length !== count) throw Error()
+  const vectors: number[][] = []
+  for (const row of result) {
+    const { index, embedding } = row
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= count ||
+      vectors[index] ||
+      !Array.isArray(embedding) ||
+      embedding.length < 8 ||
+      embedding.length > 1024 ||
+      !embedding.every(Number.isFinite)
+    )
+      throw Error()
+    const magnitude = Math.hypot(...embedding)
+    if (!Number.isFinite(magnitude) || magnitude === 0) throw Error()
+    vectors[index] = embedding.map((value) => value / magnitude)
+  }
+  if (vectors.some((row) => row.length !== vectors[0].length)) throw Error()
+  return vectors
+}
+
+export async function embed(c: Ctx, route: Route, input: string[]) {
+  const url = embeddingEndpoint()
+  const model = route.embedding
+  if (c.demo || !url || !model || route.provider !== 'local' || !input.length || input.length > 8)
+    fail('Local embeddings are unavailable.')
+  const body = JSON.stringify({ model, input })
+  const estimate = Buffer.byteLength(body) + 256
+  const attempt = await reserve(c.wid, route, 'embed', model, estimate)
+  if (!attempt) fail('Check your model settings and remaining token budget.')
+  let status = 'failed'
+  let tokens = estimate
+  let vectors: number[][] | undefined
+  try {
+    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    if (route.secret) headers.authorization = 'Bearer ' + unseal(route.secret)
+    const response = await request({ url, headers, body, local: true })
+    if (response.status === 200) {
+      const parsed = JSON.parse(response.body)
+      vectors = normalizeVectors(parsed.data, input.length)
+      const used = parsed.usage?.total_tokens
+      if (Number.isSafeInteger(used) && used > 0 && used < 1_000_000_000) {
+        tokens = used
+        status = 'ok'
+      } else status = 'estimated'
+    } else if ([400, 401, 403, 404, 429].includes(response.status)) {
+      status = 'rejected'
+      tokens = 0
+    }
+  } catch {
+    // Fail closed and retain the estimate for ambiguous or malformed results.
+  }
+  await settle(c.wid, attempt, status, tokens)
+  if (!vectors) fail('Embedding request failed. Check the local model and its output dimensions.', 502)
+  return vectors
 }
