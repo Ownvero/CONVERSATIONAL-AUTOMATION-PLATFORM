@@ -73,3 +73,7 @@ Status taxonomy: `VERIFIED` (local PostgreSQL 17 / unit / Chromium verified), `P
 3. Verify encrypted backup & recovery with `OWNVERO_BACKUP_KEY_FILE=/path/to/key bash deploy/backup.sh` followed by `OWNVERO_BACKUP_KEY_FILE=/path/to/key bash deploy/verify-backup.sh <backup-file>`.
 4. Enable MFA in **Settings → General → Two-factor authentication** for all administrator accounts.
 5. Complete external provider live gates E01–E05 (Meta Instagram/Messenger/WhatsApp, TikTok Business Messaging partner approval, Telegram/LINE/Viber/Resend/Twilio) using authorized staging accounts and consenting test recipients before considering promotion from `dev/v1-completion` to `main`.
+
+### Recovery and load checkpoint
+
+The new recovery migration expires outstanding reset links, scopes team resets to original membership records, and makes session revocation on member removal durable. Installation operators can reissue links through the recovery CLI. Five security/workspace PostgreSQL cases passed. The first signed fixture scale run processed 120/120 events at each size. At one million initial contacts and 600,000 messages, median inbox list time was 534.58 ms. Investigate unfiltered queue counts before signing off.
