@@ -224,7 +224,7 @@ export const actions: Record<string, Action> = {
            and (a.role='owner' or (a.role='admin' and t.role not in ('owner','admin')))
            and not exists (select from members x where x.user_id=t.user_id and x.workspace_id<>t.workspace_id)
          on conflict(user_id) where used_at is null do update set digest=excluded.digest,
-           issued_by=excluded.issued_by,expires_at=excluded.expires_at,
+           issued_by=excluded.issued_by,expires_at=excluded.expires_at,created_at=excluded.created_at,
            issuer_member=excluded.issuer_member,target_member=excluded.target_member`,
         [targetId, hash(token), c.uid, expiresAt, c.wid]
       )
@@ -491,6 +491,8 @@ export function authRoutes(app: FastifyInstance) {
              and ((r.issuer_member is null and r.issued_by is null) or exists (
                select from members a join members t using(workspace_id)
                where a.id=r.issuer_member and t.id=r.target_member and a.user_id=r.issued_by and t.user_id=r.user_id
+               and (a.role_changed_at is null or a.role_changed_at<=r.created_at)
+               and (t.role_changed_at is null or t.role_changed_at<=r.created_at)
                and (a.role='owner' or (a.role='admin' and t.role not in ('owner','admin')))
                and not exists (select from members x where x.user_id=t.user_id and x.workspace_id<>t.workspace_id)
              ))

@@ -236,3 +236,83 @@ test('review-download validates ticket, erasure and tenant-bound media ownership
       assert.deepEqual(state, { suppressed: true, consent: 'revoked' }, 'REVIEW_SUPPRESSION')
     })
   ))
+
+test('review-reset reappointment does not reinstate an earlier password reset', () =>
+  harness(async ({ wid, post }) =>
+    fixture(async (_, admin) =>
+      fixture(async (other, target) => {
+        await pool.query('delete from members where workspace_id=$1 and user_id=$2', [other, target])
+        await pool.query(
+          "insert into members(workspace_id,user_id,role) values ($1,$2,'admin'),($1,$3,'agent')",
+          [wid, admin, target]
+        )
+        const adminSession = await session(wid, admin)
+        const issue = async () => {
+          const result = await post('team/reset-password', { id: target }, adminSession)
+          assert.equal(result.statusCode, 200)
+          return result.json().url.split('#reset/')[1]
+        }
+        const redeem = (token: string) =>
+          post('auth/reset', { email: target + '@example.test', next: id() + id(), token })
+        const first = await issue()
+        assert.equal((await post('team/change', { id: admin, role: 'viewer' })).statusCode, 200)
+        assert.equal((await post('team/change', { id: admin, role: 'admin' })).statusCode, 200)
+        assert.equal((await redeem(first)).statusCode, 403, 'REVIEW_RESET')
+        assert.equal((await redeem(await issue())).statusCode, 200)
+      })
+    )
+  ))
+
+test('review-recovery concurrent rotations return a single active code set', () =>
+  harness(async ({ owner, post }) => {
+    const secret = generateTotpSecret()
+    await pool.query('update users set mfa_secret=$2,mfa_enabled=true where id=$1', [owner, seal(secret)])
+    const otp = { code: totpCode(secret) }
+    const results = await Promise.all([post('auth/mfa/recovery', otp), post('auth/mfa/recovery', otp)])
+    assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 409], 'REVIEW_RECOVERY')
+    const selected = results.find((r) => r.statusCode === 200).json().recoveryCodes
+    const digests = await pool.query(
+      'select digest from user_recovery_codes where user_id=$1 and used_at is null',
+      [owner]
+    )
+    assert.equal(digests.rows.length, 10)
+    assert.ok(
+      selected.every((code: string) => digests.rows.some((row) => row.digest === hash(code.replace('-', ''))))
+    )
+  }))
+
+test('review-isolation scoped export, stale workspace and staff-only API boundaries', () =>
+  harness(async ({ wid, owner, post }) =>
+    fixture(async (other, member) => {
+      const [local] = await tenant(wid, (c) => c.q("insert into contacts(name) values('Local') returning id"))
+      const [remote] = await tenant(other, (c) =>
+        c.q("insert into contacts(name) values('Foreign') returning id")
+      )
+      const headers = await session(wid, owner)
+      assert.equal((await post('contacts/detail', remote)).statusCode, 404)
+      assert.equal((await post('contacts/portable', remote)).statusCode, 404)
+      assert.equal(
+        (await post('contacts/detail', local, { ...headers, 'x-ownvero-workspace': other })).statusCode,
+        409,
+        'REVIEW_CONTEXT'
+      )
+      assert.equal(
+        (await post('contacts/export', {}, { ...headers, origin: 'https://example.invalid' })).statusCode,
+        403,
+        'REVIEW_ORIGIN'
+      )
+      const exported = await post('contacts/export')
+      assert.equal(exported.statusCode, 200)
+      assert.match(exported.json().csv, /Local/)
+      assert.doesNotMatch(exported.json().csv, /Foreign/)
+      await pool.query("insert into members(workspace_id,user_id,role) values($1,$2,'viewer')", [wid, member])
+      const viewer = await session(wid, member)
+      assert.equal((await post('contacts/export', {}, viewer)).statusCode, 403, 'REVIEW_EXPORT')
+      assert.equal((await post('contacts/portable', local, viewer)).statusCode, 403)
+      const key = await post('integrations/key', { name: 'Narrow', scopes: ['contacts/list'] })
+      assert.equal(
+        (await post('contacts/detail', local, { authorization: 'Bearer ' + key.json().key })).statusCode,
+        403
+      )
+    })
+  ))
