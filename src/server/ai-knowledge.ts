@@ -271,13 +271,35 @@ export async function indexSource(c: Ctx, id: string, title: string, body: strin
   )
 }
 
+type Lookup = { sources: Hit[]; conflict: boolean }
+
 export async function retrieve(c: Ctx, query: string, ids: string[] | null, strict = false): Promise<Hit[]> {
+  return (await lookupKnowledge(c, query, ids, strict)).sources
+}
+
+export async function lookupKnowledge(
+  c: Ctx,
+  query: string,
+  ids: string[] | null,
+  strict: boolean
+): Promise<Lookup> {
   const words = terms(query.slice(0, 2000)).slice(0, 24)
-  if (!words.length || ids?.length === 0) return []
+  if (!words.length || ids?.length === 0) return { sources: [], conflict: false }
   const vector = await vectorAvailable(c)
   const args: unknown[] = [c.wid, words, ids]
   if (vector) args.push(lexicalVector(words))
-  const hits = await c.q<Hit & { matches: number; kind: string }>(
+  // Check all approved FAQ siblings, including ones outside the four displayed
+  // results. UUID order and optional trigram scores cannot arbitrate policy.
+  const conflict = strict
+    ? `b.kind='faq' and exists (
+    select 1 from ai_sources other where other.workspace_id=$1 and other.kind='faq'
+      and other.id<>b.id and ($3::uuid[] is null or other.id=any($3::uuid[]))
+      and trim(regexp_replace(lower(other.title),'[[:space:][:punct:]]+',' ','g'))
+       = trim(regexp_replace(lower(b.title),'[[:space:][:punct:]]+',' ','g'))
+      and other.body<>b.excerpt
+  )`
+    : 'false'
+  const hits = await c.q<Hit & { matches: number; kind: string; conflict: boolean }>(
     `
     with scored as (
       select s.id, s.title, s.url, s.revision, s.kind, k.seq, k.body as excerpt,
@@ -288,10 +310,18 @@ export async function retrieve(c: Ctx, query: string, ids: string[] | null, stri
     ), best as (
       select distinct on (id) * from scored order by id, matches desc, similarity desc, seq
     )
-    select * from best order by matches desc, kind='faq' desc, similarity desc, id limit 4`,
+    select b.*, ${conflict} as conflict from (
+      select * from best order by matches desc, kind='faq' desc, similarity desc, id limit 4
+    ) b order by matches desc, kind='faq' desc, similarity desc, id`,
     args
   )
-  return hits
-    .filter((row) => !strict || row.matches >= Math.max(1, Math.ceil(words.length * 0.5)))
-    .map(({ id, title, url, revision, excerpt }) => ({ id, title, url, revision, excerpt }))
+  const accepted = hits.filter((row) => !strict || row.matches >= Math.max(1, Math.ceil(words.length * 0.5)))
+  if (strict && accepted[0]?.conflict) return { sources: [], conflict: true }
+  return {
+    // An unrelated, lower-ranking FAQ conflict must not enter a model prompt.
+    sources: accepted
+      .filter((row) => !row.conflict)
+      .map(({ id, title, url, revision, excerpt }) => ({ id, title, url, revision, excerpt })),
+    conflict: false,
+  }
 }

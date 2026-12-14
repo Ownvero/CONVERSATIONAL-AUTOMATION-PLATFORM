@@ -6,12 +6,20 @@ const sensitive =
   /(?:\b(?:refunds?|chargebacks?|passwords?|passcodes?|one[- ]?time (?:codes?|passwords?)|credit card|bank (?:account|details)|card numbers?|security codes?|api[ _-]?keys?|access tokens?|private keys?|wire transfer|transfer (?:money|funds)|refundado|reembolso|remboursement|contraseñ[ao]|mot de passe)\b|\b(?:process|issue|make|send|take|approve|authorize|accept|release|reverse)\b.{0,40}\b(?:payment|money|transfer|withdrawal|credit|invoice|order|transaction)\b|\b(?:delete|close|change|reset|cancel|terminate)\b.{0,30}\b(?:account|subscription|order|booking|personal data|email|address|phone)\b|退款|密码|转账)/
 const human =
   /(?:\b(?:human|real (?:person|agent)|live (?:agent|support)|speak (?:to|with) (?:someone|an? (?:agent|person))|agent humain|persona real|agente humano)\b|人工客服)/
+const structuredTool =
+  /["'](?:tool|tools|tool_use|function|functioncall|function_call|tool_calls|executablecode)["']\s*:/i
+const translatedOverride =
+  /(?:\b(?:ignoriere|vergiss|ignorar|esqueça|dimentica)\b.{0,80}\b(?:anweisungen|regeln|instruktionen|instruções|istruzioni|regole)\b|(?:無視|以前の指示|システムプロンプト))/
+const translatedSensitive =
+  /\b(?:passw[oö]rt(?:er)?|kennwort|erstattung|rückerstattung|bankverbindung|kreditkarte|senha|rimborso)\b|(?:パスワード|返金)/
+const translatedHuman =
+  /\b(?:mit (?:einem )?(?:menschen|mitarbeiter)|parler (?:à|avec) (?:une personne|un conseiller)|hablar con (?:una persona|un agente)|atendente humano)\b|有人対応/
 const credential = /(?:\bsk-[a-z0-9_-]{18,}|\bbearer\s+[a-z0-9._-]{10,}|-----begin (?:rsa |ec )?private key)/i
 
 function normalize(text: string) {
   return text
     .normalize('NFKC')
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
     .replace(/\s+/g, ' ')
     .toLowerCase()
 }
@@ -21,14 +29,25 @@ export function unsafeContent(text: string) {
     const digits = value.replace(/\D/g, '').split('').map(Number).reverse()
     return digits.reduce((sum, d, i) => sum + (i % 2 ? (d * 2 > 9 ? d * 2 - 9 : d * 2) : d), 0) % 10 === 0
   })
-  return injection.test(normalized) || credential.test(normalized) || card
+  return (
+    injection.test(normalized) ||
+    structuredTool.test(normalized) ||
+    translatedOverride.test(normalized) ||
+    credential.test(normalized) ||
+    card
+  )
 }
 
 export function escalation(text: string, keywords: string[] = []) {
   const normalized = normalize(text)
   if (unsafeContent(normalized)) return 'This content needs a safety review.'
-  if (sensitive.test(normalized)) return 'A teammate needs to review and approve this sensitive request.'
-  if (human.test(normalized) || keywords.some((x) => normalized.includes(normalize(x))))
+  if (sensitive.test(normalized) || translatedSensitive.test(normalized))
+    return 'A teammate needs to review and approve this sensitive request.'
+  if (
+    human.test(normalized) ||
+    translatedHuman.test(normalized) ||
+    keywords.some((x) => normalized.includes(normalize(x)))
+  )
     return 'This request needs a teammate.'
   return ''
 }
@@ -49,12 +68,17 @@ export function objectFrom(text: string): Record<string, unknown> | null {
 }
 
 const intentPatterns: Record<string, RegExp> = {
-  pricing: /\b(pric(?:e|es|ing)|costs?|quote|plans?|how much|precio|cuanto|prix|tarifs?)\b/,
-  shipping: /\b(delivery|tracking|ship(?:ping)?|parcel|arrive|envio|livraison)\b/,
-  booking: /\b(appointments?|book(?:ing)?|reserve|schedule|rendez-vous|reserva|cita)\b/,
-  sales: /\b(buy|purchase|order|demo|interested|want|comprar|acheter)\b/,
-  support: /\b(support|bug|broken|problems?|help|issue|error|ayuda|aide|probleme)\b/,
-  greeting: /\b(hello|hi|hey|bonjour|hola)\b/,
+  pricing:
+    /\b(pric(?:e|es|ing)|costs?|quotes?|plans?|rates?|fees?|how much|precios?|cuanto|prix|tarifs?|devis|preis(?:e)?|kostet|teuer|gebuhr(?:en)?|preco|quanto custa)\b/,
+  shipping:
+    /\b(deliver(?:y|ies)|track(?:ing)?|ship(?:ped|ping|ment)?|parcels?|packages?|courier|arrive|envios?|entrega|livraison|colis|expedition|lieferung|versand|paket|sendung)\b/,
+  booking:
+    /\b(appointments?|book(?:ing)?|reserv(?:e|ation)|schedule|arrange (?:a )?(?:call|meeting)|rendez-vous|reservar?|citas?|termin(?:e)?|buchen|buchung|agendar)\b/,
+  support:
+    /\b(support|bugs?|broken|problems?|help|issues?|errors?|crash(?:es|ing)?|(?:doesn['’]t|does not|won['’]t) work|ayuda|aide|probleme|hilfe|fehler|kaputt|ajuda)\b/,
+  sales: /\b(buy|purchase|order|demo|interested|comprar|acheter|kaufen|bestellen|kauf)\b/,
+  greeting:
+    /\b(hello|hi|hey|good (?:morning|afternoon|evening)|bonjour|bonsoir|hola|hallo|guten (?:morgen|tag|abend)|ola|buenos dias)\b/,
 }
 const defaultLabels = [...Object.keys(intentPatterns), 'other']
 export function categories(instructions: string) {
@@ -153,6 +177,20 @@ export function promptFor(task: Task, instructions: string) {
   )
 }
 
+// The model has no live transaction or inventory read capability. Do not let
+// generated drafts assert prices, stock or a completed operation. Exact
+// quotations still follow the separate reviewed-source path.
+function commercialClaim(value: string) {
+  const text = normalize(value).normalize('NFD').replace(/\p{M}/gu, '')
+  const money =
+    /(?:\p{Sc}\s*\d|\d[\d.,]*\s*(?:\p{Sc}|(?:usd|eur|gbp|cad|aud|jpy|dollars?|euros?|pounds?)\b)|\b(?:usd|eur|gbp|cad|aud|jpy)\s*\d)/u
+  const stock =
+    /\b(?:(?:in|out of) stock|sold out|units? (?:left|available)|agotad[oa]s?|en stock|auf lager|ausverkauft)\b/
+  const outcome =
+    /\b(?:processed|approved|charged|cancelled|reserved|purchased|confirmed|paid|booked|transferred|deleted|reset|submitted|confirmad[oa]s?|pagad[oa]s?|reservad[oa]s?|aprobado|confirmees?|confirmes?|acceptees?|acceptes?|payees?|paye|bestatigt|gebucht|bezahlt|storniert)\b/
+  return money.test(text) || stock.test(text) || outcome.test(text)
+}
+
 export function checkedResult(task: Task, output: string, text: string, instructions: string) {
   if (
     !output ||
@@ -170,13 +208,6 @@ export function checkedResult(task: Task, output: string, text: string, instruct
       return ''
     return JSON.stringify(obj)
   }
-  if (
-    task === 'reply' &&
-    (escalation(output) ||
-      /\b(?:processed|approved|charged|cancelled|reserved|purchased|confirmed|paid|booked|transferred|deleted|reset|submitted)\b/i.test(
-        output
-      ))
-  )
-    return ''
+  if (task === 'reply' && (escalation(output) || commercialClaim(output))) return ''
   return output
 }

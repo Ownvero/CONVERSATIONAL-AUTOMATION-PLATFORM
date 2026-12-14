@@ -89,7 +89,10 @@ export function providerResult(provider: Provider, data: any) {
         data?.usage?.output_tokens +
         (data?.usage?.cache_creation_input_tokens || 0) +
         (data?.usage?.cache_read_input_tokens || 0)
-      stopped = Boolean(data?.stop_reason && !['end_turn', 'stop_sequence'].includes(data.stop_reason))
+      stopped = Boolean(
+        (data?.stop_reason && !['end_turn', 'stop_sequence'].includes(data.stop_reason)) ||
+        data?.content?.some((p: any) => !['text', 'thinking', 'redacted_thinking'].includes(p?.type))
+      )
       break
     case 'gemini': {
       const first = data?.candidates?.[0]
@@ -99,7 +102,11 @@ export function providerResult(provider: Provider, data: any) {
         .join('')
       tokens = data?.usageMetadata?.totalTokenCount
       stopped = Boolean(
-        data?.promptFeedback?.blockReason || (first?.finishReason && first.finishReason !== 'STOP')
+        data?.promptFeedback?.blockReason ||
+        (first?.finishReason && first.finishReason !== 'STOP') ||
+        first?.content?.parts?.some(
+          (p: any) => p?.functionCall || p?.functionResponse || p?.executableCode || p?.codeExecutionResult
+        )
       )
       break
     }
@@ -110,6 +117,7 @@ export function providerResult(provider: Provider, data: any) {
       stopped = Boolean(
         first?.message?.refusal ||
         first?.message?.tool_calls ||
+        first?.message?.function_call ||
         (first?.finish_reason && first.finish_reason !== 'stop')
       )
     }
