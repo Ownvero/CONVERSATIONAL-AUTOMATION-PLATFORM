@@ -55,6 +55,7 @@ export async function tikTokGrant(
     throw permanent('TikTok profile and video list access are required.')
   return {
     account: open_id,
+    grantedScopes: scopes.filter((scope) => scope === 'user.info.basic' || scope === 'video.list'),
     token: access_token,
     refreshToken: refresh_token,
     clientKey: key,
@@ -103,7 +104,7 @@ export async function tikTokVideos(k: Keys, cursor: number | undefined, request 
   return { videos: data.data.videos, next: data.data.has_more ? data.data.cursor : undefined }
 }
 
-import { checkTikTokMessagingEligibility } from '../shared/channel-registry'
+import { checkTikTokMessagingEligibility, resolveChannelState } from '../shared/channel-registry'
 
 export function tikTokMessagingEligibility(config: Record<string, any> = {}) {
   return checkTikTokMessagingEligibility({
@@ -119,7 +120,7 @@ export function tikTokMessagingEligibility(config: Record<string, any> = {}) {
 export function businessMessagingAllowed(row: any, keys: Keys): boolean {
   return !!(
     row?.channel === 'tiktok' &&
-    row.status === 'connected' &&
+    resolveChannelState(row) === 'connected' &&
     row.config?.generation &&
     !row.config?.oauth &&
     !row.config?.revoked &&

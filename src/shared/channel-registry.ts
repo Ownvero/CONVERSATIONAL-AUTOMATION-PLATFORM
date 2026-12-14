@@ -1,6 +1,6 @@
 import type { Provider } from './channels'
 
-export const REGISTRY_VERSION = '2026.12.v1'
+export const REGISTRY_VERSION = '2026.12.v2'
 
 export const channelLifecycleStates = [
   'disconnected',
@@ -136,7 +136,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     product: 'Messenger Platform & Facebook Pages API',
     apiVersion: 'Graph v23.0',
     docsUrl: 'https://developers.facebook.com/docs/messenger-platform/',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
       { id: 'comment', label: 'Page feed comments', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'message', label: 'Messenger messages & keywords', enabled: true, verification: 'FIXTURE-VERIFIED' },
@@ -190,7 +190,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     product: 'WhatsApp Business Cloud API',
     apiVersion: 'Graph v23.0',
     docsUrl: 'https://developers.facebook.com/docs/whatsapp/cloud-api/',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
       { id: 'message', label: 'Inbound messages, keywords & media', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'interactive', label: 'Interactive button & list replies', enabled: true, verification: 'FIXTURE-VERIFIED' },
@@ -225,7 +225,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     ],
     rateLimits: {
       defaultSpacingMs: 100,
-      notes: 'Per-phone-number pacing; respects Cloud API throughput tiers and 429 backoff.',
+      notes: 'Per-number pacing and HTTP 429 retry. Provider throughput tiers can be lower.',
     },
     operations: {
       auth: 'Meta System User Token (and optional Embedded Signup where configured)',
@@ -243,7 +243,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     product: 'TikTok Login Kit, Display API & gated Business Messaging API',
     apiVersion: 'API v2 / Business Messaging v1.3',
     docsUrl: 'https://developers.tiktok.com/doc/login-kit-web/',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
       { id: 'app_event', label: 'Signed developer authorization webhooks', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'video_attribution', label: 'Public video list & per-video lead links', enabled: true, verification: 'FIXTURE-VERIFIED' },
@@ -253,7 +253,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
         enabled: false,
         verification: 'FIXTURE-VERIFIED',
         entitlementRequired: 'TIKTOK_MESSAGING_APPROVED',
-        disabledReason: 'Disabled by default until TikTok Business Messaging partner approval, Business Account status, and eligible non-restricted region are verified.',
+        disabledReason: 'Requires a separately provisioned partner grant and verified eligible region. The partner contract has no live acceptance evidence.',
       },
     ],
     supportedMessageTypes: [
@@ -264,13 +264,13 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
         enabled: false,
         verification: 'FIXTURE-VERIFIED',
         entitlementRequired: 'TIKTOK_MESSAGING_APPROVED',
-        disabledReason: 'Requires approved TikTok Business Messaging contract, Business Account, and eligible region (unavailable in EEA/UK/CH/US).',
+        disabledReason: 'Requires a separate approved partner grant. Local policy excludes the EEA, UK, Switzerland and US.',
       },
     ],
     requiredScopes: ['user.info.basic', 'video.list'],
     regions: {
       eligible: 'Login Kit & Display API globally where TikTok operates; Business Messaging only in TikTok-approved regions',
-      restricted: ['EEA', 'UK', 'CH', 'US (Business Messaging API restricted)'],
+      restricted: ['EEA', 'UK', 'CH', 'US (installation restriction on business messaging)'],
       notes: 'Never simulates unsupported DM or comment access via scraping or browser automation.',
     },
     grants: ['TikTok Developer App Review for Login Kit & Display API; separate Business Messaging API partner grant'],
@@ -279,8 +279,8 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
       'Geographic eligibility and Business Account type are enforced before any Business Messaging send.',
     ],
     rateLimits: {
-      defaultSpacingMs: 300,
-      notes: 'Per-account pacing with 429 retry handling.',
+      defaultSpacingMs: 200,
+      notes: 'Local per-account pacing for gated text replies. Provider limits require partner verification.',
     },
     operations: {
       auth: 'TikTok Login Kit OAuth 2.0 (with refresh & revoke)',
@@ -296,9 +296,9 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     provider: 'telegram',
     name: 'Telegram',
     product: 'Telegram Bot API',
-    apiVersion: 'Bot API 8.x',
+    apiVersion: 'Bot API (unversioned HTTPS endpoints)',
     docsUrl: 'https://core.telegram.org/bots/api',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
       { id: 'message', label: 'Private bot messages, media & /start referrals', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'callback_query', label: 'Inline keyboard callbacks', enabled: true, verification: 'FIXTURE-VERIFIED' },
@@ -330,7 +330,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     product: 'LINE Messaging API',
     apiVersion: 'v2',
     docsUrl: 'https://developers.line.biz/en/reference/messaging-api/',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
       { id: 'message', label: 'Private messages & files', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'postback', label: 'Postback actions', enabled: true, verification: 'FIXTURE-VERIFIED' },
@@ -361,13 +361,13 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     product: 'Viber Bot REST API',
     apiVersion: 'REST v1',
     docsUrl: 'https://developers.viber.com/docs/api/rest-bot-api/',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
       { id: 'message', label: 'Subscriber messages & media links', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'unsubscribed', label: 'Unsubscribe revocation events', enabled: true, verification: 'FIXTURE-VERIFIED' },
     ],
     supportedMessageTypes: [
-      { id: 'text', label: 'Text (up to 7,000 chars, 30 KiB payload cap)', enabled: true, verification: 'FIXTURE-VERIFIED' },
+      { id: 'text', label: 'Text (up to 7,000 chars, 30,000-byte payload cap)', enabled: true, verification: 'FIXTURE-VERIFIED' },
     ],
     requiredScopes: ['Commercial Viber Bot token'],
     regions: { eligible: 'Global where Viber commercial bots are licensed', restricted: [], notes: 'Commercial bot required.' },
@@ -390,14 +390,14 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     product: 'Resend Transactional & Inbound Email',
     apiVersion: 'v1',
     docsUrl: 'https://resend.com/docs/dashboard/receiving/introduction',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
-      { id: 'message', label: 'Inbound email & attachments', enabled: true, verification: 'FIXTURE-VERIFIED' },
+      { id: 'message', label: 'Inbound email & first attachment', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'receipt', label: 'Delivered, bounced, complained, failed events', enabled: true, verification: 'FIXTURE-VERIFIED' },
     ],
     supportedMessageTypes: [
-      { id: 'text', label: 'Plain text email with RFC 8058 One-Click Unsubscribe', enabled: true, verification: 'FIXTURE-VERIFIED' },
-      { id: 'media', label: 'Attachment via signed expiring URL', enabled: true, verification: 'FIXTURE-VERIFIED' },
+      { id: 'text', label: 'Plain text with one-click unsubscribe headers for campaigns', enabled: true, verification: 'FIXTURE-VERIFIED' },
+      { id: 'media', label: 'Attachment from an HTTPS URL', enabled: true, verification: 'FIXTURE-VERIFIED' },
     ],
     requiredScopes: ['Verified sending domain', 'Inbound MX records', 'Full-access API key', 'Svix webhook secret'],
     regions: { eligible: 'Global', restricted: [], notes: 'Bounce & complaint webhooks automatically suppress contact.' },
@@ -420,20 +420,20 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     product: 'Twilio Programmable Messaging',
     apiVersion: '2010-04-01',
     docsUrl: 'https://www.twilio.com/docs/messaging',
-    lastReviewed: '2026-12-13',
+    lastReviewed: '2026-12-14',
     supportedTriggers: [
       { id: 'message', label: 'Inbound SMS, MMS & carrier opt-out', enabled: true, verification: 'FIXTURE-VERIFIED' },
       { id: 'receipt', label: 'Status callbacks (sent, delivered, failed, undelivered)', enabled: true, verification: 'FIXTURE-VERIFIED' },
     ],
     supportedMessageTypes: [
       { id: 'text', label: 'SMS (up to 1,600 chars)', enabled: true, verification: 'FIXTURE-VERIFIED' },
-      { id: 'media', label: 'MMS attachment URL', enabled: true, verification: 'FIXTURE-VERIFIED' },
+      { id: 'media', label: 'MMS attachment URL', enabled: true, verification: 'FIXTURE-VERIFIED', entitlementRequired: 'Twilio number has capabilities.mms' },
     ],
     requiredScopes: ['Twilio Account SID', 'Auth Token', 'SMS-capable E.164 sender number'],
     regions: {
       eligible: 'Countries supported by Twilio number registration',
       restricted: ['Regional A2P 10DLC / sender ID registration requirements apply'],
-      notes: 'Carrier STOP opt-outs suppress the contact immediately.',
+      notes: 'Processing an inbound STOP suppresses the contact.',
     },
     grants: ['Twilio regulatory bundle / A2P 10DLC where applicable'],
     restrictions: ['Explicit marketing consent required for campaigns; STOP footer appended automatically.'],
@@ -563,18 +563,18 @@ export function resolveChannelState(row: {
   const status = row.status || 'disconnected'
   if (status === 'disconnected') return 'disconnected'
   if (status === 'revoked' || row.config?.revoked === true) return 'revoked'
-  if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) return 'revoked'
+  const expiresAt = row.expires_at ?? row.config?.expiresAt
+  if (expiresAt != null) {
+    if (typeof expiresAt !== 'string' || !Number.isFinite(Date.parse(expiresAt))) return 'degraded'
+    if (Date.parse(expiresAt) <= Date.now()) return 'revoked'
+  }
   if (status === 'awaiting_approval' || row.config?.awaitingApproval === true) return 'awaiting_approval'
   if (status === 'configured') return 'configured'
   if (status === 'degraded' || status === 'error' || row.config?.degraded === true) return 'degraded'
-  if (status === 'connected') {
-    if (
-      ['instagram', 'messenger', 'whatsapp', 'telegram', 'viber'].includes(row.channel || '') &&
-      row.config?.configuredOnly === true
-    )
-      return 'configured'
-    return 'connected'
-  }
+  if (status === 'connected')
+    return row.config?.configuredOnly === true || row.config?.registrationUncertain === true
+      ? 'configured'
+      : 'connected'
   return 'disconnected'
 }
 
@@ -583,6 +583,20 @@ export const TIKTOK_MESSAGING_RESTRICTED_REGIONS = new Set([
   'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE', 'IS', 'LI', 'NO',
   'GB', 'UK', 'CH', 'US', 'EEA',
 ])
+
+// ISO 3166-1 alpha-2. Intl.DisplayNames also recognizes macroregions (EU),
+// pseudo-locales (XA) and retired country codes (FX) that bypass the denylist.
+const countryCodes = new Set(
+  `AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ
+BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM
+DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS
+GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN
+KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ
+MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM
+PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV
+SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI
+VN VU WF WS YE YT ZA ZM ZW`.split(/\s+/)
+)
 
 export function checkTikTokMessagingEligibility(opts: {
   appApproved: boolean
@@ -606,7 +620,7 @@ export function checkTikTokMessagingEligibility(opts: {
       reason: 'TikTok Business Messaging scope has not been granted on this connection.',
     }
   const region = (opts.region || '').trim().toUpperCase()
-  if (!/^[A-Z]{2}$/.test(region) || region === 'ZZ' || !new Intl.DisplayNames('en', { type: 'region', fallback: 'none' }).of(region))
+  if (!countryCodes.has(region) && region !== 'UK')
     return {
       eligible: false,
       reason: 'TikTok Business Messaging requires a verified eligible account region.',
@@ -614,7 +628,7 @@ export function checkTikTokMessagingEligibility(opts: {
   if (TIKTOK_MESSAGING_RESTRICTED_REGIONS.has(region))
     return {
       eligible: false,
-      reason: `TikTok Business Messaging API is unavailable in region ${region} under TikTok geographic restrictions.`,
+      reason: `TikTok Business Messaging is disabled for region ${region} by local policy.`,
     }
   return { eligible: true }
 }

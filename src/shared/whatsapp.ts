@@ -25,13 +25,13 @@ export function supportedTemplate(row: {
 }) {
   if (!row.body.trim() || !['UTILITY', 'MARKETING'].includes(row.category)) return false
   if (!row.variables)
-    return row.usable && !/[{}]/.test(row.body) && (!row.components?.length ||
-      (row.components.length === 1 && row.components[0]?.type === 'BODY'))
+    return (
+      row.usable &&
+      !/[{}]/.test(row.body) &&
+      (!row.components?.length || (row.components.length === 1 && row.components[0]?.type === 'BODY'))
+    )
   const { valid, count } = extractTemplateVariables(row.body)
   return (
-    valid &&
-    count === row.variables &&
-    row.components?.length === 1 &&
-    row.components[0]?.type === 'BODY'
+    valid && count === row.variables && row.components?.length === 1 && row.components[0]?.type === 'BODY'
   )
 }
