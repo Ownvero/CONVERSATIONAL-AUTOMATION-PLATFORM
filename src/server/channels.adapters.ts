@@ -87,6 +87,30 @@ export async function callProvider(
   }
   const { status, body } = response
   if (status === 429) throw retry('Provider rate limit reached')
+  if (sending && request.method === 'POST' && status === 409) {
+    if (request.url === line + '/message/push' && request.headers?.['X-Line-Retry-Key']) {
+      // LINE returns the original sentMessages on an accepted push retry.
+      // Missing confirmation is ambiguous. Never resend under a different key.
+      let receipt
+      try {
+        receipt = JSON.parse(body, preserveToken)
+      } catch {}
+      if (
+        z.uuid().safeParse(request.headers['X-Line-Retry-Key']).success &&
+        z.uuid().safeParse(response.headers['x-line-accepted-request-id']).success &&
+        Array.isArray(receipt?.sentMessages) &&
+        receipt.sentMessages.length === 1 &&
+        typeof receipt.sentMessages[0]?.id === 'string' &&
+        /^\d+$/.test(receipt.sentMessages[0].id)
+      ) return receipt
+      throw new Error('LINE retry outcome unknown. Check the original push request.')
+    }
+    if (request.url === resend + '/emails' && request.headers?.['Idempotency-Key']) {
+      // Concurrent or conflicting requests may already have sent mail. A
+      // subsequent render can change signed URLs, so never re-render and retry.
+      throw new Error('Email idempotency conflict. Check the original message in Resend.')
+    }
+  }
   if (status === 401 || status === 403)
     throw permanent('Provider access denied. Check the credentials and granted permissions.')
   if (status >= 400 && status < 500 && status !== 408)
@@ -106,7 +130,9 @@ export async function callProvider(
   } catch {
     throw sending ? new Error('Unrecognized delivery response') : retry('Invalid provider response')
   }
-  if (request.url.startsWith(viber + '/') && result.status !== 0) {
+  if (request.url.startsWith(viber + '/') && result?.status !== 0) {
+    if (!Number.isInteger(result?.status))
+      throw sending ? new Error('Unrecognized Viber delivery response') : retry('Invalid Viber response')
     if (result.status === 12) throw retry('Viber rate limit reached')
     throw permanent('Viber declined the request')
   }
@@ -116,6 +142,12 @@ export async function callProvider(
       !(request.url.startsWith('https://open.tiktokapis.com/v2/') && result.error.code === 'ok'))
   )
     throw permanent('Provider declined the request')
+  if (request.url.startsWith(telegram) && result?.ok !== true)
+    throw sending ? new Error('Unrecognized Telegram delivery response') : retry('Invalid Telegram response')
+  if (request.url.startsWith('https://business-api.tiktok.com/open_api/')) {
+    if (!Number.isInteger(result?.code)) throw new Error('Unrecognized TikTok Business response')
+    if (result.code !== 0) throw permanent('TikTok Business declined the request')
+  }
   return result
 }
 
@@ -460,23 +492,24 @@ export function deliveryId(channel: Provider, result: any) {
                 : channel === 'tiktok'
                   ? result?.data?.message_id
                   : result?.message_id
-  if (!value || !['string', 'number'].includes(typeof value))
+  if (
+    typeof value === 'number'
+      ? !Number.isSafeInteger(value) || value <= 0
+      : typeof value !== 'string' || !value || value.length > 1024 || /[\s\x00-\x1f]/.test(value)
+  )
     throw new Error('Provider did not return a delivery identifier')
   return String(value)
 }
 
 export function templateRow(item: any) {
   const components = Array.isArray(item?.components) ? item.components : []
-  const body = components.find((c: any) => c.type === 'BODY')?.text || ''
+  const text = components.find((c: any) => c?.type === 'BODY')?.text
+  const body = typeof text === 'string' ? text : ''
   const vars = extractTemplateVariables(body)
-  const usable =
-    !!body && components.length === 1 && !/[{}]/.test(body) && item.category !== 'AUTHENTICATION'
-  const parameterized =
-    !!body &&
-    vars.valid &&
-    vars.count > 0 &&
-    components.every((c: any) => ['HEADER', 'BODY', 'FOOTER', 'BUTTONS'].includes(c.type)) &&
-    ['MARKETING', 'UTILITY', 'AUTHENTICATION'].includes(item.category)
+  const supported =
+    !!body.trim() && components.length === 1 && vars.valid && ['MARKETING', 'UTILITY'].includes(item.category)
+  const usable = supported && vars.count === 0
+  const parameterized = supported && vars.count > 0
   return {
     name: item.name,
     language: item.language,

@@ -23,12 +23,14 @@ export function supportedTemplate(row: {
   body: string
   components?: { type: string }[]
 }) {
-  if (!row.variables) return row.usable
+  if (!row.body.trim() || !['UTILITY', 'MARKETING'].includes(row.category)) return false
+  if (!row.variables)
+    return row.usable && !/[{}]/.test(row.body) && (!row.components?.length ||
+      (row.components.length === 1 && row.components[0]?.type === 'BODY'))
   const { valid, count } = extractTemplateVariables(row.body)
   return (
     valid &&
     count === row.variables &&
-    ['UTILITY', 'MARKETING'].includes(row.category) &&
     row.components?.length === 1 &&
     row.components[0]?.type === 'BODY'
   )
