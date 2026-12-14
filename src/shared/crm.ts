@@ -191,6 +191,12 @@ export function formatMessage(message: string, contact: { name: string; fields: 
 }
 
 export function parseCsv(csv: string, mapping?: Record<string, string>) {
+  return parseCsvRows(csv, mapping).map((row) => row.profile)
+}
+
+// Default names and stages are for new records only. A partial import
+// must preserve existing values when those columns are absent or blank.
+export function parseCsvRows(csv: string, mapping?: Record<string, string>) {
   const result = Papa.parse<Record<string, string>>(csv, {
     header: true,
     skipEmptyLines: 'greedy',
@@ -309,7 +315,11 @@ export function parseCsv(csv: string, mapping?: Record<string, string>) {
           ' · ' +
           parsed.error.issues[0].message
       )
-    return parsed.data
+    return {
+      profile: parsed.data,
+      hasStage: Boolean(r.stage?.trim()),
+      hasName: Boolean(r.name?.trim() || r.first_name?.trim() || r.last_name?.trim()),
+    }
   })
 }
 

@@ -432,3 +432,72 @@ test('an uncertain agreement can only be linked by reading a provider envelope b
       await assert.rejects(reconcile(c, row.id, wrong, id()))
     })
   ))
+
+test('merging contacts cancels queued work while preserving evidence and uncertain requests for review', async () =>
+  fixture(async (wid, uid) =>
+    tenant(wid, async (c) => {
+      c.uid = uid
+      const { contacts } = await import('../src/server/crm-contacts')
+      const i = await add(c, 'pactora'),
+        p = await person(c),
+        keep = await person(c)
+      const r = await queue(c, draft(i.id, p))
+      const pending = await queue(c, draft(i.id, keep))
+      await deliverEvent(c, { handoffId: r.id }, async () => response({}, 503))
+      const merge = {
+        id: keep.id,
+        from: p.id,
+        confirm: 'A Tester',
+        fromUpdatedAt: p.updated_at.toISOString(),
+        updatedAt: keep.updated_at.toISOString(),
+      }
+      await assert.rejects(
+        contacts['contacts/merge'].run(c, { ...merge, fromUpdatedAt: '2020-01-01T00:00:00.000Z' })
+      )
+      await contacts['contacts/merge'].run(c, merge)
+      const rows = await c.q(
+        'select id,status,contact_id,ciphertext from integration_handoffs order by status'
+      )
+      assert.deepEqual(rows, [
+        { id: pending.id, status: 'cancelled', contact_id: keep.id, ciphertext: '' },
+        { id: r.id, status: 'uncertain', contact_id: keep.id, ciphertext: '' },
+      ])
+      await c.q("update contacts set updated_at=now()-interval '45 days'")
+      await c.q("update crm_activity set created_at=now()-interval '45 days'")
+      assert.deepEqual((await contacts['contacts/retention'].run(c, { days: 30 })).ids, [])
+    })
+  ))
+
+test('CSV updates refuse conflicting identities and preserve qualified stages on partial imports', async () =>
+  fixture(async (wid, uid) =>
+    tenant(wid, async (c) => {
+      c.uid = uid
+      const { contacts } = await import('../src/server/crm-contacts')
+      const p = await person(c)
+      await c.q("update contacts set stage='Qualified' where id=$1", [p.id])
+      await c.q("insert into contacts(name,phone) values('Other','+44123456789')")
+      const input = { dedupe: 'update', confirm: true }
+      const crossed = await contacts['contacts/import'].run(c, {
+        ...input,
+        csv: 'name,email,phone\nCrossed,person@example.org,+44123456789',
+      })
+      assert.equal(crossed.updated, 0)
+      assert.equal(crossed.ambiguous, 1)
+      const csv = 'name,email\nCurrent,person@example.org'
+      const { previewHash } = await contacts['contacts/import'].run(c, { dedupe: 'update', csv })
+      await c.q('update contacts set updated_at=clock_timestamp() where id=$1', [p.id])
+      await assert.rejects(contacts['contacts/import'].run(c, { ...input, csv, previewHash }), /changed/)
+      const result = await contacts['contacts/import'].run(c, { ...input, csv })
+      assert.equal(result.updated, 1)
+      assert.deepEqual(await c.q('select stage,name from contacts where id=$1', [p.id]), [
+        { name: 'Current', stage: 'Qualified' },
+      ])
+      await person(c)
+      const duplicate = await contacts['contacts/import'].run(c, {
+        ...input,
+        csv: 'name,email\nDuplicate,person@example.org',
+      })
+      assert.equal(duplicate.updated, 0)
+      assert.equal(duplicate.ambiguous, 1)
+    })
+  ))
