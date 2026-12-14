@@ -545,6 +545,12 @@ async function send(c: Ctx, b: any) {
         commentId: comment.meta.commentId,
         commentAt: comment.meta.commentAt,
         live: comment.meta.live,
+        ...(v.unified && {
+          liveEntitled: comment.meta.liveEntitled,
+          mediaId: comment.meta.mediaId,
+          accountGeneration: comment.meta.accountGeneration,
+          testUsername: comment.meta.testUsername,
+        }),
       })
     }
     if (p.templateId) {

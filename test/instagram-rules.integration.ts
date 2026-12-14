@@ -22,7 +22,11 @@ async function workspace(t: TestContext, wid: string, uid: string) {
     business,
     scopes,
     unreachable: false,
+    assigned: true,
+    grantsAvailable: true,
+    renewalBusiness: business,
     evidence: {},
+    recipientOverride: '' as string,
     sendStatus: 200,
   }
   const app = await buildAPI({ realtime: false })
@@ -44,7 +48,10 @@ async function workspace(t: TestContext, wid: string, uid: string) {
           headers: {},
           body: JSON.stringify({ error: { message: 'Provider error' } }),
         }
-      return json({ message_id: 'sent' + sends.length })
+      return json({
+        message_id: 'sent' + sends.length,
+        recipient_id: state.recipientOverride || body.recipient.id || '551',
+      })
     }
     if (path === '/' + account + '/live_media') return json({ data: [{ id: '44', live_status: state.live }] })
     if (path === '/' + account + '/subscribed_apps' || path === '/' + account + '/messenger_profile')
@@ -54,9 +61,15 @@ async function workspace(t: TestContext, wid: string, uid: string) {
       return json({ access_token: state.token, expires_in: 3600 })
     }
     if (path === '/syntheticMid123') return json(state.evidence)
-    if (path === '/me') return json({ client_business_id: state.business })
+    if (path === '/me/assigned_instagram_accounts')
+      return json({ data: state.assigned ? [{ id: account, username: 'fixture' }] : [] })
+    if (path === '/me')
+      return json({
+        client_business_id:
+          opts.headers.Authorization === 'Bearer ' + state.token ? state.renewalBusiness : state.business,
+      })
     if (path === '/' + account) return json({ id: account, username: 'fixture' })
-    if (path === '/me/permissions')
+    if (path === '/me/permissions' && state.grantsAvailable)
       return json({ data: state.scopes.map((permission) => ({ permission, status: 'granted' })) })
     throw Error('Unexpected Graph request')
   })
@@ -326,7 +339,7 @@ test('Account subscriptions, starters, rich sends and verified token rotation ar
 test('Ambiguous issuance or a changed portfolio preserves the sealed token and prevents repeated renewal', async (t) =>
   fixture(async (wid, uid) => {
     const { state, run, sql, calls } = await workspace(t, wid, uid)
-    state.business = '999999'
+    state.renewalBusiness = '999999'
     const result = await run('channels/refresh')
     assert.equal(result.ok, false)
     await assert.rejects(run('channels/refresh'), /Review the last token/)
@@ -538,4 +551,87 @@ test('Creator journey from a signed reel comment through private reply and quali
     assert.equal(cancelled.appointments[0].cancelled, true)
     assert.equal(cancelled.conversions.length, 0)
     assert.equal(sends.length, 2)
+  }))
+
+test('A previously granted business scope cannot issue a new token when permissions become unreadable', async (t) =>
+  fixture(async (wid, uid) => {
+    const { state, run, calls, sql } = await workspace(t, wid, uid)
+    state.grantsAvailable = false
+    assert.equal((await run('channels/refresh')).ok, false)
+    assert.equal((await run('instagram/summary')).grantedScopes, null)
+    state.grantsAvailable = true
+    assert.equal((await run('channels/check')).ok, true)
+    assert.deepEqual((await run('instagram/summary')).grantedScopes, scopes)
+    state.grantsAvailable = false
+    assert.equal((await run('channels/check')).ok, true)
+    assert.equal((await run('instagram/summary')).grantedScopes, null)
+    await assert.rejects(run('channels/refresh'), /business_management/)
+    assert(!calls.some((c) => c.path.endsWith('/system_user_access_tokens')))
+    assert.equal(JSON.parse(unseal((await sql('select secret from connections'))[0].secret)).token, token)
+  }))
+
+test('Removed account assignment revokes the saved grant and blocks a queued comment before any write', async (t) =>
+  fixture(async (wid, uid) => {
+    const { state, run, calls, sql, comment, rule, drain, sends } = await workspace(t, wid, uid)
+    await rule('comment', 'Guide')
+    await comment('419')
+    assert(await tick(wid))
+    state.assigned = false
+    assert.equal((await run('channels/refresh')).ok, false)
+    await drain()
+    assert.equal(sends.length, 0)
+    assert(!calls.some((c) => c.method === 'POST'))
+    const [row] = await sql('select * from connections')
+    assert.equal(row.secret, '')
+    assert.equal(row.status, 'revoked')
+    assert(!row.config.grantedScopes)
+    assert.equal((await run('instagram/summary')).rules[0].enabled_at, null)
+  }))
+
+test('A paused or restricted pilot cannot leak queued replies when the audience expands', async (t) =>
+  fixture(async (wid, uid) => {
+    const { rule, comment, drain, sends } = await workspace(t, wid, uid)
+    await rule('comment', 'Pilot')
+    process.env.INSTAGRAM_TEST_USERNAME = 'guest'
+    await comment('701')
+    assert(await tick(wid))
+    await comment('702')
+    process.env.INSTAGRAM_TEST_USERNAME = ''
+    process.env.INSTAGRAM_LIVE_SENDS = 'false'
+    await comment('703')
+    process.env.INSTAGRAM_LIVE_SENDS = 'true'
+    await drain()
+    assert.equal(sends.length, 0)
+    await comment('704')
+    await drain()
+    assert.deepEqual(
+      sends.map((s) => s.recipient.comment_id),
+      ['704']
+    )
+  }))
+
+test('Live subscription removal blocks a pending reply even when the operator entitlement remains set', async (t) =>
+  fixture(async (wid, uid) => {
+    const { rule, comment, sql, drain, sends } = await workspace(t, wid, uid)
+    await rule('live_comment', 'Live')
+    await comment('744', 'GUIDE', true)
+    assert(await tick(wid))
+    await sql(`update connections set config=config||'{"subscribedFields":["comments","messages"]}'::jsonb`)
+    await drain()
+    assert.equal(sends.length, 0)
+    assert.equal((await sql("select status from messages where direction='out'"))[0].status, 'blocked')
+  }))
+
+test('An unexpected provider recipient cannot confirm a private send or post a public acknowledgement', async (t) =>
+  fixture(async (wid, uid) => {
+    const { rule, comment, state, sql, drain, sends, calls } = await workspace(t, wid, uid)
+    state.recipientOverride = '993'
+    await rule('comment', 'Guide', { publicReply: 'Check requests' })
+    await comment('562')
+    await drain()
+    await comment('562')
+    await drain()
+    assert.equal(sends.length, 1)
+    assert.equal(calls.length, 1)
+    assert.equal((await sql("select status from messages where direction='out'"))[0].status, 'uncertain')
   }))
