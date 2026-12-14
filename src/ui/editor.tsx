@@ -36,6 +36,7 @@ import { entry, type Draft, type Flow } from './editor-state'
 import { Studio } from './editor-canvas'
 import { Runs } from './editor-debug'
 import { GuidedAutomationModal } from './guided-automation'
+import { DraftSummary, Review } from './editor-review'
 import './editor.css'
 
 type Method = 'new' | 'quick' | 'generate' | 'guided'
@@ -53,6 +54,7 @@ function Creator({ initial, close }: { initial: Method; close: () => void }) {
   const [keyword, setKeyword] = useState('')
   const [reply, setReply] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [proposal, setProposal] = useState<Draft & { provider: string }>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   async function create() {
@@ -65,7 +67,13 @@ function Creator({ initial, close }: { initial: Method; close: () => void }) {
         const issues = validateGraph(draft.draft)
         if (issues.length) throw new Error(issues[0].message)
       }
-      if (mode === 'generate') draft = await api('ai/generate', { prompt: prompt.trim() })
+      if (mode === 'generate') {
+        if (!proposal) {
+          setProposal(await api('ai/generate', { prompt: prompt.trim() }))
+          return
+        }
+        draft = proposal
+      }
       const flow = await api<Flow>('flows/save', { name: draft.name, draft: draft.draft })
       toast.success(
         draft.provider
@@ -103,6 +111,7 @@ function Creator({ initial, close }: { initial: Method; close: () => void }) {
               disabled={loading}
               onClick={() => {
                 setMode(id)
+                setProposal(undefined)
                 setError('')
               }}
             >
@@ -111,7 +120,17 @@ function Creator({ initial, close }: { initial: Method; close: () => void }) {
             </button>
           ))}
         </div>
-        {mode === 'generate' ? (
+        {proposal ? (
+          <>
+            <strong>{proposal.name}</strong>
+            <small className="muted">
+              Generated with {proposal.provider}. Check the audience and every message before saving. You can
+              edit this draft on the canvas.
+            </small>
+            <DraftSummary graph={proposal.draft} />
+            <Review draft={proposal.draft} />
+          </>
+        ) : mode === 'generate' ? (
           <>
             <label className="field">
               What should happen?
@@ -186,11 +205,21 @@ function Creator({ initial, close }: { initial: Method; close: () => void }) {
         )}
         {error && <ErrorBox error={error} />}
         <div className="ed-end row">
-          <Button variant="ghost" disabled={loading} onClick={close}>
-            Cancel
+          <Button
+            variant="ghost"
+            disabled={loading}
+            onClick={() => (proposal ? setProposal(undefined) : close())}
+          >
+            {proposal ? 'Edit instructions' : 'Cancel'}
           </Button>
           <Button type="submit" disabled={loading}>
-            {loading ? 'Creating…' : mode === 'generate' ? 'Generate draft' : 'Create draft'}
+            {loading
+              ? 'Creating…'
+              : proposal
+                ? 'Save as draft'
+                : mode === 'generate'
+                  ? 'Generate draft'
+                  : 'Create draft'}
             <ArrowRight size={16} />
           </Button>
         </div>
@@ -442,9 +471,24 @@ export function Automations() {
   return <Library key={workspace.id} modal={modal} />
 }
 
+const sectors = ['All', 'Creators', 'Ecommerce', 'Agencies', 'Services']
+
 export function Templates() {
-  const { go, user } = useApp()
-  const [category, setCategory] = useState('All')
+  const { go, user, selectedId } = useApp()
+  const category = sectors.includes(selectedId) ? selectedId : 'All'
+  const [search, setSearch] = useState('')
+  const [channel, setChannel] = useState('')
+  const filtered = templates.filter((t) => {
+    const trigger = entry(t.graph)?.data
+    return (
+      (category === 'All' || t.category === category) &&
+      (!channel || channel === trigger?.channel) &&
+      [t.name, t.description, trigger?.keyword, trigger?.event]
+        .join(' ')
+        .toLowerCase()
+        .includes(search.trim().toLowerCase())
+    )
+  })
   const [selected, setSelected] = useState<AutomationTemplate>()
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
@@ -475,47 +519,89 @@ export function Templates() {
       }
     >
       <div className="ed-categories">
-        {['All', 'Creators', 'Ecommerce', 'Agencies', 'Services'].map((c) => (
-          <button key={c} aria-pressed={category === c} onClick={() => setCategory(c)}>
+        {sectors.map((c) => (
+          <button
+            key={c}
+            aria-pressed={category === c}
+            onClick={() => go('templates', c === 'All' ? undefined : c)}
+          >
             {c}
           </button>
         ))}
       </div>
-      <div className="ed-templates">
-        {templates
-          .filter((t) => category === 'All' || t.category === category)
-          .map((t) => (
-            <button
-              className="card ed-template"
-              key={t.id}
+      <div className="ed-filters">
+        <label className="ed-search">
+          <Search size={16} />
+          <input
+            type="search"
+            aria-label="Search templates"
+            placeholder="Search by name, trigger or keyword"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </label>
+        <select aria-label="Template channel" value={channel} onChange={(e) => setChannel(e.target.value)}>
+          {Object.entries(channelNames).map(([k, v]) => (
+            <option key={k} value={k}>
+              {k ? v : 'All channels'}
+            </option>
+          ))}
+        </select>
+        <span className="muted" aria-live="polite">
+          {filtered.length} of {templates.length} templates
+        </span>
+      </div>
+      {!filtered.length && (
+        <Empty
+          title="No matching templates"
+          description="Try another channel or search term."
+          action={
+            <Button
+              variant="outline"
               onClick={() => {
-                setSelected(t)
-                setError('')
+                setSearch('')
+                setChannel('')
+                go('templates')
               }}
             >
-              <span className="ed-illustration" data-sector={t.category}>
-                {t.graph.nodes.slice(0, 4).map((n) => (
-                  <span key={n.id}>
-                    <BlockIcon kind={n.type} />
-                  </span>
-                ))}
-              </span>
-              <span className="ed-template-body">
-                <span className="ed-between row">
-                  <Channel id={entry(t.graph)?.data.channel} />
-                  <Badge>{t.category}</Badge>
+              Clear filters
+            </Button>
+          }
+        />
+      )}
+      <div className="ed-templates">
+        {filtered.map((t) => (
+          <button
+            className="card ed-template"
+            key={t.id}
+            onClick={() => {
+              setSelected(t)
+              setError('')
+            }}
+          >
+            <span className="ed-illustration" data-sector={t.category}>
+              {t.graph.nodes.slice(0, 4).map((n) => (
+                <span key={n.id}>
+                  <BlockIcon kind={n.type} />
                 </span>
-                <strong>{t.name}</strong>
-                <span className="muted">{t.description}</span>
-                <span className="ed-preview">
-                  {t.graph.nodes.length} steps{' '}
-                  <span>
-                    Preview <ArrowRight size={15} />
-                  </span>
+              ))}
+            </span>
+            <span className="ed-template-body">
+              <span className="ed-between row">
+                <Channel id={entry(t.graph)?.data.channel} />
+                <Badge>{t.category}</Badge>
+              </span>
+              <strong>{t.name}</strong>
+              <span className="muted">{t.description}</span>
+              <span className="ed-preview">
+                {t.graph.nodes.length} steps{' '}
+                <span>
+                  Preview <ArrowRight size={15} />
                 </span>
               </span>
-            </button>
-          ))}
+            </span>
+          </button>
+        ))}
       </div>
       {selected && (
         <Modal

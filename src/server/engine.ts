@@ -1,3 +1,4 @@
+import { studioActions } from './studio'
 import { z } from 'zod'
 import { graphSchema, matches, validateGraph, type Block, type Graph, type Data } from '../shared/graph'
 import { type Action, type Ctx, fail, hash, id } from './core'
@@ -234,7 +235,7 @@ async function save(c: Ctx, input: unknown) {
 
 // Validate the exact versions a new caller will run. Each child version has
 // already pinned its own descendants. Re-publishing a child changes no caller.
-async function bind(c: Ctx, f: Flow) {
+async function bind(c: Ctx, f: Pick<Flow,'id'|'draft'>) {
   const channel = triggerData(f.draft).channel || ''
   const rootEvent = triggerData(f.draft).event
   let budget = 500
@@ -605,6 +606,7 @@ async function changeRun(c: Ctx, input: unknown) {
 }
 
 export const actions: Record<string, Action> = {
+  ...studioActions(bind),
   'flows/list': {
     role: 'viewer',
     read: true,

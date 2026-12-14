@@ -1,3 +1,4 @@
+import { EditByText, Review } from './editor-review'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
@@ -35,11 +36,20 @@ import {
   Search,
   Trash2,
   Undo2,
+  WandSparkles,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge, Button, ChannelIcon, ErrorBox, Modal, useApp } from './kit'
-import { graphWarnings, kinds, ports, validateGraph, type Block, type Graph, type Kind } from '../shared/graph'
+import {
+  graphWarnings,
+  kinds,
+  ports,
+  validateGraph,
+  type Block,
+  type Graph,
+  type Kind,
+} from '../shared/graph'
 import { BlockIcon, canEdit, info, portName, Status, summary, title } from './editor-parts'
 import {
   addBlock,
@@ -68,7 +78,7 @@ type CanvasNode = Node<
   'block'
 >
 type Tool = 'inspect' | 'palette' | 'find' | 'issues' | 'simulate'
-type Dialog = 'versions' | 'runs' | 'publish' | 'shortcuts' | 'reload'
+type Dialog = 'edit' | 'versions' | 'runs' | 'publish' | 'shortcuts' | 'reload'
 const toolTitles: Record<Tool, string> = {
   inspect: 'Step settings',
   palette: 'Add a step',
@@ -698,6 +708,19 @@ export function Studio({ initial }: { initial: Flow }) {
                 Add step
               </Button>
             )}
+            {editable && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={conflict}
+                title="Describe changes"
+                aria-label="Describe changes"
+                onClick={() => setDialog('edit')}
+              >
+                <WandSparkles size={15} />
+                <span className="ed-edit-name">Describe changes</span>
+              </Button>
+            )}
             <div className="ed-tools">
               {editable && (
                 <>
@@ -899,7 +922,8 @@ export function Studio({ initial }: { initial: Flow }) {
                   {warnings.length > 0 && (
                     <div className="stack" style={{ marginTop: 8 }}>
                       <small className="muted">
-                        <strong>Warnings ({warnings.length})</strong> — non-blocking, review before publishing.
+                        <strong>Warnings ({warnings.length})</strong> — non-blocking, review before
+                        publishing.
                       </small>
                       {warnings.map((w, i) => {
                         const n = graph.nodes.find((n) => n.id === w.nodeId)
@@ -953,12 +977,28 @@ export function Studio({ initial }: { initial: Flow }) {
           </aside>
         )}
       </div>
+      {dialog === 'edit' && (
+        <EditByText
+          id={flow.id}
+          graph={graph}
+          close={() => setDialog(undefined)}
+          disabled={busy || conflict || !allowed}
+          apply={(draft) => {
+            if (history.current.draft !== graph) return
+            edit(() => draft)
+            clear()
+            setDialog(undefined)
+            fit()
+            toast.success('Draft updated. Use Undo to revert these changes.')
+          }}
+        />
+      )}
       {dialog === 'versions' && (
         <Versions
           flow={flow}
           close={() => setDialog(undefined)}
-          restore={(draft) => {
-            edit(() => draft)
+          restore={(draft, restoredName) => {
+            change({ draft, ...(restoredName ? { name: restoredName } : {}) })
             clear()
             fit()
             toast.success('Restored as a draft')
@@ -987,19 +1027,23 @@ export function Studio({ initial }: { initial: Flow }) {
               {flow.status === 'paused' && 'Publishing also resumes runs paused by this automation.'}
             </p>
             {error && <ErrorBox error={error} />}
-            <div className="ed-end row">
-              <Button variant="ghost" disabled={busy} onClick={() => setDialog(undefined)}>
-                Cancel
-              </Button>
-              <Button
-                disabled={busy || conflict}
-                onClick={async () => {
-                  if (await publish()) setDialog(undefined)
-                }}
-              >
-                {busy ? 'Publishing…' : 'Publish version'}
-              </Button>
-            </div>
+            <Review draft={graph} id={flow.id}>
+              {(ready) => (
+                <div className="ed-end row">
+                  <Button variant="ghost" disabled={busy} onClick={() => setDialog(undefined)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    disabled={!ready || busy || conflict}
+                    onClick={async () => {
+                      if (await publish()) setDialog(undefined)
+                    }}
+                  >
+                    {busy ? 'Publishing…' : 'Publish version'}
+                  </Button>
+                </div>
+              )}
+            </Review>
           </div>
         </Modal>
       )}
