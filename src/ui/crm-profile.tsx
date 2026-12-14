@@ -612,11 +612,17 @@ export function ProfileDialog({
                   <div>
                     {x.name}
                     <small className="crm-sub">
+                      {x.evidence === 'calendar'
+                        ? 'Calendar booking'
+                        : x.evidence === 'stripe'
+                          ? 'Verified Stripe payment'
+                          : 'Recorded outcome'}
+                      {' · '}
                       {x.campaign || x.source} · {when(x.created_at)}
                     </small>
                   </div>
                   <strong>
-                    {x.currency} {x.value}
+                    {x.evidence === 'calendar' ? 'No payment recorded' : x.currency + ' ' + x.value}
                   </strong>
                 </div>
               ))}
