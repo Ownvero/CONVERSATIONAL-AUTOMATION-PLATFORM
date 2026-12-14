@@ -1,44 +1,64 @@
 # Ownvero V1 Completion Progress Register
 
 Branch: `dev/v1-completion`
-Baseline verified commit: `e0272245bf43e38657f428c986986b9d62e0006b`
+Baseline verified `main` commit: `e0272245bf43e38657f428c986986b9d62e0006b`
 Environment: Linux AMD64, Node v22.23.5, PostgreSQL 17 (disposable Docker container `ownvero-test-pg` on `127.0.0.1:5439`), Chromium (`/usr/bin/google-chrome`).
 
 ## 1. Recovered Baseline Verification (at `e027224`)
 
 - `npm run typecheck`: PASS
-- `npm run migrate` (13 migrations): PASS
+- `npm run migrate` (13 base migrations): PASS
 - `npm test`: 72 passed, 0 failed
 - `npm run test:integration`: 64 passed, 0 failed
 - `node --test deploy/instagram/installer.test.mjs`: 6 passed, 0 failed
 - `node --import tsx --test test/inbox.browser.ts`: 1 passed, 0 failed
 
-## 2. Baseline Requirement Classification
+## 2. Final V1 Completion Verification (on `dev/v1-completion`)
 
-Status taxonomy: `VERIFIED`, `PARTIAL`, `MISSING`, `BLOCKED` (external provider/approval gate), `NOT APPLICABLE`.
-Provider capability evidence taxonomy: `IMPLEMENTED`, `FIXTURE-VERIFIED`, `LIVE-VERIFIED`.
+- `npm run typecheck`: PASS (0 errors)
+- `npm run migrate` (15 migrations, idempotent double-apply): PASS
+- `npm test` (unit): **88 passed**, 0 failed (72 baseline + 16 V1 unit tests)
+- `npm run test:integration` (real PostgreSQL 17): **75 passed**, 0 failed (64 baseline + 11 V1 integration tests)
+- `node --test deploy/instagram/installer.test.mjs`: **6 passed**, 0 failed
+- `node --import tsx --test test/inbox.browser.ts`: **1 passed**, 0 failed
+- `node --import tsx test/install.mjs` (fresh blank `verify_v1` PostgreSQL 17 DB, no demo provisioning, strict `ownvero_server` RLS, double setup): **PASS**
+- `npm run build` (Next.js 16.5.1 production build): **PASS**
+- `npm run test:browser` (Playwright Chromium E2E + 24 axe-core WCAG 2/2.1 A/AA scans): **17 passed**, 0 failed (16 baseline + 1 full V1 completion journey), 0 axe violations, 4 screenshots generated (`docs/guided-automation.png`, `docs/templates-gallery.png`, `docs/channel-registry.png`, `docs/settings-security.png`).
+- **Total automated checks**: **187 passed**, 0 failed, 0 skipped (excluding separate install verification & builds).
 
-| Section | Requirement | Baseline Status | Target V1 Action |
+## 3. Final Requirement Classification
+
+Status taxonomy: `VERIFIED` (local PostgreSQL 17 / unit / Chromium verified), `PARTIAL`, `MISSING`, `BLOCKED` (external live provider credentials, partner approval, or native ARM64 host required), `NOT APPLICABLE`.
+
+| Section | Requirement | Final Status | Notes & Evidence |
 |---|---|---|---|
-| 4 | Versioned provider capability registry (triggers, message types, scopes, regions, grants, restrictions, API versions, IMPLEMENTED/FIXTURE-VERIFIED/LIVE-VERIFIED) | PARTIAL | Add structured versioned `src/shared/channel-registry.ts`, API exposure & UI |
-| 4 | Channel lifecycle states (`disconnected`, `configured`, `awaiting_approval`, `connected`, `degraded`, `revoked`) | PARTIAL | Support and expose all 6 states across server & Channels UI |
-| 4 | Instagram: multi-rule concurrent rules, post/reel selection, keyword & intent triggers, story/mention/referral/ad entry points, starters, live/follower entitlement gates | PARTIAL | Upgrade `instagram_rules` to multi-rule, add ad referrals, intent matching, entitlement guards |
-| 4 | Facebook Messenger: Page onboarding, comments, referrals, keywords, ads, buttons, templates, private reply, receipts, media | PARTIAL | Add ad entry point normalization & registry coverage; verify fixtures |
-| 4 | WhatsApp: Cloud API, parameterized templates (`{{1}}`..`{{n}}`), approval sync, embedded signup config gate, media, interactive, opt-in/out, windows, receipts | PARTIAL | Add parameterized template creation/sync/send + embedded signup contract gate |
-| 4 | TikTok: Login Kit, video discovery, attribution + official Business Messaging contract gated by region/approval/business account | PARTIAL / BLOCKED (live) | Implement gated official Business Messaging adapter contract with region & approval enforcement |
-| 4 | Telegram, LINE, Viber, Email, SMS, Website Chat | VERIFIED (fixture) / BLOCKED (live) | Record in versioned registry, preserve & verify all fixtures |
-| 5 | Visual builder: drag-drop, multi-select, undo/redo, minimap, auto-layout, keyboard, search, duplicate, subflows, validation, simulation, traces | VERIFIED | Preserve + add unresolved-variable warnings, intent trigger, business hours, approval node, HTTP retries, recurring schedule, historical simulator replay |
-| 5 | Guided automation mode for nontechnical creators (comment-to-DM without opening graph editor, lossless handoff to visual workspace) | MISSING | Build Guided Automation Wizard compiling to immutable Graph |
-| 5 | Minimum 30 useful, independently tested templates across supported channels | MISSING (9/30) | Expand to 32 distinct, validated & simulated templates across all channels |
-| 6 | Durable execution engine: transactional queue, immutable versions, waits, retries, outbox, leases, takeover | VERIFIED | Preserve |
-| 6 | Fair workspace scheduling, provider-aware backpressure, per-contact execution limits, loop prevention, automation collision policies, recurring schedules, approval step | PARTIAL | Implement fair round-robin worker claim, per-contact limits/collision policies, recurring schedules, approval step |
-| 7 | Unified Inbox: search, filters, queues, drafts, assignment, routing, hours, notes, saved replies, takeover | VERIFIED | Preserve |
-| 7 | Unified Inbox: saved views/folders, internal note `@mentions`, SLA response targets, automation traces & source context, optimistic concurrency, keyboard-first navigation | MISSING / PARTIAL | Implement all with tenant RLS and zero external note leakage |
-| 8 | Contacts, consent, campaigns: profiles, identities, merges, segments, CSV, consent, suppression, broadcasts, sequences, A/B, reports | VERIFIED | Preserve |
-| 8 | Purpose-specific consent, custom CSV column mapping & dedupe mode, campaign exclusions, quiet hours, approval gate, recurring campaigns | MISSING | Implement end-to-end with tests |
-| 9 | Security & Ops: MFA (TOTP RFC 6238), recovery codes, session management & revocation, secure password recovery, expiring/rotatable API keys, `MASTER_KEY` rotation, backup verification, upgrade, diagnostics, uninstall | MISSING / PARTIAL | Implement all cleanly with pure Node crypto & POSIX scripts |
-| 10 | Live provider delivery / partner approvals / dual-architecture native host install | BLOCKED | Keep unverified live provider grants disabled with explicit reasons; verify locally with disposable Postgres 17 + Chromium |
+| 4 | Versioned provider capability registry (`2026.12.v1`) with `IMPLEMENTED`/`FIXTURE-VERIFIED`/`LIVE-VERIFIED` tiers & 6 canonical lifecycle states | VERIFIED | `src/shared/channel-registry.ts`, `channels/registry`, `channels/list`, `src/ui/channels.tsx`, `test/v1-channels.test.ts`, `test/v1-channels.integration.ts` |
+| 4 | Instagram: multi-rule concurrent rules, post/reel specificity, keyword & intent triggers, story/mention/referral/ad entry points, starters, Live/follower entitlement gates | VERIFIED (local) / BLOCKED (live) | `migrations/110_v1_channels_engine_crm.sql`, `src/server/instagram.ts`, `src/server/channels.events.ts`, `test/v1-channels.integration.ts`; live Meta gate E01 remains open |
+| 4 | Facebook Messenger: Page onboarding, comments, referrals, Click-to-Ad entry points, keywords, buttons, templates, private reply, receipts, media | VERIFIED (local) / BLOCKED (live) | `src/server/channels.events.ts`, `test/social.test.ts`, `e2e/editor.spec.ts`; live Meta gate E01 remains open |
+| 4 | WhatsApp: Cloud API, gated Embedded Signup, parameterized templates (`{{1}}..{{n}}`), approval sync, media, interactive, opt-in/out, windows, receipts | VERIFIED (local) / BLOCKED (live) | `src/server/channels.adapters.ts`, `src/server/deliveries.ts`, `test/v1-channels.test.ts`, `test/v1-channels.integration.ts`; live WABA gate E01 remains open |
+| 4 | TikTok: Login Kit, video discovery, attribution + gated official Business Messaging v1.3 contract enforcing geographic, business account & approval restrictions | VERIFIED (contract) / BLOCKED (live) | `src/server/channels.tiktok.ts`, `checkTikTokMessagingEligibility()`; live messaging stays disabled without partner approval (D02/E02) |
+| 4 | Telegram, LINE, Viber, Email, SMS, Website Chat | VERIFIED (fixture/browser) / BLOCKED (live) | Recorded in versioned registry; all fixtures + widget browser test pass; live provider gate E03 remains open |
+| 5 | Automation Studio: 17 block kinds incl. `approval`, unresolved-variable warnings, intent triggers, multi-trigger `secondaryTriggers`, business hours, HTTP retries, validation, simulation & traces | VERIFIED | `src/shared/graph.ts`, `src/ui/editor*.tsx`, `test/v1-studio-engine.test.ts`, `e2e/editor*.spec.ts` |
+| 5 | Guided Automation Mode for nontechnical creators (comment-to-DM without graph editor, lossless handoff to Studio) | VERIFIED | `src/shared/guided.ts`, `src/ui/guided-automation.tsx`, `e2e/z-v1-features.spec.ts`, `docs/guided-automation.png` |
+| 5 | Minimum 30 useful, independently tested templates across supported channels | VERIFIED (33 templates) | `src/shared/templates.ts` (33 distinct validated & simulated templates), `test/v1-studio-engine.test.ts`, `docs/templates-gallery.png` |
+| 6 | Durable Execution Engine: immutable versions, waits, retries, approval gates, fair workspace scheduling, per-contact rate limits, collision policies, recurring schedules, takeover suppression | VERIFIED | `src/server/engine.ts`, `src/server/engine-runtime.ts`, `src/server/worker.ts`, `test/engine.integration.ts`, `test/v1-studio-engine.integration.ts` |
+| 7 | Unified Inbox: search, filters, saved views, folders, SLA targets & breach badges, workspace-scoped `@mentions` (zero external leak), automation traces, optimistic concurrency (HTTP 409), keyboard shortcuts | VERIFIED | `src/server/inbox.ts`, `src/ui/inbox*.tsx`, `test/inbox.integration.ts`, `test/v1-inbox.integration.ts`, `e2e/inbox.spec.ts` |
+| 8 | Contacts, Consent & Campaigns: purpose-specific consent, custom CSV mapping & dedupe updates, exclusions, quiet hours, admin approval gate, recurring schedules, erasure | VERIFIED (local) / BLOCKED (live sends) | `src/shared/crm.ts`, `src/server/crm-contacts.ts`, `src/server/crm-campaigns.ts`, `test/v1-crm-campaigns.test.ts`, `test/v1-crm-campaigns.integration.ts` |
+| 9 | Account Security & Ops: RFC 6238 TOTP MFA, 10 single-use recovery codes, session revocation, admin password reset + CLI, expiring/rotatable API keys, `MASTER_KEY` rotation, verify-backup/upgrade/diagnostics/uninstall | VERIFIED (local) / BLOCKED (native ARM64 host) | `src/server/totp.ts`, `src/server/auth.ts`, `src/server/core.ts`, `scripts/rotate-keys.ts`, `scripts/reset-password.ts`, `deploy/*.sh`, `test/v1-security.test.ts`, `test/v1-security.integration.ts`, `test/install.mjs` |
 
-## 3. Milestone Log
+## 4. Milestone Commit Log (`dev/v1-completion`)
 
-- **M0 (Baseline & Migrations)**: Created branch `dev/v1-completion`, verified 72 unit + 64 integration + 6 installer + 1 widget browser baseline, authored append-only migrations `100_v1_security_inbox.sql` and `110_v1_channels_engine_crm.sql`.
+- `1f915fb` — M1/M2: Migrations (`100_v1_security_inbox.sql`, `110_v1_channels_engine_crm.sql`) + Complete Channel Infrastructure (capability registry, 6 lifecycle states, multi-rule Instagram, parameterized WhatsApp templates, Click-to-Ad referrals, gated TikTok Business Messaging).
+- `6a90d72` — M3/M4: Automation Studio (Guided Automation wizard, 33 validated templates, approval node, unresolved-variable warnings, intent/multi-trigger, business hours, HTTP retries) + Durable Execution Engine (fair workspace scheduling, collision policies, per-contact limits, recurring schedules).
+- `058c73d` — M5: Unified Inbox (saved views, folders, SLA targets & breach alerts, workspace-scoped `@mentions`, automation traces, optimistic concurrency 409, keyboard shortcuts).
+- `090bef5` — M6: Contacts, Consent & Campaigns (purpose-specific consent, custom CSV column mapping & dedupe updates, campaign exclusions, quiet-hours deferral, admin approval gate, recurring campaign spawning).
+- `bf136ee` — M7: Account Security & Self-Hosted Ops (RFC 6238 TOTP MFA, single-use recovery codes, active session revocation, password recovery links + CLI, expiring/rotatable API keys, zero-downtime `MASTER_KEY` rotation, backup verification, upgrade, diagnostics, uninstall scripts).
+- Final commit — M8: Full regression verification, Playwright E2E journey + 4 real Chromium screenshots, `docs/operations.md`, `FEATURE-PARITY.md`, `DEFECTS.md`, `BUILD-STATUS.md`, `API-CAPABILITIES.md`, `RELEASE-REPORT.md`, and `BUILD_PROGRESS.md`.
+
+## 5. Exact Continuation Instructions
+
+1. Check out `dev/v1-completion` on a clean native Linux AMD64 or ARM64 host with Docker Compose v2 and adequate disk storage.
+2. Run `sh deploy/init.sh owner@yourdomain.com https://your-public-origin` (keeping `PREVIEW=false`), build with `docker compose build`, start with `docker compose up -d --wait`, and run `bash deploy/diagnostics.sh`.
+3. Verify encrypted backup & recovery with `OWNVERO_BACKUP_KEY_FILE=/path/to/key bash deploy/backup.sh` followed by `OWNVERO_BACKUP_KEY_FILE=/path/to/key bash deploy/verify-backup.sh <backup-file>`.
+4. Enable MFA in **Settings → General → Two-factor authentication** for all administrator accounts.
+5. Complete external provider live gates E01–E05 (Meta Instagram/Messenger/WhatsApp, TikTok Business Messaging partner approval, Telegram/LINE/Viber/Resend/Twilio) using authorized staging accounts and consenting test recipients before considering promotion from `dev/v1-completion` to `main`.

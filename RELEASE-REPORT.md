@@ -1,5 +1,49 @@
 # Release report
 
+## 14 December 2026 · V1 completion candidate (`dev/v1-completion`)
+
+**Ready for internal staging installation and controlled provider acceptance testing on `dev/v1-completion`.** No stable release has been tagged, `main` has not been modified, and no live external provider delivery is claimed. This candidate adds two append-only, idempotent migrations (`100_v1_security_inbox.sql`, `110_v1_channels_engine_crm.sql`) and **zero new external npm dependencies**.
+
+| Verification | Result | Scope & Evidence |
+| --- | --- | --- |
+| TypeScript, production & demo builds | **Passed** | `npm run typecheck` (0 errors), `npm run build` (Next.js 16.5.1 standalone production build), and `npm run build:demo` (seeded in-memory PGlite with 15 migrations, 2,593 synthetic contacts, 33 flows, 0 secrets). `npm audit --omit=dev` reported 0 vulnerabilities. |
+| Unit tests (`npm test`) | **88 passed** | All 72 baseline tests + 16 V1 tests (versioned channel registry, 6 lifecycle states, Instagram intent/word matching, WhatsApp parameterized templates, TikTok Business Messaging regional/approval eligibility, 33 validated & simulated templates, Guided Automation compiler, unresolved-variable warnings, quiet hours, custom CSV mapping, RFC 6238 TOTP test vectors, `MASTER_KEY_PREVIOUS` rotation, deploy script syntax/safety). |
+| PostgreSQL 17 integration tests (`npm run test:integration`) | **75 passed** | All 64 baseline tests + 11 V1 integration tests against real disposable PostgreSQL 17 (multi-rule Instagram + channel registry/signup, approval gate + collision/rate policies + fair workspace scheduling, Inbox saved views/folders/SLA/`@mentions`/automation traces/HTTP 409 concurrency/cross-workspace isolation, purpose-specific consent + CSV mapping/dedupe + campaign exclusions/quiet hours/admin approval/recurrence, MFA enrollment & login enforcement + single-use recovery codes + session revocation + password recovery + expiring/rotatable API keys + `MASTER_KEY` re-encryption). |
+| Installer checks (`deploy/instagram/installer.test.mjs`) | **6 passed** | Both Compose profiles rendered, failure/recovery/backup paths verified. |
+| Cross-origin Website Chat browser test (`test/inbox.browser.ts`) | **1 passed** | Visitor/agent real API thread isolation, encrypted attachment, internal note exclusion. |
+| Clean blank production install (`test/install.mjs`) | **Passed** | Fresh empty PostgreSQL 17 `verify_v1` DB, all 15 migrations + double-idempotent `setup`, demo sign-in rejected in production (`PREVIEW=false`), strict `ownvero_server` RLS, workspace switching & isolation, worker job claim & maintenance. |
+| Playwright Chromium E2E (`npm run test:browser`) | **17 passed** | All 16 baseline journeys (including 24 desktop 1440px light & mobile 390px dark WCAG 2/2.1 A/AA axe-core scans with 0 violations and 0 page errors) + full V1 completion journey (`e2e/z-v1-features.spec.ts`). |
+| **Total automated test assertions** | **187 passed** | **0 failed, 0 skipped** (plus clean install verification and Next.js production build). |
+
+### Visual Evidence (Captured on 14 December 2026 in Chromium)
+
+- [Guided Automation Wizard](docs/guided-automation.png) — 3-step creator setup with live keyword matcher (no graph editor required)
+- [33 Cross-Channel Templates Gallery](docs/templates-gallery.png) — Categorized across Creators, Ecommerce, Agencies, and Services
+- [Versioned Provider Capability Registry (`2026.12.v1`)](docs/channel-registry.png) — Explicit `FIXTURE-VERIFIED` and `Disabled` capability tiers by provider
+- [Account Security Settings](docs/settings-security.png) — Built-in RFC 6238 TOTP MFA and Active Session revocation controls
+
+### Internal Installation & Upgrade Instructions (`dev/v1-completion`)
+
+1. **Clean installation (Docker Compose):**
+   ```sh
+   git checkout dev/v1-completion
+   sh deploy/init.sh owner@example.org https://chat.example.org
+   docker compose build migrate
+   docker compose up -d --no-build --wait
+   bash deploy/diagnostics.sh
+   ```
+2. **Encrypted backup & automated restore verification:**
+   ```sh
+   export OWNVERO_BACKUP_KEY_FILE=/secure/ownvero-backup-key
+   file=$(bash deploy/backup.sh ownvero)
+   bash deploy/verify-backup.sh "$file"
+   ```
+3. **Zero-downtime `MASTER_KEY` rotation:** Set new 64-hex-char `MASTER_KEY` and old key in `MASTER_KEY_PREVIOUS`, run `npx tsx scripts/rotate-keys.ts`, confirm `{ "ok": true }`, then remove `MASTER_KEY_PREVIOUS`.
+4. **Upgrades & safe teardown:** Run `OWNVERO_BACKUP_KEY_FILE=/secure/key bash deploy/upgrade.sh` for safe upgrades (backs up, builds, applies migrations, restarts, checks `/api/v1/health`), and `bash deploy/uninstall.sh --confirm` to tear down containers safely without deleting volumes.
+5. **Operator password recovery:** Use **Settings → Team → Reset password** or run `npx tsx scripts/reset-password.ts <email>` on the host for a single-use 1-hour `/#reset/<token>` link.
+
+**Remaining external acceptance gates (unchanged and unfabricated):** Native clean AMD64 + ARM64 Docker Compose host builds (D01), live Meta Instagram/Messenger/WhatsApp staging acceptance (E01), live TikTok Business Messaging partner approval (D02/E02), live Telegram/LINE/Viber/Resend/Twilio provider checks (E03), counterpart tenant verification (E04), and independent security/accessibility review (D06/E05).
+
 ## 12 December 2026 · self-hosted team build
 
 **Ready for controlled testing on the team’s host.** Live Instagram delivery remains unverified. The public demo has not been redeployed. This update adds no database migration. Back up the database and keep the original private settings before following [the upgrade procedure](docs/instagram-live.md#8-troubleshooting-and-operations).

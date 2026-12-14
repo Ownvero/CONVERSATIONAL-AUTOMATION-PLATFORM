@@ -1,5 +1,17 @@
 # Build status
 
+## 14 December 2026 · V1 completion candidate (`dev/v1-completion`)
+
+The V1 completion branch (`dev/v1-completion`, branched from verified `main` commit `e027224`) delivers the full V1 conversational automation platform across all 6 target areas with **zero new external npm dependencies** and **two append-only idempotent PostgreSQL migrations** (`100_v1_security_inbox.sql`, `110_v1_channels_engine_crm.sql`):
+
+1. **Channel Infrastructure** (`1f915fb`): Versioned provider capability registry (`2026.12.v1`), 6 canonical lifecycle states, multi-rule Instagram rules with post/reel specificity and intent matching, Click-to-Ad entry point normalization, parameterized WhatsApp templates (`{{1}}..{{n}}`), gated Embedded Signup, and gated TikTok Business Messaging v1.3 adapter contract.
+2. **Automation Studio & Durable Engine** (`6a90d72`): Guided Automation 3-step creator wizard, 33 independently validated cross-channel templates, 17th block kind (`approval`), unresolved-variable warnings, multi-trigger `secondaryTriggers`, business-hours delays/conditions, HTTP retries, fair workspace scheduling, per-contact rate limits & collision policies, and recurring schedules.
+3. **Unified Inbox** (`058c73d`): Saved views, folders, per-priority SLA response targets & breach badges, workspace-scoped internal note `@mentions` (never leaked externally), automation run traces in sidebar, optimistic concurrency (HTTP 409), and keyboard-first shortcuts (`/` `j` `k` `r` `t` `e` `?`).
+4. **Contacts, Consent & Campaigns** (`090bef5`): Purpose-specific consent (`marketing`, `transactional`, `support`, `service_updates`), custom CSV column mapping & dedupe update mode, campaign exclusion filters, quiet-hours deferral, admin approval gate (`pending_approval` -> `campaigns/approve`), and recurring campaign scheduling.
+5. **Account Security & Self-Hosted Operations** (`bf136ee`): Pure Node RFC 6238 TOTP MFA, 10 single-use recovery codes, active session listing & revocation, admin-issued 1-hour password reset links (`/#reset/<token>`) + offline operator CLI (`scripts/reset-password.ts`), expiring & atomically rotatable API keys, zero-downtime `MASTER_KEY_PREVIOUS` key-ring rotation (`scripts/rotate-keys.ts`), and `deploy/verify-backup.sh`, `deploy/upgrade.sh`, `deploy/diagnostics.sh`, `deploy/uninstall.sh`.
+
+**Release boundary:** This candidate is pushed to private development branch `dev/v1-completion` only. No stable release has been tagged, `main` has not been modified, and no live external provider delivery or native ARM64 host installation is claimed. See [RELEASE-REPORT.md](RELEASE-REPORT.md), [FEATURE-PARITY.md](FEATURE-PARITY.md), [DEFECTS.md](DEFECTS.md), and [BUILD_PROGRESS.md](BUILD_PROGRESS.md).
+
 ## 12 December 2026 · team package
 
 The separate Instagram installation now opens with a setup checklist, worker status and an interactive, local GUIDE example. Delivery counts are based on stored activity, scoped to the workspace. Inbox drafts, search, autosave recovery, protection against a workspace change in a second tab, and transactional worker retries are included. The package needs no new database migration.
@@ -26,16 +38,14 @@ The authorized destination is [kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM
 | `6b0f73b` | Non-root application image, independent services, installer, separated database roles and encrypted backups | Docker image build, runtime role check and restore drills |
 | `9ad3568` | Facebook Page comments, TikTok Display API, LINE, Viber, public feeds and cross-network lead capture | Signed fixtures, attribution, revocation, receipt and interface tests |
 | `614d749` | Stable template names and active sample selection by ID. Facebook quote journey in Chromium. | Fresh demo setup twice, nine correct workflows, 11 full browser journeys and 24 accessibility scans |
-
-## Current state
-
-The web, API and worker run independently against PostgreSQL. The isolated preview uses synthetic data and local delivery. A separate non-preview test verified blank workspace creation, authentication, membership and runtime permissions. The final test pass covered 61 unit cases, 53 integration cases, 11 console journeys and one widget journey. Optional pgvector and S3-compatible checks are recorded separately.
-
-[Release report](RELEASE-REPORT.md) records the test conditions, deployment limitations and decision. [Defects](DEFECTS.md) identifies product work separately from provider approval. [API capabilities](API-CAPABILITIES.md) covers the action registry and integration scope.
+| `1f915fb` | V1 Channel Infrastructure: versioned capability registry, 6 lifecycle states, multi-rule Instagram, parameterized WhatsApp templates, Click-to-Ad referrals, gated TikTok Business Messaging | 78 unit + 66 integration checks |
+| `6a90d72` | V1 Automation Studio & Durable Engine: Guided Automation wizard, 33 validated templates, approval gate, business hours, fair scheduling, collision & rate policies | 82 unit + 24 studio/engine integration checks |
+| `058c73d` | V1 Unified Inbox: saved views, folders, SLA targets, workspace-scoped `@mentions`, automation traces, keyboard shortcuts, HTTP 409 concurrency | 82 unit + 8 inbox integration checks |
+| `090bef5` | V1 Contacts, Consent & Campaigns: purpose-specific consent, CSV mapping/dedupe, exclusions, quiet hours, admin approvals, recurring schedules | 85 unit + 10 CRM/campaign integration checks |
+| `bf136ee` | V1 Account Security & Self-Hosted Ops: TOTP MFA, recovery codes, session revocation, password recovery, expiring/rotatable keys, `MASTER_KEY` rotation, ops scripts | 88 unit + 75 integration + 6 installer + 1 widget + clean `test/install.mjs` + full Playwright E2E + production & demo builds |
 
 ## Resume work
 
-1. Follow the [developer guide](docs/development.md) on a clean host. Repeat the unmodified Compose deployment on native AMD64 and ARM64. Rehearse upgrades and fault recovery with representative volumes.
-2. Obtain reviewed provider grants and authorized test identities. Start with the two comment journeys and the TikTok profile and video flow in the [channel guide](docs/channels.md). Record provider evidence without customer data.
-3. Validate counterpart contracts and implement the remaining commercial capabilities. Keep unavailable grants and unsupported actions disabled.
-4. Repeat independent security, privacy, accessibility and prolonged workload checks. Update the comparison, defects and release report with evidence before changing release status.
+1. Run the unmodified Docker Compose installation (`deploy/init.sh`, `docker compose build`, `deploy/verify-backup.sh`, `deploy/upgrade.sh`) on clean native AMD64 and ARM64 hosts with adequate disk storage (D01).
+2. Obtain reviewed provider grants and authorized test accounts for Meta (Instagram, Messenger, WhatsApp — E01), TikTok Business Messaging (D02/E02), and Telegram/LINE/Viber/Resend/Twilio (E03). Execute controlled live acceptance journeys and record verified evidence without secrets or customer data.
+3. Complete independent security, privacy, accessibility, and sustained load reviews before promoting `dev/v1-completion` to `main` or tagging a stable V1 release.
