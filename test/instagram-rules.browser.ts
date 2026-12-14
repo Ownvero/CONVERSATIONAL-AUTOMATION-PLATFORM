@@ -64,6 +64,7 @@ test('Creator activates a post-specific rule, adds another and edits only its ow
           body: result.rawPayload,
         })
       })
+      const start = performance.now()
       await page.goto(site.origin + '/#channels/instagram')
       const panel = page.getByRole('dialog')
       await panel.getByLabel(/Keyword or phrase/).fill('PRICING')
@@ -83,6 +84,9 @@ test('Creator activates a post-specific rule, adds another and edits only its ow
       const activate = panel.getByRole('button', { name: 'Turn on automation' })
       await activate.click()
       await expect(panel.getByText('Rules · 1 active of 1')).toBeVisible()
+      t.diagnostic(
+        `Local scripted activation including axe check and edit discard: ${Math.round(performance.now() - start)} ms`
+      )
       await panel.getByRole('button', { name: 'New rule' }).click()
       await panel.getByLabel('Start when').selectOption('story_mention')
       await panel.getByLabel('Private reply').fill('Thank you for mentioning us!')

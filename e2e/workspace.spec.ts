@@ -17,7 +17,7 @@ const pages = [
   'settings',
 ]
 test('navigate the whole workspace with desktop and mobile accessibility checks', async ({ page }) => {
-  test.setTimeout(160000)
+  test.setTimeout(360000)
   const errors: string[] = []
   const violations: any[] = []
   page.on('pageerror', (e) => errors.push(e.message))

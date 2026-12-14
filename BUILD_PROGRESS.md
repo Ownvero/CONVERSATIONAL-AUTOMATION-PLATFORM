@@ -10,6 +10,10 @@
 - Merged Studio, AI, commerce, engine, CRM and integration work with the Instagram rules, scope discovery and reconciliation changes. New analytics count active bookings and settled live orders separately from operator records. Rechecked conflicting contact edits by preserving both appointment checks and handoff receipts. The first packaging pass found a test-only soak script in the runtime build context. A subsequent AMD64 build passed after excluding it.
 - Intermediate verification caught an inaccessible scrolling attribution table on a 390 px viewport. The wrapper is now keyboard focusable. The full rerun and packaging results belong in FINAL-BUILD-REPORT.md.
 
+- Integrated the six worktrees, including the signed creator-to-calendar regression, optional WhatsApp Cloud signup and account-scoped permissions. On the merged sources 140 unit, 130 PostgreSQL and six installer tests passed. The new retention constraint exposed invalid test data. Its regression now creates real messages, retains all assertions and checks cascade deletion.
+- Scale runs used 10k, 100k and one million contacts. See PERFORMANCE-REPORT.md for the measurements and limits. Browser testing exposed a 15-login burst limit and a momentary loss of contrast when a button becomes enabled. The test launcher spaces sessions and the theme changes opacity immediately.
+- First Compose health, authenticated backup, bad-key rejection and separate restore passed. Removed unneeded runtime package managers and added an optional non-root PostgreSQL build. Use the local-only preview for evaluations without signing in. The production profile remains sign-in protected.
+
 ---
 
 # Ownvero V1 Completion Progress Register

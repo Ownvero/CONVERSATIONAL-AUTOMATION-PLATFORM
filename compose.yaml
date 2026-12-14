@@ -39,7 +39,7 @@ x-env: &env
   META_APP_SECRET: ${META_APP_SECRET:-}
 services:
   db:
-    image: postgres:17-alpine
+    image: ${OWNVERO_DB_IMAGE:-postgres:17-alpine}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ownvero

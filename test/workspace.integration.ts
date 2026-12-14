@@ -88,12 +88,19 @@ test('Instagram overview separates accepted replies, historical confirmations, b
             `insert into messages(conversation_id,status,direction,meta) values($1,$2,'out','{"commentId":"123456"}')`,
             [v.id, status]
           )
+        // Attempts now have a tenant-scoped erasure FK. Preserve the historical
+        // duplicate confirmation and the original pending/uncertain counts.
+        const receipts = Array.from({ length: 5 }, () => id())
+        await c.q(
+          "insert into messages(id,conversation_id,status,direction) select key,$1,'sent','out' from unnest($2::uuid[]) key",
+          [v.id, receipts]
+        )
         await c.q(
           `insert into instagram_activity(connection_id,message_id,kind,status,provider_id,created_at) values
  ($1,$2,'private','sent','confirmed',now()),($1,$2,'private','sent','confirmed',now()),
  ($1,$3,'private','sent',null,now()),($1,$4,'private','blocked',null,now()),($1,$5,'private','sent','old',now()-interval '3 days'),
  ($1,$6,'public','sent','other',now())`,
-          [n.id, id(), id(), id(), id(), id()]
+          [n.id, ...receipts]
         )
         const state = await instagramOverview(c, start)
         assert.equal(state?.accepted, 1)
@@ -109,6 +116,8 @@ test('Instagram overview separates accepted replies, historical confirmations, b
         assert.equal((await instagramOverview(c, start))?.reconnect, 1)
         assert.equal(await instagramOverview({ ...c, role: 'agent' }, start), null)
         assert.equal(await instagramOverview({ ...c, demo: true }, start), null)
+        await c.q('delete from messages where id=any($1::uuid[])', [receipts])
+        assert.equal((await c.q('select 1 from instagram_activity')).length, 0)
       })
       const state = await tenant(other, (c) => instagramOverview(c, start))
       assert.equal(state?.accepted, 0)

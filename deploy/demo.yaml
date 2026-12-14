@@ -1,0 +1,8 @@
+# Local-only sample stack. The separate database, fixed demo setting and
+# internal network apply even if a production .env exists in the same folder.
+services:
+  migrate:
+    command: ["sh","-ec","node --import tsx scripts/migrate.ts && node --import tsx scripts/setup.ts && node --import tsx scripts/demo-workspaces.ts"]
+networks:
+  default:
+    internal: true
