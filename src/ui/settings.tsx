@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, api, Avatar, Badge, Modal, Page, useApp, useData, ErrorBox, Empty, Loading } from './kit'
+import { NewHandoff, HandoffLog, type Target } from './handoffs'
 import { WidgetSettings } from './inbox'
 import './settings.css'
 function useSubmit() {
@@ -633,7 +634,21 @@ const catalogue = [
     CloudUpload,
     'Sync contact names and emails to an inbound journey hook.',
   ],
-  ['pactora', 'PACTORA', FileSignature, 'Read signing templates and roles from your instance.'],
+  [
+    'ovelio-suppression',
+    'OVELIO opt-outs',
+    ShieldCheck,
+    'Forward confirmed email unsubscribe requests to OVELIO.',
+  ],
+  ['pactora', 'PACTORA', FileSignature, 'Browse templates, prepare drafts and check signing status.'],
+  [
+    'service',
+    'Customer Service OS',
+    MessagesSquare,
+    'Create a case for an existing customer and check open commitments.',
+  ],
+  ['workforce', 'AI Workforce', Users, 'Delegate a CRM record check and review the returned result.'],
+  ['signal', 'SIGNAL', Activity, 'Send signed form enquiries and linked, settled GBP orders.'],
   ['product', 'Product recommendation', ShoppingBag, 'Save a product URL as an inbox reply.'],
   ['booking', 'Booking link', CalendarDays, 'Share your calendar provider’s booking page.'],
   ['payment', 'Payment link', CreditCard, 'Save a hosted checkout link for your team.'],
@@ -642,6 +657,7 @@ export function Integrations() {
   const { workspace, user, go } = useApp(),
     { data, error, reload } = useData('integrations/list'),
     { submit, busy } = useSubmit()
+  const [target, choose] = useState<Target | null>(null)
   const [kind, set] = useState(''),
     [token, setToken] = useState(''),
     [templates, show] = useState<any[]>([])
@@ -709,6 +725,11 @@ export function Integrations() {
                   Rotate
                 </Button>
               )}
+              {admin && ['pactora', 'workforce', 'service'].includes(x.kind) && (
+                <Button variant="outline" size="sm" onClick={() => choose(x)}>
+                  New handoff
+                </Button>
+              )}
               {admin && x.kind === 'pactora' && (
                 <Button
                   size="sm"
@@ -744,6 +765,24 @@ export function Integrations() {
               )}
             </div>
           ))}
+        </Block>
+      )}
+      {target && (
+        <NewHandoff
+          target={target}
+          close={() => choose(null)}
+          done={() => {
+            choose(null)
+            reload()
+          }}
+        />
+      )}
+      {admin && !!data?.handoffs?.length && (
+        <Block
+          title="Recent handoffs"
+          desc="The latest 50 requests. Check status to read the current provider record."
+        >
+          <HandoffLog rows={data.handoffs} reload={reload} />
         </Block>
       )}
       <div className="int-grid">
@@ -810,7 +849,9 @@ export function Integrations() {
             ) : (
               <>
                 <label className="field">
-                  {['pactora', 'ovelio'].includes(kind) ? 'Instance URL' : 'HTTPS URL'}
+                  {['pactora', 'ovelio', 'workforce', 'service', 'ovelio-suppression'].includes(kind)
+                    ? 'Instance URL'
+                    : 'HTTPS URL'}
                   <input name="url" type="url" required placeholder="https://" />
                 </label>
                 {kind === 'ovelio' && (
@@ -821,9 +862,41 @@ export function Integrations() {
                 )}
                 {!links.includes(kind) && (
                   <label className="field">
-                    {kind.includes('hook') ? 'Signing secret' : 'API key'}
+                    {kind.includes('hook') || kind === 'signal' ? 'Signing secret' : 'API key'}
                     <input type="password" name="secret" autoComplete="off" required minLength={16} />
                   </label>
+                )}
+                {kind === 'ovelio-suppression' && (
+                  <p className="muted">
+                    Use the dedicated suppression webhook secret. This forwards the unsubscribed address only,
+                    without granting marketing permission.
+                  </p>
+                )}
+                {kind === 'workforce' && (
+                  <>
+                    <label className="field">
+                      CRM agent ID
+                      <input name="agentId" required />
+                    </label>
+                    <label className="field">
+                      Webhook signing key
+                      <input type="password" name="signingKey" autoComplete="off" required minLength={32} />
+                    </label>
+                    <p className="muted">
+                      Use an owner-bound service key. The CRM check runs on the Workforce test connector.
+                    </p>
+                  </>
+                )}
+                {kind === 'signal' && (
+                  <p className="muted">
+                    Paste the project’s full /api/webhooks/ovelio/… URL. Future form URLs, event references
+                    and eligible order values are shared automatically.
+                  </p>
+                )}
+                {kind === 'pactora' && (
+                  <p className="muted">
+                    Use a read key for templates or read and write access for draft requests.
+                  </p>
                 )}
                 {kind === 'ovelio-hook' && (
                   <p className="muted">
@@ -859,7 +932,7 @@ export function Integrations() {
         <Modal open title="Signing templates" onClose={() => set('')}>
           {templates.length ? (
             templates.map((t) => (
-              <div className="ov-rule" key={t.name}>
+              <div className="ov-rule" key={t.id || t.name}>
                 {t.name}
                 <span>{t.roles.join(', ')}</span>
               </div>

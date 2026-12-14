@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { type Action, type Ctx, seal, unseal, hash, fail } from './core'
+import { type Action, type Ctx, seal, unseal, hash, fail, origin } from './core'
+import { dispatchHandoff, handoffs } from './handoffs'
 import { safeFetch, secureURL } from './safe'
 export const scopes = [
   'contacts/list',
@@ -13,9 +14,31 @@ export const scopes = [
   'flows/webhook',
   'dashboard/overview',
 ] as const
-export const kinds = ['webhook', 'ovelio', 'ovelio-hook', 'pactora', 'product', 'booking', 'payment'] as const
-const privateKinds = ['webhook', 'ovelio', 'ovelio-hook', 'pactora']
+export const kinds = [
+  'webhook',
+  'ovelio',
+  'ovelio-hook',
+  'ovelio-suppression',
+  'pactora',
+  'service',
+  'workforce',
+  'signal',
+  'product',
+  'booking',
+  'payment',
+] as const
+const privateKinds = [
+  'webhook',
+  'ovelio',
+  'ovelio-hook',
+  'ovelio-suppression',
+  'pactora',
+  'service',
+  'workforce',
+  'signal',
+]
 export const actions: Record<string, Action> = {
+  ...handoffs,
   'integrations/list': {
     role: 'viewer',
     read: true,
@@ -26,6 +49,13 @@ export const actions: Record<string, Action> = {
       keys: ['owner', 'admin'].includes(c.role)
         ? await c.q(
             'select id,name,scopes,expires_at,last_used_at,created_at from api_keys order by created_at desc'
+          )
+        : [],
+      handoffs: ['owner', 'admin'].includes(c.role)
+        ? await c.q(
+            `select h.id,i.name,i.kind,h.status,h.created_at,h.remote_id,h.remote_state,h.checked_at,h.reviewed_by is not null reviewed
+           from integration_handoffs h join integrations i on (h.workspace_id,h.integration_id)=(i.workspace_id,i.id)
+           order by h.created_at desc limit 50`
           )
         : [],
       scopes,
@@ -87,12 +117,34 @@ export const actions: Record<string, Action> = {
           url: z.string().trim().max(2000),
           secret: z.string().trim().max(2000).optional(),
           websiteId: z.string().optional(),
+          signingKey: z.string().trim().min(32).max(2048).optional(),
+          agentId: z.uuid().optional(),
         })
         .parse(b)
       const url = secureURL(s.url)
       if (privateKinds.includes(s.kind) && c.demo) fail('External calls are disabled in sample workspaces.')
       if (privateKinds.includes(s.kind) && (!s.secret || s.secret.length < 16))
         fail('Provide a secret of at least 16 characters.')
+      if (s.kind === 'workforce') {
+        if (!s.signingKey || !s.agentId || !s.secret || s.secret.length < 32)
+          fail('Provide a service key, signing key and CRM agent ID.')
+        s.secret = JSON.stringify({ token: s.secret, signingKey: s.signingKey })
+      }
+      if (s.kind === 'workforce' || s.kind === 'service') {
+        url.pathname = '/'
+        url.search = ''
+      }
+      if (
+        s.kind === 'signal' &&
+        (!/^\/api\/webhooks\/ovelio\/[a-zA-Z0-9_-]{1,128}$/.test(url.pathname) || url.search)
+      )
+        fail('Use the complete SIGNAL project webhook URL.')
+      if (s.kind === 'ovelio-suppression') {
+        if (!s.secret || s.secret.length < 32)
+          fail('Provide an OVELIO suppression secret of at least 32 characters.')
+        url.pathname = '/api/delivery/suppress'
+        url.search = ''
+      }
       if (s.kind === 'ovelio') {
         z.uuid().parse(s.websiteId)
         url.pathname = '/api/v1/events'
@@ -106,7 +158,13 @@ export const actions: Record<string, Action> = {
         fail('Paste the full OVELIO journey hook URL.')
       const [record] = await c.q(
         'insert into integrations(kind,name,url,secret,options) values($1,$2,$3,$4,$5) returning id',
-        [s.kind, s.name, url.href, s.secret ? seal(s.secret) : '', { websiteId: s.websiteId }]
+        [
+          s.kind,
+          s.name,
+          url.href,
+          s.secret ? seal(s.secret) : '',
+          { websiteId: s.websiteId, agentId: s.agentId },
+        ]
       )
       if (!privateKinds.includes(s.kind)) {
         await c.q('insert into inbox_replies(title,body) values($1,$2) on conflict do nothing', [
@@ -146,7 +204,7 @@ export function pactoraTemplates(payload: unknown) {
   return z
     .object({
       object: z.literal('list'),
-      data: z.array(z.object({ name: z.string(), roles: z.array(z.string()) })),
+      data: z.array(z.object({ id: z.uuid().optional(), name: z.string(), roles: z.array(z.string()) })),
     })
     .parse(payload).data
 }
@@ -194,24 +252,140 @@ export function eventRequest(item: any, event: any, secret: string, contact?: an
   }
   return { headers, body, method: 'POST' }
 }
-export async function deliverEvent(c: Ctx, b: any) {
+export async function deliverEvent(c: Ctx, b: any, send = safeFetch) {
+  if (b.handoffId) return dispatchHandoff(c, b.handoffId, send)
   if (c.demo) return
   const [item] = await c.q(
-    "select * from integrations where id=$1 and kind in ('webhook','ovelio','ovelio-hook')",
+    "select * from integrations where id=$1 and kind in ('webhook','ovelio','ovelio-hook','signal','ovelio-suppression') for share",
     [b.integrationId]
   )
   const [event] = await c.q('select * from events where id=$1', [b.eventId])
   if (!item || !event) return
+  if (item.kind === 'signal') return deliverSignal(c, item, event, send)
+  if (item.kind === 'ovelio-suppression') {
+    if (event.topic !== 'email.unsubscribed') return
+    const [identity] = await c.q(
+      `select i.address from identities i join contacts p on (i.workspace_id,i.contact_id)=(p.workspace_id,p.id)
+       where i.id=$1 and i.channel='email' and i.consent='revoked' and p.suppressed for share of i,p`,
+      [event.payload.identityId]
+    )
+    if (!identity) return
+    const result = await send(item.url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': event.id,
+        Authorization: 'Bearer ' + unseal(item.secret),
+      },
+      body: JSON.stringify({ email: z.email().parse(identity.address), reason: 'unsubscribe' }),
+    })
+    if (result.status !== 202) throw Error('OVELIO rejected suppression')
+    z.object({ accepted: z.literal(true) }).parse(JSON.parse(result.body))
+    await c.emit('outbox.suppression', { integrationId: item.id, eventId: event.id })
+    return
+  }
   let contact
   if (item.kind === 'ovelio-hook') {
     ;[contact] = await c.q(
-      "select id,name,email from contacts where id=$1 and not suppressed and email<>''",
+      "select id,name,email from contacts where id=$1 and not suppressed and email<>'' for share",
       [event.payload.contactId]
     )
     if (!contact) return
   }
-  const response = await safeFetch(item.url, eventRequest(item, event, unseal(item.secret), contact))
+  const response = await send(item.url, eventRequest(item, event, unseal(item.secret), contact))
   if (response.status < 200 || response.status > 299) throw Error('Integration rejected delivery')
-  if (item.kind === 'ovelio' && JSON.parse(response.body).results?.some((r: any) => r.status === 'failed'))
-    throw Error('Analytics event rejected')
+  if (item.kind === 'ovelio') {
+    // A 207 can contain partial errors. Bind the acknowledgement to the event.
+    z.object({
+      results: z.tuple([
+        z.object({ idempotencyKey: z.literal(event.id), status: z.enum(['accepted', 'duplicate']) }),
+      ]),
+    }).parse(JSON.parse(response.body))
+  }
+  if (item.kind === 'ovelio-hook') {
+    z.union([
+      z.object({ received: z.literal(true), duplicate: z.literal(true) }),
+      z.object({
+        received: z.literal(true),
+        outcome: z.literal('accepted'),
+        contactId: z.number().int().positive(),
+      }),
+    ]).parse(JSON.parse(response.body))
+  }
+}
+
+// The SIGNAL receiver accepts one signed event per project. Use an observed
+// form entry and settled GBP order. Never infer a referrer or convert money.
+async function deliverSignal(
+  c: Ctx,
+  item: { id: string; url: string; secret: string },
+  event: { id: string; topic: string; created_at: Date; payload: { id?: string; contactId?: string } },
+  send: typeof safeFetch
+) {
+  const sale = event.topic === 'conversion.created'
+  if (!sale && event.topic !== 'contact.created') return
+  const [entry] = await c.q(
+    `select e.id,e.form_id,e.social_link_id from crm_entries e
+    join contacts p on (p.workspace_id,p.id)=(e.workspace_id,e.contact_id)
+    where p.id=$1 and not p.suppressed and e.created_at<=(select created_at from events where id=$2)
+    order by e.created_at desc,e.id limit 1 for share of p,e`,
+    [event.payload.contactId, event.id]
+  )
+  if (!entry) return
+  let valuePence = 0
+  if (sale) {
+    const [order] = await c.q(
+      `select o.price from sales_orders o
+      join conversions v on (o.workspace_id,o.id,o.contact_id)=(v.workspace_id,v.id,v.contact_id)
+      where o.id=$1 and o.contact_id=$2 and o.live and o.status='paid' and o.settled_at is not null
+        and v.evidence='stripe' and v.currency='GBP' and o.currency='GBP' and v.value*100=o.price
+      for share of o,v`,
+      [event.payload.id, event.payload.contactId]
+    )
+    if (!order) return
+    valuePence = order.price
+  }
+  const landingUrl =
+    origin +
+    '/api/v1/forms/' +
+    c.wid +
+    '/' +
+    entry.form_id +
+    (entry.social_link_id ? '?from=' + entry.social_link_id : '')
+  const externalRef = 'ownvero:' + (sale ? event.payload.id : entry.id)
+  const body = JSON.stringify({
+    externalRef,
+    eventType: sale ? 'conversion' : 'enquiry',
+    landingUrl,
+    valuePence,
+  })
+  const ts = String(Date.now())
+  const result = await send(item.url, {
+    method: 'POST',
+    body,
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': externalRef,
+      'X-Signal-Timestamp': ts,
+      'X-Signal-Signature':
+        'sha256=' +
+        createHmac('sha256', unseal(item.secret))
+          .update(ts + '.' + body)
+          .digest('hex'),
+    },
+  })
+  if (![200, 201].includes(result.status)) throw Error('SIGNAL rejected delivery')
+  const receipt = z
+    .object({
+      accepted: z.literal(true),
+      id: z.string().regex(/^[a-z0-9_-]{1,128}$/i),
+      duplicate: z.boolean(),
+    })
+    .parse(JSON.parse(result.body))
+  await c.emit('outbox.signal', {
+    integrationId: item.id,
+    eventId: event.id,
+    remoteId: receipt.id,
+    duplicate: receipt.duplicate,
+  })
 }
