@@ -109,7 +109,8 @@ export const handoffs: Record<string, Action> = {
   },
   'integrations/check': {
     role: 'admin',
-    run: async (c, b) => reconcile(c, z.uuid().parse(b.id)),
+    run: async (c, b) =>
+      reconcile(c, z.uuid().parse(b.id), safeFetch, z.uuid().optional().parse(b.envelopeId)),
   },
   'integrations/review': {
     role: 'admin',
@@ -265,10 +266,15 @@ const ticket = z.object({
   ticket: z.object({ id: z.uuid(), status: z.enum(['open', 'pending', 'snoozed', 'resolved']) }),
   commitments: z.array(z.object({ completed_at: z.string().nullable(), overdue: z.boolean() })),
 })
-export async function reconcile(c: Ctx, id: string, send = safeFetch) {
+export async function reconcile(c: Ctx, id: string, send = safeFetch, envelopeId?: string) {
   if (c.demo) fail('Checks require a live workspace.', 403)
   const row = await load(c, id)
-  if (!row?.remote_id || row.status !== 'accepted') fail('No accepted handoff found.', 404)
+  // An operator can supply a candidate envelope when a POST timed out. A
+  // read can only bind it after matching both the ID and the request metadata.
+  if (envelopeId && (row?.status !== 'uncertain' || row.kind !== 'pactora' || row.remote_id))
+    fail('Only an uncertain PACTORA draft can be linked.', 409)
+  const remoteId = envelopeId || row?.remote_id
+  if (!remoteId || (!envelopeId && row.status !== 'accepted')) fail('No accepted handoff found.', 404)
   const token = unseal(row.secret)
   const path =
     row.kind === 'pactora'
@@ -276,7 +282,7 @@ export async function reconcile(c: Ctx, id: string, send = safeFetch) {
       : row.kind === 'workforce'
         ? '/api/tasks/'
         : '/api/v1/ticket?id='
-  const result = await send(new URL(row.url).origin + path + row.remote_id, {
+  const result = await send(new URL(row.url).origin + path + remoteId, {
     method: 'GET',
     headers: { Authorization: 'Bearer ' + (row.kind === 'workforce' ? JSON.parse(token).token : token) },
   })
@@ -286,7 +292,7 @@ export async function reconcile(c: Ctx, id: string, send = safeFetch) {
     const data: unknown = JSON.parse(result.body)
     if (row.kind === 'pactora') {
       const record = envelope(id).parse(data)
-      if (record.id !== row.remote_id) throw Error()
+      if (record.id !== remoteId) throw Error()
       status = record.status
       if (status === 'completed')
         z.object({ completedAt: z.iso.datetime(), files: z.object({ signed: z.string().min(1) }) }).parse(
@@ -294,12 +300,12 @@ export async function reconcile(c: Ctx, id: string, send = safeFetch) {
         )
     } else if (row.kind === 'workforce') {
       const record = task.parse(data)
-      if (record.id !== row.remote_id) throw Error()
+      if (record.id !== remoteId) throw Error()
       status = record.status.state
       if (status === 'TASK_STATE_COMPLETED') review = record.artifacts[0]?.parts[0].data
     } else {
       const record = ticket.parse(data)
-      if (record.ticket.id !== row.remote_id) throw Error()
+      if (record.ticket.id !== remoteId) throw Error()
       status = record.ticket.status
       commitments = {
         open: record.commitments.filter((x) => !x.completed_at).length,
@@ -310,11 +316,11 @@ export async function reconcile(c: Ctx, id: string, send = safeFetch) {
     fail('Could not confirm the remote record. Check the provider directly.', 502)
   }
   const digest = review ? hash(JSON.stringify(review)) : null
-  await c.q(
-    `update integration_handoffs set remote_state=$2,checked_at=clock_timestamp(),result_digest=$3,
-    reviewed_by=case when result_digest=$3 then reviewed_by end where id=$1`,
-    [id, status, digest]
+  const [saved] = await c.q(
+    `update integration_handoffs set remote_id=$4,status='accepted',remote_state=$2,checked_at=clock_timestamp(),result_digest=$3,
+    reviewed_by=case when result_digest=$3 then reviewed_by end where id=$1 returning reviewed_by is not null reviewed`,
+    [id, status, digest, remoteId]
   )
-  await c.emit('audit.handoff_checked', { id, status })
-  return { status, review, digest, commitments }
+  await c.emit(envelopeId ? 'audit.handoff_recovered' : 'audit.handoff_checked', { id, status })
+  return { status, review, digest, commitments, reviewed: saved.reviewed }
 }

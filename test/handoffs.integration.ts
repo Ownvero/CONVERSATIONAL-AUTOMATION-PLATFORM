@@ -398,3 +398,37 @@ test('OVELIO checks receipt identity and fails closed on partial success', async
       )
     })
   ))
+
+test('an uncertain agreement can only be linked by reading a provider envelope bound to that request', async () =>
+  fixture(async (wid, uid) =>
+    tenant(wid, async (c) => {
+      c.uid = uid
+      const i = await add(c, 'pactora'),
+        p = await person(c)
+      const row = await queue(c, draft(i.id, p))
+      await deliverEvent(c, { handoffId: row.id }, async () => response({}, 503))
+      const { reconcile } = await import('../src/server/handoffs')
+      const remote = id()
+      const envelope = { id: remote, object: 'envelope', status: 'draft' }
+      const wrong = async () => response({ ...envelope, metadata: { ownveroRequest: id() } })
+      await assert.rejects(reconcile(c, row.id, wrong, remote))
+      assert.deepEqual(await c.q('select status,remote_id from integration_handoffs'), [
+        { status: 'uncertain', remote_id: null },
+      ])
+      const result = await reconcile(
+        c,
+        row.id,
+        async (url, opts) => {
+          assert.equal(opts?.method, 'GET')
+          assert.equal(url, 'https://example.org/api/v1/envelopes/' + remote)
+          return response({ ...envelope, metadata: { ownveroRequest: row.id } })
+        },
+        remote
+      )
+      assert.equal(result.status, 'draft')
+      assert.deepEqual(await c.q('select status,remote_id from integration_handoffs'), [
+        { status: 'accepted', remote_id: remote },
+      ])
+      await assert.rejects(reconcile(c, row.id, wrong, id()))
+    })
+  ))
