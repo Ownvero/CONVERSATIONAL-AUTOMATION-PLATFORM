@@ -31,7 +31,17 @@ import {
   Empty,
   ChannelIcon,
 } from './kit'
-import { channels, metaProviders, accountLabels, tokenLabels, type Provider } from '../shared/channels'
+import {
+  channels,
+  metaProviders,
+  accountLabels,
+  tokenLabels,
+  providerRegistry,
+  REGISTRY_VERSION,
+  resolveChannelState,
+  type ChannelLifecycleState,
+  type Provider,
+} from '../shared/channels'
 import './channels.css'
 
 type Channel = Provider | 'webchat'
@@ -41,7 +51,8 @@ type Account = {
   channel: Channel
   account: string
   name: string
-  status: 'connected' | 'disconnected' | 'error'
+  status: 'connected' | 'disconnected' | 'error' | ChannelLifecycleState
+  lifecycle?: ChannelLifecycleState
   checked_at?: string
   last_hook_at?: string
   expires_at?: string
@@ -111,7 +122,7 @@ const tips: Record<Provider, string> = {
     'In Resend, route inbound mail to this address. Add this endpoint for email.received, email.delivered, email.bounced, email.failed and email.complained.',
   sms: 'Set the incoming message URL for this Twilio number to this exact address and choose HTTP POST. Outbound messages include the status callback.',
   tiktok:
-    'Add this webhook in your TikTok developer app. Use a signed developer event to confirm receipt. Business messaging is disabled.',
+    'Add this webhook in your TikTok developer app. Use a signed developer event to confirm receipt. Business messaging is disabled unless partner approval and regional eligibility are verified.',
 }
 function formatDate(value?: string) {
   return value
@@ -165,24 +176,36 @@ function Compare({ close }: { close: () => void }) {
       open
       title="Channel capabilities"
       onClose={close}
-      description="What you can receive and send depends on your app permissions and provider approval."
+      description={`Provider capability registry ${REGISTRY_VERSION}. Separates implemented, fixture-verified and live-verified capabilities by provider.`}
     >
       <div className="ch-comparison">
         {order.map((key) => {
           const data = catalog[key]
+          const spec = providerRegistry[key]
           return (
             <section className="ch-compare-row" key={key}>
               <div className="row">
                 <ChannelIcon channel={key} size={27} />
-                <h3>{data.name}</h3>
+                <div>
+                  <h3>{data.name}</h3>
+                  <small className="muted">{spec.apiVersion}</small>
+                </div>
               </div>
               <div>
                 <strong>Receive</strong>
                 <p>{data.inbound}</p>
+                <div className="row" style={{ flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                  {spec.supportedTriggers.map((t) => (
+                    <Badge key={t.id} tone={!t.enabled ? 'gray' : t.verification === 'LIVE-VERIFIED' ? 'green' : 'blue'}>
+                      {t.label} · {t.enabled ? t.verification : 'Disabled'}
+                    </Badge>
+                  ))}
+                </div>
               </div>
               <div>
                 <strong>Send</strong>
                 <p>{data.outbound}</p>
+                <small className="muted">Regions: {spec.regions.eligible}</small>
               </div>
               <p className="ch-limits">{data.limits}</p>
             </section>
@@ -194,10 +217,12 @@ function Compare({ close }: { close: () => void }) {
 }
 
 function stateLabel(account: Account, demo: boolean) {
-  if (account.status === 'disconnected') return <Badge>Disconnected</Badge>
-  if (account.status === 'error') return <Badge tone="red">Check access</Badge>
-  if (account.expires_at && Date.parse(account.expires_at) <= Date.now())
-    return <Badge tone="red">Expired</Badge>
+  const state = account.lifecycle || resolveChannelState(account)
+  if (state === 'disconnected') return <Badge>Disconnected</Badge>
+  if (state === 'configured') return <Badge tone="blue">Configured</Badge>
+  if (state === 'awaiting_approval') return <Badge tone="amber">Awaiting approval</Badge>
+  if (state === 'revoked') return <Badge tone="red">Revoked</Badge>
+  if (state === 'degraded') return <Badge tone="red">Degraded</Badge>
   if (demo) return <Badge tone="purple">Demo</Badge>
   if (['youtube', 'bluesky'].includes(account.channel)) return <Badge tone="purple">Read-only</Badge>
   if (account.channel === 'tiktok' && !account.expires_at) return <Badge tone="amber">Events only</Badge>

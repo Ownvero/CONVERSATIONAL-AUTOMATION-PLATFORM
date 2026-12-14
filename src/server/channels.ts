@@ -37,13 +37,20 @@ import { allowLive, credentials, hook, refreshJob, saveTemplate, callback } from
 export { actions } from './channels.connect'
 
 async function authorizedTemplate(c: Ctx, connection: any, message: any, k: Keys) {
-  const { name, language } = message.meta.template
+  const { name, language, params } = message.meta.template
+  const hasParams = Array.isArray(params) && params.length > 0
   const [existing] = await c.q(
-    "select * from whatsapp_templates where workspace_id=$1 and connection_id=$2 and name=$3 and language=$4 and status='APPROVED' and usable",
+    `select * from whatsapp_templates where workspace_id=$1 and connection_id=$2 and name=$3 and language=$4 and status='APPROVED'
+     and (usable or variables>0)`,
     [c.wid, connection.id, name, language]
   )
-  if (!existing || !/^\d+$/.test(existing.provider_id) || existing.body !== message.body)
+  if (!existing || !/^\d+$/.test(existing.provider_id))
+    throw permanent('Use an approved WhatsApp text template')
+  const expectedVars = Number(existing.variables || 0)
+  if (expectedVars === 0 && (!existing.usable || existing.body !== message.body))
     throw permanent('Use the exact approved WhatsApp text template')
+  if (expectedVars > 0 && (!hasParams || params.length !== expectedVars))
+    throw permanent(`Provide ${expectedVars} template parameter(s) matching the approved WhatsApp template`)
   // A missed rejection, edit or suspension callback must not authorize a send.
   const current = templateRow(
     await callProvider({
@@ -54,7 +61,12 @@ async function authorizedTemplate(c: Ctx, connection: any, message: any, k: Keys
   if (current.name !== name || current.language !== language || current.provider_id !== existing.provider_id)
     throw permanent('WhatsApp template identity changed')
   await saveTemplate(c, connection.id, current)
-  if (!current.usable || current.status !== 'APPROVED' || current.body !== message.body)
+  const validNow =
+    current.status === 'APPROVED' &&
+    (expectedVars === 0
+      ? current.usable && current.body === message.body
+      : current.parameterized && current.variables === expectedVars)
+  if (!validNow)
     throw permanent('WhatsApp template has changed or lost approval')
 }
 export async function send(
@@ -78,9 +90,16 @@ export async function send(
     if (unified() || process.env.INSTAGRAM_LIVE_SENDS === 'false')
       throw permanent('Connect through Meta and enable Instagram sending first.')
   }
+  if (connection.channel === 'tiktok') {
+    const { tikTokMessagingEligibility } = await import('./channels.tiktok')
+    const check = tikTokMessagingEligibility(connection.config)
+    if (!check.eligible) throw permanent(check.reason || 'TikTok business messaging is unavailable')
+    message = { ...message, meta: { ...message.meta, tiktokMessagingEligible: true } }
+  }
   if (connection.config?.expiresAt && Date.parse(connection.config.expiresAt) <= Date.now())
     throw permanent('Credentials expired. Reconnect this account.')
   const k = credentials(connection)
+  if (connection.channel === 'tiktok' && connection.config?.messagingGrant) k.businessMessaging = true
   let request
   try {
     request = buildRequest(

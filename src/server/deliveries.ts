@@ -191,12 +191,19 @@ export async function dispatch(
     }
     if (m.meta.template) {
       const [tpl] = await c.q(
-        "select body from whatsapp_templates where connection_id=$1 and name=$2 and language=$3 and status='APPROVED' and usable",
+        "select body,usable,variables from whatsapp_templates where connection_id=$1 and name=$2 and language=$3 and status='APPROVED' and (usable or variables>0)",
         [n.id, m.meta.template.name, m.meta.template.language]
       )
-      if (!tpl || (m.campaign_id && tpl.body !== m.body))
+      const params = Array.isArray(m.meta.template.params) ? m.meta.template.params : []
+      const expectedVars = Number(tpl?.variables || 0)
+      const valid =
+        tpl &&
+        (expectedVars === 0
+          ? tpl.usable && (!m.campaign_id || tpl.body === m.body)
+          : params.length === expectedVars)
+      if (!valid)
         return settle(c, m, 'blocked', 'WhatsApp template is unavailable.')
-      await c.q('update messages set body=$2 where id=$1', [mid, tpl.body])
+      if (expectedVars === 0) await c.q('update messages set body=$2 where id=$1', [mid, tpl.body])
     }
     if (c.demo || i.channel === 'webchat') return settle(c, m, c.demo ? 'demo' : 'sent')
     if (isUnified(row)) await instagram.activity(c, n.id, m, kindOf(m), 'sending')

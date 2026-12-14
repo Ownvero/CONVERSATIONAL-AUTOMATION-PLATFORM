@@ -103,6 +103,45 @@ export async function tikTokVideos(k: Keys, cursor: number | undefined, request 
   return { videos: data.data.videos, next: data.data.has_more ? data.data.cursor : undefined }
 }
 
+import { checkTikTokMessagingEligibility } from '../shared/channel-registry'
+
+const businessApi = 'https://business-api.tiktok.com/open_api/v1.3'
+
+export function tikTokMessagingEligibility(config: Record<string, any> = {}) {
+  return checkTikTokMessagingEligibility({
+    appApproved: process.env.TIKTOK_MESSAGING_APPROVED === 'true',
+    businessAccount: config.businessAccount === true,
+    messagingGrant: config.messagingGrant === true,
+    region: typeof config.region === 'string' ? config.region : '',
+  })
+}
+
+export function buildTikTokBusinessMessage(
+  account: string,
+  k: Keys,
+  conversationOrRecipient: string,
+  text: string,
+  referralCode?: string
+) {
+  if (!k.token) throw permanent('TikTok Business Messaging access token is missing.')
+  if (!text.trim() || text.length > 2000)
+    throw permanent('TikTok Business Messaging text must be 1 to 2,000 characters.')
+  if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(conversationOrRecipient))
+    throw permanent('Invalid TikTok Business Messaging recipient or conversation identifier.')
+  return jsonPost(
+    businessApi + '/business/message/send/',
+    {
+      business_id: openId.parse(account),
+      recipient_type: 'CONVERSATION',
+      recipient: conversationOrRecipient,
+      message_type: 'TEXT',
+      text: { body: text },
+      ...(referralCode ? { referral_context: { ref: referralCode.slice(0, 250) } } : {}),
+    },
+    { 'Access-Token': k.token }
+  )
+}
+
 export async function revokeTikTok(k: Keys, request = callProvider) {
   if (k.token && k.clientKey && k.appSecret)
     await request(
@@ -113,3 +152,4 @@ export async function revokeTikTok(k: Keys, request = callProvider) {
       })
     )
 }
+

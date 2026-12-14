@@ -21,6 +21,16 @@ export function allowed({
   if (suppressed || consent === 'revoked') return 'Contact has opted out.'
   if (human && !manual) return 'A teammate has taken over.'
   if (
+    channel === 'tiktok' &&
+    meta?.tiktokMessagingEligible === true &&
+    !campaign
+  ) {
+    const age = lastInbound ? Date.now() - new Date(lastInbound).getTime() : Infinity
+    return age >= 0 && age < 48 * 3600000
+      ? null
+      : 'TikTok Business Messaging 48-hour reply window is closed.'
+  }
+  if (
     !['email', 'sms', 'telegram', 'whatsapp', 'webchat', 'instagram', 'messenger', 'line', 'viber'].includes(
       channel
     )
@@ -33,7 +43,8 @@ export function allowed({
   const recent = age >= 0 && age < 86400000
   if (['instagram', 'messenger'].includes(channel) && meta?.commentId) {
     const elapsed = Date.now() - new Date(meta.commentAt).getTime()
-    return elapsed >= 0 && elapsed < 7 * 86400000 && !meta.live
+    const liveAllowed = !meta.live || meta.liveEntitled === true
+    return elapsed >= 0 && elapsed < 7 * 86400000 && liveAllowed
       ? null
       : 'Private reply is outside the permitted window.'
   }

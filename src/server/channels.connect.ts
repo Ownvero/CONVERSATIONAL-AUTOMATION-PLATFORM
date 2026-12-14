@@ -28,9 +28,17 @@ import {
   callProvider,
   jsonPost,
   templateRow,
+  extractTemplateVariables,
   permanent,
 } from './channels.adapters'
-import { metaProviders, providers, type Provider } from '../shared/channels'
+import {
+  metaProviders,
+  providers,
+  providerRegistry,
+  REGISTRY_VERSION,
+  resolveChannelState,
+  type Provider,
+} from '../shared/channels'
 
 const who = z.object({ connectionId: z.uuid() })
 const numeric = z
@@ -581,10 +589,21 @@ async function icebreakers(c: Ctx, b: any) {
 
 export async function saveTemplate(c: Ctx, connectionId: string, t: ReturnType<typeof templateRow>) {
   await c.q(
-    `insert into whatsapp_templates(connection_id,provider_id,name,language,status,category,body,usable)
-    values($1,$2,$3,$4,$5,$6,$7,$8) on conflict(workspace_id,connection_id,name,language)
-    do update set provider_id=excluded.provider_id,status=excluded.status,category=excluded.category,body=excluded.body,usable=excluded.usable,updated_at=now()`,
-    [connectionId, t.provider_id, t.name, t.language, t.status, t.category, t.body, t.usable]
+    `insert into whatsapp_templates(connection_id,provider_id,name,language,status,category,body,usable,components,variables)
+    values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict(workspace_id,connection_id,name,language)
+    do update set provider_id=excluded.provider_id,status=excluded.status,category=excluded.category,body=excluded.body,usable=excluded.usable,components=excluded.components,variables=excluded.variables,updated_at=now()`,
+    [
+      connectionId,
+      t.provider_id,
+      t.name,
+      t.language,
+      t.status,
+      t.category,
+      t.body,
+      t.usable,
+      JSON.stringify(t.components || []),
+      t.variables || 0,
+    ]
   )
 }
 async function sync(c: Ctx, b: any) {
@@ -625,56 +644,109 @@ async function sync(c: Ctx, b: any) {
 }
 async function submit(c: Ctx, b: any) {
   allowLive(c)
-  const { name, language, body, category } = z
+  const { name, language, body, category, examples } = z
     .object({
       name: z.string().regex(/^[a-z0-9_]{1,512}$/),
       language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/),
-      category: z.enum(['MARKETING', 'UTILITY']),
-      body: z
-        .string()
-        .trim()
-        .min(1)
-        .max(1024)
-        .regex(/^[^{}]+$/),
+      category: z.enum(['MARKETING', 'UTILITY', 'AUTHENTICATION']),
+      body: z.string().trim().min(1).max(1024),
+      examples: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     })
     .parse(b)
+  const vars = extractTemplateVariables(body)
+  if (!vars.valid)
+    fail('Template variables must be sequential placeholders like {{1}}, {{2}} without stray braces.')
+  if (vars.count > 0 && (!examples || examples.length !== vars.count))
+    fail(`Provide ${vars.count} example value(s) matching the template placeholders.`)
   const row = await getConnection(c, b, true)
   if (row.channel !== 'whatsapp') fail('Select a WhatsApp number')
   const k = credentials(row)
+  const bodyComponent: Record<string, any> = { type: 'BODY', text: body }
+  if (vars.count > 0 && examples) bodyComponent.example = { body_text: [examples] }
+  const components = [bodyComponent]
   const response = await callProvider(
     jsonPost(
       fb + '/' + k.waba + '/message_templates',
-      { name, language, category, components: [{ type: 'BODY', text: body }] },
+      { name, language, category, components },
       bearer(k.token)
     )
   )
-  await saveTemplate(c, row.id, {
+  const parsed = templateRow({
+    id: numeric.parse(String(response.id)),
     name,
     language,
-    body,
     category: response.category || category,
-    provider_id: numeric.parse(String(response.id)),
     status: response.status || 'PENDING',
-    usable: true,
+    components,
   })
+  await saveTemplate(c, row.id, parsed)
   await c.emit('channel.templates', { connectionId: row.id })
-  return { status: response.status || 'PENDING' }
+  return { status: parsed.status, variables: parsed.variables, parameterized: parsed.parameterized }
 }
 
 export const actions: Record<string, Action> = {
+  'channels/registry': {
+    role: 'viewer',
+    read: true,
+    run: async () => ({
+      version: REGISTRY_VERSION,
+      providers: providerRegistry,
+      entitlements: {
+        instagramLiveComments: process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED === 'true',
+        instagramFollowerTrigger: process.env.INSTAGRAM_FOLLOWER_TRIGGER_ENTITLED === 'true',
+        whatsappEmbeddedSignup: Boolean(
+          process.env.WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID && process.env.META_APP_ID
+        ),
+        tiktokBusinessMessaging: process.env.TIKTOK_MESSAGING_APPROVED === 'true',
+      },
+    }),
+  },
+  'channels/whatsapp-signup': {
+    role: 'admin',
+    read: true,
+    run: async (c) => {
+      allowLive(c)
+      const configId = process.env.WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID
+      const appId = process.env.META_APP_ID
+      if (!configId || !appId || !origin.startsWith('https://')) {
+        return {
+          eligible: false,
+          reason:
+            'WhatsApp Embedded Signup requires HTTPS APP_ORIGIN, META_APP_ID and an approved WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID.',
+        }
+      }
+      const state = randomBytes(24).toString('base64url')
+      const url =
+        'https://www.facebook.com/v23.0/dialog/oauth?' +
+        new URLSearchParams({
+          client_id: appId,
+          config_id: configId,
+          redirect_uri: redirectUri,
+          response_type: 'code',
+          override_default_response_type: 'true',
+          state,
+        })
+      return { eligible: true, configId, url }
+    },
+  },
   'channels/list': {
     role: 'viewer',
     read: true,
-    run: async (c) =>
-      c.q(
-        `select k.id,k.name,k.account,k.channel,k.status,k.updated_at,k.config->'unified' as unified,k.config->>'checkedAt' as checked_at,
+    run: async (c) => {
+      const rows = await c.q(
+        `select k.id,k.name,k.account,k.channel,k.status,k.updated_at,k.config,k.config->'unified' as unified,k.config->>'checkedAt' as checked_at,
     k.config->>'expiresAt' as expires_at,k.config->>'subscribedAt' as subscribed_at,k.config->'questions' as questions,
     k.config->>'verifiedName' as verified_name,
     (select max(created_at) from channel_events where workspace_id=$1 and connection_id=k.id) as last_hook_at,
     (select count(*)::int from channel_events where workspace_id=$1 and connection_id=k.id and processed_at is null) as pending
     from connections k where k.workspace_id=$1 order by k.created_at`,
         [c.wid]
-      ),
+      )
+      return rows.map(({ config, ...rest }) => ({
+        ...rest,
+        lifecycle: resolveChannelState({ ...rest, config }),
+      }))
+    },
   },
   'channels/setup': {
     role: 'admin',

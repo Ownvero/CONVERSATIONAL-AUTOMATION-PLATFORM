@@ -158,3 +158,17 @@ export const tokenLabels: Partial<Record<Provider, string>> = {
   email: 'Resend API key',
   sms: 'Twilio auth token',
 }
+
+export {
+  REGISTRY_VERSION,
+  channelLifecycleStates,
+  providerRegistry,
+  resolveChannelState,
+  checkTikTokMessagingEligibility,
+  TIKTOK_MESSAGING_RESTRICTED_REGIONS,
+  type ChannelLifecycleState,
+  type VerificationLevel,
+  type CapabilityItem,
+  type ProviderCapabilitySpec,
+} from './channel-registry'
+

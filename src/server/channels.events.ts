@@ -218,6 +218,38 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
   }
   if (channel === 'tiktok') {
     if (
+      keys.businessMessaging &&
+      (b.event === 'im.message' || b.event === 'message.receive') &&
+      b.content &&
+      typeof b.content === 'object'
+    ) {
+      const m = b.content
+      const sender = String(m.from_user_id || m.sender_open_id || '')
+      const conv = String(m.conversation_id || sender)
+      const msgId = String(m.message_id || '')
+      const at = time(m.timestamp || b.create_time)
+      const text = typeof m.text === 'string' ? m.text : typeof m.text?.body === 'string' ? m.text.body : ''
+      if (sender && sender !== account && msgId && at && text) {
+        events.push({
+          kind: 'in',
+          type: m.referral?.ref ? 'referral' : 'message',
+          eventId: msgId,
+          address: conv,
+          name: typeof m.sender_name === 'string' ? m.sender_name : undefined,
+          text,
+          at,
+          meta: {
+            senderOpenId: sender,
+            conversationId: conv,
+            source: m.referral?.ref || m.referral?.ad_id,
+            adId: m.referral?.ad_id,
+            tiktokBusinessMessaging: true,
+          },
+        })
+      }
+      return events
+    }
+    if (
       b.client_key === (keys.clientKey || account) &&
       (!keys.clientKey || b.user_openid === account) &&
       typeof b.event === 'string'
@@ -386,6 +418,8 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
     if (channel === 'instagram')
       for (const change of list(entry.changes)) {
         const v = change?.value
+        const isLive = String(v?.media?.media_product_type).toUpperCase() === 'LIVE'
+        const liveEntitled = process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED === 'true'
         if (
           change?.field !== 'comments' ||
           !/^\d{1,40}$/.test(v?.id) ||
@@ -396,7 +430,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
           v.is_self ||
           v.from?.is_self ||
           v.is_echo ||
-          String(v.media?.media_product_type).toUpperCase() === 'LIVE'
+          (isLive && !liveEntitled)
         )
           continue
         const at = time(v.timestamp || entry.time)
@@ -416,6 +450,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
             mediaId: v.media?.id,
             source: v.media?.id,
             mediaType: v.media?.media_product_type,
+            ...(isLive ? { live: true, liveEntitled } : {}),
           },
         })
       }
@@ -452,15 +487,15 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         attachment = list(msg.attachments)[0]
       const story = msg.reply_to?.story
       const payload = msg.quick_reply?.payload || m.postback?.payload
-      const referral = m.referral || m.postback?.referral
+      const referral = m.referral || m.postback?.referral || msg.referral
       const type = story
         ? 'story'
         : attachment?.type === 'story_mention'
           ? 'mention'
-          : m.referral
+          : m.referral || msg.referral?.source === 'ADS'
             ? 'referral'
             : 'message'
-      const text = msg.text || m.postback?.title || payload || referral?.ref || ''
+      const text = msg.text || m.postback?.title || payload || referral?.ref || referral?.ad_id || ''
       if (channel === 'instagram' && typeof text !== 'string') continue
       const media = readMedia(attachment)
       if (!text && !media && !story && type === 'message') continue
@@ -473,8 +508,12 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         media,
         at,
         meta: {
-          source: story?.id || referral?.ref,
+          source: story?.id || referral?.ref || referral?.ad_id,
           storyId: story?.id,
+          adId: referral?.ad_id,
+          referralSource: referral?.source,
+          referralType: referral?.type,
+          adTitle: referral?.ads_context_data?.ad_title,
           action: m.postback ? 'postback' : msg.quick_reply ? 'quick_reply' : undefined,
           payload,
           replyTo: msg.reply_to?.mid,

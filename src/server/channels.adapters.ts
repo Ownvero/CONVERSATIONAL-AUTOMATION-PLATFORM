@@ -14,6 +14,7 @@ export type Keys = {
   webhookSecret?: string
   sid?: string
   waba?: string
+  businessMessaging?: boolean
 }
 export type Endpoint = {
   url: string
@@ -150,6 +151,7 @@ const mediaSchema = z.object({
 const template = z.object({
   name: z.string().regex(/^[a-z0-9_]{1,512}$/),
   language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/),
+  params: z.array(z.string().max(1024)).max(20).optional(),
 })
 const textLimits = {
   instagram: 1000,
@@ -160,7 +162,7 @@ const textLimits = {
   sms: 1600,
   youtube: 0,
   bluesky: 0,
-  tiktok: 0,
+  tiktok: 2000,
   line: 5000,
   viber: 7000,
 }
@@ -182,7 +184,24 @@ export function buildRequest(
   const waTemplate = meta.template ? template.parse(meta.template) : undefined
   const labels = buttons || replies
   if (channel === 'youtube' || channel === 'bluesky') throw permanent('This public feed is read-only')
-  if (channel === 'tiktok') throw permanent('TikTok business messaging is unavailable')
+  if (channel === 'tiktok') {
+    if (!keys.businessMessaging || !meta.tiktokMessagingEligible)
+      throw permanent('TikTok business messaging is unavailable')
+    if (media || labels || cards || !text.trim() || text.length > 2000)
+      throw permanent('TikTok Business Messaging supports text replies up to 2,000 characters')
+    return jsonPost(
+      'https://business-api.tiktok.com/open_api/v1.3/business/message/send/',
+      {
+        business_id: account,
+        recipient_type: 'CONVERSATION',
+        recipient: address,
+        message_type: 'TEXT',
+        text: { body: text },
+        ...(meta.source ? { referral_context: { ref: String(meta.source).slice(0, 250) } } : {}),
+      },
+      { 'Access-Token': keys.token! }
+    )
+  }
   if (
     typeof text !== 'string' ||
     (!text.trim() && !media && !cards && !waTemplate) ||
@@ -323,7 +342,20 @@ export function buildRequest(
     )
       throw permanent('Unsupported WhatsApp caption or button count')
     const payload = waTemplate
-      ? { name: waTemplate.name, language: { code: waTemplate.language } }
+      ? {
+          name: waTemplate.name,
+          language: { code: waTemplate.language },
+          ...(waTemplate.params?.length
+            ? {
+                components: [
+                  {
+                    type: 'body',
+                    parameters: waTemplate.params.map((text) => ({ type: 'text', text })),
+                  },
+                ],
+              }
+            : {}),
+        }
       : labels
         ? {
             type: 'button',
@@ -403,16 +435,37 @@ export function deliveryId(channel: Provider, result: any) {
               ? result?.id
               : channel === 'sms'
                 ? result?.sid
-                : result?.message_id
+                : channel === 'tiktok'
+                  ? result?.data?.message_id
+                  : result?.message_id
   if (!value || !['string', 'number'].includes(typeof value))
     throw new Error('Provider did not return a delivery identifier')
   return String(value)
 }
 
+export function extractTemplateVariables(body: string): { valid: boolean; count: number } {
+  const matches = [...body.matchAll(/\{\{(\d+)\}\}/g)]
+  const stripped = body.replace(/\{\{\d+\}\}/g, '')
+  if (/[{}]/.test(stripped)) return { valid: false, count: 0 }
+  if (!matches.length) return { valid: true, count: 0 }
+  const nums = matches.map((m) => Number(m[1]))
+  const unique = [...new Set(nums)].sort((a, b) => a - b)
+  const sequential = unique.every((n, i) => n === i + 1)
+  return { valid: sequential && unique.length <= 20, count: sequential ? unique.length : 0 }
+}
+
 export function templateRow(item: any) {
-  const body = item?.components?.find((c: any) => c.type === 'BODY')?.text || ''
+  const components = Array.isArray(item?.components) ? item.components : []
+  const body = components.find((c: any) => c.type === 'BODY')?.text || ''
+  const vars = extractTemplateVariables(body)
   const usable =
-    !!body && item.components.length === 1 && !/[{}]/.test(body) && item.category !== 'AUTHENTICATION'
+    !!body && components.length === 1 && !/[{}]/.test(body) && item.category !== 'AUTHENTICATION'
+  const parameterized =
+    !!body &&
+    vars.valid &&
+    vars.count > 0 &&
+    components.every((c: any) => ['HEADER', 'BODY', 'FOOTER', 'BUTTONS'].includes(c.type)) &&
+    ['MARKETING', 'UTILITY', 'AUTHENTICATION'].includes(item.category)
   return {
     name: item.name,
     language: item.language,
@@ -421,5 +474,8 @@ export function templateRow(item: any) {
     status: item.status,
     body,
     usable,
+    parameterized,
+    variables: vars.valid ? vars.count : 0,
+    components,
   }
 }

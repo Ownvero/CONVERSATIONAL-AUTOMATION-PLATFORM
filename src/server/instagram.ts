@@ -6,8 +6,10 @@ import {
   blockedReply as fallback,
   composeReply,
   matches,
+  matchRuleText,
   replyBytes,
   validKeyword,
+  type InstagramMatchMode,
 } from '../shared/instagram'
 import {
   approved,
@@ -19,26 +21,46 @@ import {
   tokenOf,
 } from './instagram-meta'
 
-export { matches, fallback }
+export { matches, matchRuleText, fallback }
 export function testUsername() {
   return testAudience() ?? ''
 }
 const key = z.object({ connectionId: z.uuid() })
-const editable = key.extend({ revision: z.uuid().nullable().optional() })
+const editable = key.extend({
+  ruleId: z.uuid().optional(),
+  revision: z.uuid().nullable().optional(),
+})
+const triggerTypeSchema = z
+  .enum(['comment', 'story_reply', 'story_mention', 'dm_keyword', 'ad_referral'])
+  .default('comment')
+const matchModeSchema = z.enum(['word', 'contains', 'exact', 'intent']).default('word')
 const input = editable.extend({
-  keyword: z
+  createNew: z.boolean().optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+  mediaId: z
     .string()
     .trim()
-    .refine(validKeyword, 'Enter one keyword of up to 60 letters, numbers or underscores.'),
+    .max(64)
+    .regex(/^(?:\d{1,40})?$/, 'Use a numeric Instagram post or reel ID')
+    .default(''),
+  triggerType: triggerTypeSchema,
+  matchMode: matchModeSchema,
+  priority: z.number().int().min(1).max(1000).default(100),
+  keyword: z.string().trim().min(1).max(500),
   message: z.string().trim().min(1).max(800),
   link: z.string().trim().max(800),
   publicReply: z.string().trim().max(450).default(''),
   enabled: z.boolean(),
 })
-async function checkRevision(c: Ctx, connectionId: string, revision?: string | null) {
+async function checkRevision(c: Ctx, connectionId: string, revision?: string | null, ruleId?: string) {
   // The parent connection is already locked, including on first creation.
   if (revision === undefined) return
-  const [current] = await c.q('select revision from instagram_rules where connection_id=$1', [connectionId])
+  const [current] = ruleId
+    ? await c.q('select revision from instagram_rules where connection_id=$1 and id=$2', [
+        connectionId,
+        ruleId,
+      ])
+    : await c.q('select revision from instagram_rules where connection_id=$1 and is_primary', [connectionId])
   if ((current?.revision ?? null) !== revision)
     fail('Another administrator changed this automation. Refresh and review it before saving.', 409)
 }
@@ -75,7 +97,11 @@ export const actions: Record<string, Action> = {
         .extend({ offset: z.number().int().nonnegative().default(0) })
         .parse(b)
       const n = await account(c, connectionId)
-      const [rule] = await c.q('select * from instagram_rules where connection_id=$1', [connectionId])
+      const rules = await c.q(
+        'select * from instagram_rules where connection_id=$1 order by is_primary desc, priority asc, created_at asc',
+        [connectionId]
+      )
+      const rule = rules.find((r) => r.is_primary) || rules[0] || null
       const activity = await c.q(
         `select a.*,m.conversation_id from instagram_activity a
    left join messages m on m.id=a.message_id and m.workspace_id=a.workspace_id
@@ -90,7 +116,8 @@ export const actions: Record<string, Action> = {
         reconnect = true
       }
       return {
-        rule: rule || null,
+        rule,
+        rules,
         activity: activity.slice(0, 25),
         more: activity.length > 25,
         approved: approved(),
@@ -103,13 +130,41 @@ export const actions: Record<string, Action> = {
       }
     },
   },
+  'instagram/rules': {
+    role: 'admin',
+    read: true,
+    run: async (c, b) => {
+      const { connectionId } = key.parse(b)
+      await account(c, connectionId)
+      return c.q(
+        'select * from instagram_rules where connection_id=$1 order by is_primary desc, priority asc, created_at asc',
+        [connectionId]
+      )
+    },
+  },
+  'instagram/media': {
+    role: 'admin',
+    read: true,
+    run: async (c, b) => {
+      const { connectionId } = key.parse(b)
+      const n = await account(c, connectionId)
+      const res = await graphCall(
+        tokenOf(n),
+        instagramAccount.parse(n.account) + '/media?fields=id,caption,media_type,media_product_type,permalink,timestamp&limit=25'
+      )
+      return Array.isArray(res?.data) ? res.data : []
+    },
+  },
   'instagram/save': {
     role: 'admin',
     run: async (c, b) => {
       const p = input.parse(b)
+      if (p.matchMode === 'word' && !p.keyword.split(/[,|]/).every((k) => validKeyword(k)))
+        fail('Enter one keyword of up to 60 letters, numbers or underscores.')
       const n = await account(c, p.connectionId, true)
-      await checkRevision(c, p.connectionId, p.revision)
-      secureURL(p.link)
+      if (!p.createNew) await checkRevision(c, p.connectionId, p.revision, p.ruleId)
+      if (p.link) secureURL(p.link)
+      else if (!p.ruleId && !p.createNew) secureURL(p.link)
       if (replyBytes(p.message, p.link) > 1000) fail('Shorten the message or link to fit 1,000 bytes.')
       if (p.enabled) {
         if (!approved()) fail('Sending is disabled by the installation owner.', 403)
@@ -120,28 +175,110 @@ export const actions: Record<string, Action> = {
         }
         if (!(await registered(c, n))) fail('Reconnect Instagram to register comments and messages.')
       }
-      const [r] = await c.q(
-        `insert into instagram_rules(connection_id,keyword,message,link,public_reply,enabled_at)
-    values($1,$2,$3,$4,$5,case when $6 then clock_timestamp() end)
-    on conflict(connection_id) do update set keyword=excluded.keyword,message=excluded.message,link=excluded.link,
-    public_reply=excluded.public_reply,enabled_at=excluded.enabled_at,revision=gen_random_uuid() returning enabled_at`,
-        [n.id, p.keyword, p.message, p.link, p.publicReply, p.enabled]
-      )
-      await c.emit('instagram.rule', { connectionId: n.id, enabled: p.enabled })
+      let r: any
+      if (p.createNew) {
+        const [{ count }] = await c.q(
+          'select count(*)::int as count from instagram_rules where connection_id=$1',
+          [n.id]
+        )
+        if (count >= 50) fail('Limit of 50 concurrent rules per Instagram account reached.')
+        ;[r] = await c.q(
+          `insert into instagram_rules(connection_id,is_primary,name,media_id,trigger_type,match_mode,priority,keyword,message,link,public_reply,enabled_at)
+           values($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,case when $11 then clock_timestamp() end)
+           returning id,revision,enabled_at`,
+          [
+            n.id,
+            p.name || 'Rule · ' + p.keyword.slice(0, 40),
+            p.mediaId,
+            p.triggerType,
+            p.matchMode,
+            p.priority,
+            p.keyword,
+            p.message,
+            p.link,
+            p.publicReply,
+            p.enabled,
+          ]
+        )
+      } else if (p.ruleId) {
+        ;[r] = await c.q(
+          `update instagram_rules set name=coalesce($3,name),media_id=$4,trigger_type=$5,match_mode=$6,priority=$7,
+           keyword=$8,message=$9,link=$10,public_reply=$11,enabled_at=case when $12 then clock_timestamp() end,revision=gen_random_uuid()
+           where connection_id=$1 and id=$2 returning id,revision,enabled_at`,
+          [
+            n.id,
+            p.ruleId,
+            p.name || null,
+            p.mediaId,
+            p.triggerType,
+            p.matchMode,
+            p.priority,
+            p.keyword,
+            p.message,
+            p.link,
+            p.publicReply,
+            p.enabled,
+          ]
+        )
+        if (!r) fail('Instagram rule not found.', 404)
+      } else {
+        ;[r] = await c.q(
+          `insert into instagram_rules(connection_id,is_primary,name,media_id,trigger_type,match_mode,priority,keyword,message,link,public_reply,enabled_at)
+      values($1,true,$2,$3,$4,$5,$6,$7,$8,$9,$10,case when $11 then clock_timestamp() end)
+      on conflict(workspace_id,connection_id) where is_primary do update set name=excluded.name,media_id=excluded.media_id,
+      trigger_type=excluded.trigger_type,match_mode=excluded.match_mode,priority=excluded.priority,keyword=excluded.keyword,
+      message=excluded.message,link=excluded.link,public_reply=excluded.public_reply,enabled_at=excluded.enabled_at,revision=gen_random_uuid()
+      returning id,revision,enabled_at`,
+          [
+            n.id,
+            p.name || 'Default comment rule',
+            p.mediaId,
+            p.triggerType,
+            p.matchMode,
+            p.priority,
+            p.keyword,
+            p.message,
+            p.link,
+            p.publicReply,
+            p.enabled,
+          ]
+        )
+      }
+      await c.emit('instagram.rule', { connectionId: n.id, ruleId: r.id, enabled: p.enabled })
       return r
     },
   },
   'instagram/pause': {
     role: 'admin',
     run: async (c, b) => {
-      const { connectionId, revision } = editable.parse(b)
+      const { connectionId, ruleId, revision } = editable.parse(b)
       await account(c, connectionId, true)
-      await checkRevision(c, connectionId, revision)
-      await c.q(
-        'update instagram_rules set enabled_at=null,revision=gen_random_uuid() where connection_id=$1',
-        [connectionId]
+      await checkRevision(c, connectionId, revision, ruleId)
+      if (ruleId)
+        await c.q(
+          'update instagram_rules set enabled_at=null,revision=gen_random_uuid() where connection_id=$1 and id=$2',
+          [connectionId, ruleId]
+        )
+      else
+        await c.q(
+          'update instagram_rules set enabled_at=null,revision=gen_random_uuid() where connection_id=$1 and is_primary',
+          [connectionId]
+        )
+      await c.emit('instagram.rule', { connectionId, ruleId, enabled: false })
+      return { ok: true }
+    },
+  },
+  'instagram/delete': {
+    role: 'admin',
+    run: async (c, b) => {
+      const { connectionId, ruleId } = key.extend({ ruleId: z.uuid() }).parse(b)
+      await account(c, connectionId, true)
+      const [deleted] = await c.q(
+        'delete from instagram_rules where connection_id=$1 and id=$2 returning id',
+        [connectionId, ruleId]
       )
-      await c.emit('instagram.rule', { connectionId, enabled: false })
+      if (!deleted) fail('Instagram rule not found.', 404)
+      await c.emit('instagram.rule', { connectionId, ruleId, deleted: true })
       return { ok: true }
     },
   },
@@ -221,8 +358,15 @@ export async function onError(c: Ctx, n: any, m: any, kind: string, error: unkno
 // actual creation time. Resolve it from Graph in the worker, never at ingress.
 export async function prepareComment(c: Ctx, n: any, e: Incoming) {
   if (!instagramAccount.safeParse(e.meta?.commentId).success || e.address === n.account) return false
-  const [rule] = await c.q('select * from instagram_rules where connection_id=$1', [n.id])
-  if (!rule?.enabled_at || n.received_at < rule.enabled_at) return false
+  const rules = await c.q(
+    `select * from instagram_rules where connection_id=$1 and trigger_type='comment' and enabled_at is not null order by priority asc, created_at asc`,
+    [n.id]
+  )
+  const earliest = rules.reduce<Date | null>(
+    (min, r) => (!min || r.enabled_at < min ? r.enabled_at : min),
+    null
+  )
+  if (!earliest || n.received_at < earliest) return false
   const audience = testAudience()
   if (audience === null) return false
   if (audience) {
@@ -243,7 +387,7 @@ export async function prepareComment(c: Ctx, n: any, e: Incoming) {
       return retryAt || false
     }
   }
-  if (!currentComment(e.meta.commentAt, rule.enabled_at)) {
+  if (!currentComment(e.meta.commentAt, earliest)) {
     await activity(
       c,
       n.id,
@@ -256,22 +400,37 @@ export async function prepareComment(c: Ctx, n: any, e: Incoming) {
   }
   return true
 }
-export async function matchRule(c: Ctx, connectionId: string, text: string, meta: any) {
-  const [rule] = await c.q(
-    'select * from instagram_rules where connection_id=$1 and enabled_at is not null for share',
-    [connectionId]
+export async function matchRule(
+  c: Ctx,
+  connectionId: string,
+  text: string,
+  meta: any,
+  triggerType: 'comment' | 'story_reply' | 'story_mention' | 'dm_keyword' | 'ad_referral' = 'comment'
+) {
+  const rules = await c.q(
+    `select * from instagram_rules where connection_id=$1 and trigger_type=$2 and enabled_at is not null
+     order by case when media_id<>'' then 0 else 1 end, priority asc, created_at asc for share`,
+    [connectionId, triggerType]
   )
-  if (!rule || !currentComment(meta.commentAt, rule.enabled_at) || !matches(text, rule.keyword)) return
-  return {
-    body: composeReply(rule.message, rule.link),
-    key: 'igdm:' + hash(connectionId + '/' + meta.commentId),
-    meta: {
-      commentId: meta.commentId,
-      commentAt: meta.commentAt,
-      instagramRevision: rule.revision,
-      testUsername: meta.testUsername,
-      publicReply: rule.public_reply,
-    },
+  for (const rule of rules) {
+    if (triggerType === 'comment' && !currentComment(meta.commentAt, rule.enabled_at)) continue
+    if (rule.media_id && rule.media_id !== String(meta.mediaId || meta.source || '')) continue
+    const mode = (rule.match_mode || 'word') as InstagramMatchMode
+    if (!matchRuleText(text, rule.keyword, mode)) continue
+    return {
+      body: composeReply(rule.message, rule.link),
+      key:
+        triggerType === 'comment'
+          ? 'igdm:' + hash(connectionId + '/' + meta.commentId)
+          : 'igrule:' + hash(connectionId + '/' + rule.id + '/' + (meta.eventId || meta.commentId || text)),
+      meta: {
+        ...(meta.commentId ? { commentId: meta.commentId, commentAt: meta.commentAt } : {}),
+        instagramRuleId: rule.id,
+        instagramRevision: rule.revision,
+        testUsername: meta.testUsername,
+        publicReply: rule.public_reply,
+      },
+    }
   }
 }
 
@@ -281,8 +440,9 @@ export async function guard(c: Ctx, n: any, m: any) {
     return 'Only the approved test commenter can receive an automated reply.'
   if (m.meta.instagramRevision) {
     const [active] = await c.q(
-      `select 1 from instagram_rules where connection_id=$1 and revision=$2 and enabled_at is not null and enabled_at<=$3::timestamptz for share`,
-      [n.id, m.meta.instagramRevision, m.meta.commentAt]
+      `select 1 from instagram_rules where connection_id=$1 and revision=$2 and enabled_at is not null
+       and ($3::timestamptz is null or enabled_at<=$3::timestamptz) for share`,
+      [n.id, m.meta.instagramRevision, m.meta.commentAt || null]
     )
     if (!active) return 'The automation was paused or changed.'
   }
