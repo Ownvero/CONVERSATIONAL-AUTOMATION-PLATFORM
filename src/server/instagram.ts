@@ -322,10 +322,7 @@ export const actions: Record<string, Action> = {
         if (reason) fail(reason)
         if (testAudience() && !['comment', 'live_comment'].includes(p.triggerType))
           fail('Test mode allows comments from the approved username only.')
-        if (
-          p.triggerType === 'live_comment' &&
-          (!liveEntitled() || !n.config.subscribedFields?.includes('live_comments'))
-        )
+        if (p.triggerType === 'live_comment' && !liveRegistered(n))
           fail('Register Live comments for this entitled account before enabling this rule.')
         try {
           tokenOf(n)
@@ -645,6 +642,11 @@ export async function guard(c: Ctx, n: any, m: any) {
     return 'Instagram was reconnected after this message was queued.'
   const permission = missingGrant(n, !!m.meta.commentId)
   if (permission) return permission
+  try {
+    tokenOf(n)
+  } catch {
+    return 'Instagram credentials are unavailable. Check access and the installation settings.'
+  }
   if (m.meta.live && !liveRegistered(n)) return 'Live comments are disabled.'
   if (m.meta.accountGeneration && m.meta.accountGeneration !== n.config.generation)
     return 'The original Instagram account grant has changed.'

@@ -855,8 +855,14 @@ export const actions: Record<string, Action> = {
             instagram.tokenOf(row),
             row.account + '?fields=id,username'
           )
-          if (profile.id !== row.account || typeof profile.username !== 'string' || !profile.username.trim())
-            throw new instagram.MetaError('reconnect', 'Instagram did not confirm this account. Reconnect Instagram.')
+          if (
+            !instagram.instagramAccount.safeParse(profile.id).success ||
+            typeof profile.username !== 'string' ||
+            !profile.username.trim()
+          )
+            throw new instagram.MetaError('failed', 'Meta did not confirm this profile. Check access again.')
+          if (profile.id !== row.account)
+            throw new instagram.MetaError('reconnect', 'The Instagram account changed. Reconnect Instagram.')
           verifiedName = '@' + profile.username
           grantedScopes = (await instagram.permissions(instagram.tokenOf(row))) ?? null
           if (grantedScopes && instagram.missingGrant({ config: { grantedScopes } }, true)) {
