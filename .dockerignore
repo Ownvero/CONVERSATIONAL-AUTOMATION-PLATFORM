@@ -13,3 +13,5 @@
 !postcss.config.mjs
 !next.config.mjs
 scripts/bench-*.ts
+
+scripts/soak-*.ts

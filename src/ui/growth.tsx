@@ -31,19 +31,18 @@ export function Growth() {
   const [links, showLinks] = useState(false)
   const [pending, setPending] = useState('')
   const [error, setError] = useState('')
-  const report =
-    useData<
-      {
-        network: string
-        label: string
-        views: number
-        leads: number
-        qualified: number
-        active: boolean
-        form_active: boolean
-        id: string
-      }[]
-    >('social/links')
+  const report = useData<
+    {
+      network: string
+      label: string
+      views: number
+      leads: number
+      qualified: number
+      active: boolean
+      form_active: boolean
+      id: string
+    }[]
+  >('social/links')
   async function draft(item: AutomationTemplate) {
     if (pending) return
     setPending(item.id)
@@ -162,7 +161,7 @@ export function Growth() {
         {report.loading ? (
           <Loading />
         ) : report.data?.length ? (
-          <div className="fn-scroll">
+          <div className="fn-scroll" role="region" aria-label="Recent sources" tabIndex={0}>
             <table className="table">
               <thead>
                 <tr>

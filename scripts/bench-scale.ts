@@ -134,6 +134,8 @@ try {
   const [stats] = await tenant(wid, (c) =>
     c.q(`select count(*)::int as events, count(processed_at)::int as processed,
   percentile_cont(.95) within group(order by extract(epoch from processed_at-created_at)*1000)::int as queue_to_ingest_p95_ms,
+  (select percentile_cont(.95) within group(order by extract(epoch from claimed_at-created_at)*1000)::int
+     from jobs where kind='channels.ingest') as claim_p95_ms,
   (select count(*)::int from messages) messages,(select count(*)::int from contacts) contacts,
   (select count(*)::int from jobs where status<>'done' or attempts<>1) job_issues,
   pg_database_size(current_database())/1048576 as db_mib from channel_events`)

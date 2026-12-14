@@ -7,6 +7,9 @@
 - Instagram permissions are reported granted. No new provider sign-in per operator instruction. Use only already connected authorised accounts and consenting recipients. Do not enable live sending on the sample server. No live acceptance inferred from local tests.
 - To resume, fetch `origin dev/ownvero-v1`, switch to that branch, check `git status`, run `npm ci` and follow [development setup](docs/development.md) on an isolated cluster. Run `npm run migrate` before integration checks. For scale tests use one empty migrated database named `bench_10000`, `bench_100000` or `bench_1000000` per case and run `node --import tsx scripts/bench-scale.ts 10000` with the corresponding size and DATABASE_URL. Retire the disposable database after measurement.
 
+- Merged Studio, AI, commerce, engine, CRM and integration work with the Instagram rules, scope discovery and reconciliation changes. New analytics count active bookings and settled live orders separately from operator records. Rechecked conflicting contact edits by preserving both appointment checks and handoff receipts. The first packaging pass found a test-only soak script in the runtime build context. A subsequent AMD64 build passed after excluding it.
+- Intermediate verification caught an inaccessible scrolling attribution table on a 390 px viewport. The wrapper is now keyboard focusable. The full rerun and packaging results belong in FINAL-BUILD-REPORT.md.
+
 ---
 
 # Ownvero V1 Completion Progress Register

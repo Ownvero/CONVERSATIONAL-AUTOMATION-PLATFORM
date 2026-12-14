@@ -159,7 +159,12 @@ export function Funnel({ days }: { days: number }) {
           {d.sources.length > 0 && (
             <details open>
               <summary>Attribution by account and content</summary>
-              <div className="fn-scroll">
+              <div
+                className="fn-scroll"
+                role="region"
+                aria-label="Attribution by account and content"
+                tabIndex={0}
+              >
                 <table className="table">
                   <thead>
                     <tr>
