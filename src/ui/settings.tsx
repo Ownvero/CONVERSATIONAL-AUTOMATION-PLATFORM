@@ -880,7 +880,7 @@ export function Integrations() {
             {kind === 'key' ? (
               <>
                 <label className="field">
-                  Expires in days (optional, 1–365)
+                  Expires in days (1–365, defaults to 90)
                   <input type="number" name="expiresInDays" min={1} max={365} placeholder="90" />
                 </label>
                 <fieldset className="stack">

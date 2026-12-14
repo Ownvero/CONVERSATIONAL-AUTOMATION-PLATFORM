@@ -14,6 +14,7 @@ export type Role = (typeof roles)[number]
 export type Ctx = {
   wid: string
   uid: string
+  apiKey?: boolean
   role: Role
   demo: boolean
   q: <T = any>(sql: string, params?: any[]) => Promise<T[]>

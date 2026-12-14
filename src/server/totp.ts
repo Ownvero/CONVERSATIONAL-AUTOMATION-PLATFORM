@@ -41,7 +41,12 @@ export function generateTotpSecret(bytes = 20): string {
   return base32Encode(randomBytes(bytes))
 }
 
-export function hotp(secret: Buffer, counter: bigint, digits = 6, algorithm: 'sha1' | 'sha256' = 'sha1'): string {
+export function hotp(
+  secret: Buffer,
+  counter: bigint,
+  digits = 6,
+  algorithm: 'sha1' | 'sha256' = 'sha1'
+): string {
   const msg = Buffer.alloc(8)
   msg.writeBigUInt64BE(counter)
   const mac = createHmac(algorithm, secret).update(msg).digest()
@@ -55,10 +60,36 @@ export function hotp(secret: Buffer, counter: bigint, digits = 6, algorithm: 'sh
   return String(bin % mod).padStart(digits, '0')
 }
 
-export function totpCode(secretBase32: string, timestampMs = Date.now(), stepSeconds = 30, digits = 6): string {
+export function totpCode(
+  secretBase32: string,
+  timestampMs = Date.now(),
+  stepSeconds = 30,
+  digits = 6
+): string {
   const secret = base32Decode(secretBase32)
   const counter = BigInt(Math.floor(timestampMs / 1000 / stepSeconds))
   return hotp(secret, counter, digits)
+}
+
+export function matchingTotpStep(
+  secretBase32: string,
+  code: string,
+  timestampMs = Date.now(),
+  window = 1,
+  stepSeconds = 30
+): bigint | null {
+  const clean = code.replace(/[\s-]+/g, '')
+  if (!/^\d{6}$/.test(clean)) return null
+  const secret = base32Decode(secretBase32)
+  const counter = BigInt(Math.floor(timestampMs / 1000 / stepSeconds))
+  const supplied = Buffer.from(clean, 'utf8')
+  for (let delta = window; delta >= -window; delta--) {
+    if (counter + BigInt(delta) < 0n) continue
+    const expected = Buffer.from(hotp(secret, counter + BigInt(delta), 6), 'utf8')
+    if (expected.length === supplied.length && timingSafeEqual(expected, supplied))
+      return counter + BigInt(delta)
+  }
+  return null
 }
 
 export function verifyTotp(
@@ -68,16 +99,7 @@ export function verifyTotp(
   window = 1,
   stepSeconds = 30
 ): boolean {
-  const clean = code.replace(/[\s-]+/g, '')
-  if (!/^\d{6}$/.test(clean)) return false
-  const secret = base32Decode(secretBase32)
-  const counter = BigInt(Math.floor(timestampMs / 1000 / stepSeconds))
-  const supplied = Buffer.from(clean, 'utf8')
-  for (let delta = -window; delta <= window; delta++) {
-    const expected = Buffer.from(hotp(secret, counter + BigInt(delta), 6), 'utf8')
-    if (expected.length === supplied.length && timingSafeEqual(expected, supplied)) return true
-  }
-  return false
+  return matchingTotpStep(secretBase32, code, timestampMs, window, stepSeconds) !== null
 }
 
 export function otpauthUri(email: string, secretBase32: string, issuer = 'Ownvero'): string {
@@ -106,5 +128,8 @@ export function generateRecoveryCodes(count = 10): string[] {
 }
 
 export function normalizeRecoveryCode(code: string): string {
-  return code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '')
+  return code
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
 }
