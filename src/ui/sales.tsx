@@ -4,9 +4,11 @@ import { useState, type FormEvent } from 'react'
 import { CalendarPlus, CreditCard, Plus, Search, Settings2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, Badge, Button, Empty, ErrorBox, Loading, Modal, Page, useApp, useData } from './kit'
-import { Tabs, useAccess, useDebounce, when } from './crm-common'
+import { Tabs, useAccess, when } from './crm-common'
 import './crm.css'
 import './sales.css'
+import { ContactPicker } from './sales-common'
+import { PipelineView } from './sales-pipeline'
 
 type Item = {
   id: string
@@ -62,44 +64,6 @@ const money = (p: { currency: string; price: number }) =>
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 const time = (s: string) =>
   new Date(s).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
-
-function ContactPicker() {
-  const [search, setSearch] = useState('')
-  const query = useDebounce(search)
-  const result = useData<{ rows: { id: string; name: string; email: string; source: string }[] }>(
-    'contacts/list',
-    { filters: { q: query, suppressed: false } },
-    false
-  )
-  return (
-    <>
-      <label className="field">
-        Find a contact
-        <input
-          type="search"
-          placeholder="Name, email or channel address"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      </label>
-      <ErrorBox error={result.error} />
-      <label className="field">
-        Contact
-        <select key={query} name="contactId" required defaultValue="">
-          <option value="">
-            {result.loading ? 'Searching…' : result.data?.rows.length ? 'Select a contact' : 'No matches'}
-          </option>
-          {query === search &&
-            result.data?.rows.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} · {c.email || c.source + ' · ' + c.id.slice(0, 8)}
-              </option>
-            ))}
-        </select>
-      </label>
-    </>
-  )
-}
 
 const captions = {
   create: 'Add catalogue item',
@@ -548,7 +512,8 @@ export function Sales() {
         </>
       }
     >
-      <Tabs items={['Calendar', 'Catalogue', 'Orders']} active={tab} onChange={change} />
+      <Tabs items={['Calendar', 'Catalogue', 'Orders', 'Pipeline']} active={tab} onChange={change} />
+      {tab === 'Pipeline' && <PipelineView />}
       {error && (
         <div className="stack">
           <ErrorBox error={error} />

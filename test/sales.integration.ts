@@ -262,3 +262,55 @@ test('Stripe test mode does not consume inventory or count toward revenue, stale
     assert.deepEqual(current.totals, [])
     assert.equal((await tenant(wid, (c) => c.q('select id from conversions'))).length, 0)
   }))
+
+test('pipeline scores confirmed facts, excludes unavailable products, rejects races and verifies paid outcomes without extra revenue', async () =>
+  fixture(async (wid, uid) => {
+    const { run, request, deliver, paid, session, orderId } = await checkout(wid, uid)
+    const criteria = ['Need', 'Budget', 'Timeline', 'Authority']
+    const stages = ['Discovery', 'Proposal', 'Decision']
+    const { id: pipelineId } = await run('sales/pipeline', { name: 'New business', criteria, stages })
+    const details = {
+      name: 'Design guide',
+      stage: 0,
+      estimate: 2000,
+      currency: 'GBP',
+      confirmed: [0],
+      request: '',
+    }
+    const input = { ...details, pipelineId, contactId: request.contactId, requestId: id() }
+    await assert.rejects(run('sales/opportunity', { ...input, confirmed: [1, 1] }), /distinct criteria/)
+    await assert.rejects(run('sales/opportunity', { ...input, stage: 3 }), /valid stage/)
+    const { id: deal } = await run('sales/opportunity', input)
+    assert.equal((await run('sales/opportunity', input)).id, deal)
+    const list = () => run('sales/opportunities', { pipelineId })
+    assert.equal((await list()).rows[0].score, 25)
+    assert.equal((await list()).rows[0].next, 'Confirm Budget')
+    assert.equal((await list()).rows[0].suggestion, undefined)
+    await run('sales/create', { ...product, name: 'Guide to design', price: 999 })
+    assert.deepEqual((await list()).rows[0].suggestion.matched, ['guide', 'design'])
+    assert.deepEqual((await list()).summary, [{ stage: 0, deals: 1, currency: 'GBP', minor: '2000' }])
+    const update = { id: deal, ...details, revision: 1, status: 'open', request: 'quote' }
+    await run('sales/progress', update)
+    await assert.rejects(run('sales/progress', update), /has changed/)
+    assert.equal((await list()).rows[0].next, 'Prepare the requested quote')
+    assert.equal(
+      (await tenant(wid, (c) => c.q("select id from events where topic='sales.quote_requested'"))).length,
+      1
+    )
+    const close = { id: deal, ...details, revision: 2, status: 'paid', orderId }
+    await assert.rejects(run('sales/progress', close), /verified Stripe/)
+    await deliver(paid, session.id)
+    const other = await run('contacts/add', { name: 'Another buyer' })
+    const wrong = await run('sales/opportunity', { ...input, contactId: other.id, requestId: id() })
+    await assert.rejects(run('sales/progress', { ...close, id: wrong.id, revision: 1 }), /verified Stripe/)
+    assert.equal((await run('sales/payments', { id: deal }))[0].id, orderId)
+    await run('sales/progress', close)
+    assert.equal((await run('sales/payments', { id: deal })).length, 0)
+    const record = await run('contacts/portable', { id: request.contactId })
+    assert.equal(record.opportunities[0].status, 'paid')
+    assert.equal(record.conversions.length, 1)
+    assert.equal(record.conversions[0].value, '12.34')
+    await run('contacts/delete', { id: request.contactId, confirm: 'A customer' })
+    assert.equal((await list()).rows.length, 1)
+    assert.equal((await run('sales/list')).orders[0].contact_id, null)
+  }))

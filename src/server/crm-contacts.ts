@@ -166,6 +166,12 @@ async function detail(c: Ctx, personId: string, portable = false) {
       )
   const sales = portable
     ? {
+        opportunities: await c.q(
+          `select d.*,f.name pipeline,f.stages,f.criteria from sales_opportunities d
+            join sales_pipelines f on f.id=d.pipeline_id and f.workspace_id=d.workspace_id
+            where d.workspace_id=$1 and d.contact_id=$2`,
+          args
+        ),
         appointments: await c.q(
           `select b.id,b.cancelled,b.created_at,i.name,s.resource,s.starts_at,s.ends_at
       from sales_bookings b join sales_slots s on s.workspace_id=b.workspace_id and s.id=b.slot_id
@@ -376,6 +382,7 @@ export const contacts: Record<string, Action> = {
         'crm_activity',
         'conversions',
         'sales_bookings',
+        'sales_opportunities',
         'sales_orders',
         'crm_entries',
         'campaign_targets',
@@ -423,6 +430,7 @@ export const contacts: Record<string, Action> = {
  and not exists(select from conversations x where x.workspace_id=$1 and x.contact_id=p.id and (x.status='open' or x.updated_at>=now()-make_interval(days=>$2)))
  and not exists(select from campaign_targets t join campaigns a on a.id=t.campaign_id and a.workspace_id=t.workspace_id where t.workspace_id=$1 and t.contact_id=p.id and a.status in ('scheduled','running'))
  and not exists(select from flow_runs r where r.workspace_id=$1 and r.contact_id=p.id and r.status in ('running','sleeping','waiting','paused'))
+ and not exists(select from sales_opportunities d where d.workspace_id=$1 and d.contact_id=p.id and d.status='open')
  and not exists(select from sales_bookings b join sales_slots s on s.id=b.slot_id and s.workspace_id=b.workspace_id where b.workspace_id=$1 and b.contact_id=p.id and not b.cancelled and s.ends_at>now())
  and not exists(select from sales_orders o where o.workspace_id=$1 and o.contact_id=p.id and o.status not in ('paid','expired','failed'))
  and not exists(select from crm_activity a where a.workspace_id=$1 and a.contact_id=p.id and a.created_at>=now()-make_interval(days=>$2))

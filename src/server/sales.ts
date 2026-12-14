@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { type Ctx, type Action, fail } from './core'
 import { getPerson, activity } from './crm-contacts'
 import { recordOutcome } from './sales-outcomes'
+import { pipelines } from './sales-pipeline'
 import { stripe } from './sales-stripe'
 export { routes } from './sales-stripe'
 
@@ -48,6 +49,7 @@ const describe = (s: any) => [s.name, s.resource, s.starts_at.toISOString()].joi
 
 export const actions: Record<string, Action> = {
   ...stripe,
+  ...pipelines,
   'sales/list': {
     role: 'viewer',
     read: true,
