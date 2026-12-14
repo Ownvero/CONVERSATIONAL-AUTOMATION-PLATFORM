@@ -54,6 +54,19 @@ function key() {
   if (!/^[0-9a-f]{64}$/i.test(process.env.MASTER_KEY || '')) throw new Error('Require 32-byte hex MASTER_KEY')
   return Buffer.from(process.env.MASTER_KEY!, 'hex')
 }
+function previousKey(): Buffer | null {
+  if (demoKey) return null
+  const prev = process.env.MASTER_KEY_PREVIOUS || ''
+  if (!prev) return null
+  if (!/^[0-9a-f]{64}$/i.test(prev)) throw new Error('Require 32-byte hex MASTER_KEY_PREVIOUS')
+  return Buffer.from(prev, 'hex')
+}
+function decryptWith(v: string, k: Buffer) {
+  const b = Buffer.from(v, 'base64url'),
+    cipher = createDecipheriv('aes-256-gcm', k, b.subarray(0, 12))
+  cipher.setAuthTag(b.subarray(-16))
+  return Buffer.concat([cipher.update(b.subarray(12, -16)), cipher.final()]).toString()
+}
 export function seal(v: string) {
   const iv = randomBytes(12),
     cipher = createCipheriv('aes-256-gcm', key(), iv)
@@ -62,10 +75,13 @@ export function seal(v: string) {
   )
 }
 export function unseal(v: string) {
-  const b = Buffer.from(v, 'base64url'),
-    cipher = createDecipheriv('aes-256-gcm', key(), b.subarray(0, 12))
-  cipher.setAuthTag(b.subarray(-16))
-  return Buffer.concat([cipher.update(b.subarray(12, -16)), cipher.final()]).toString()
+  try {
+    return decryptWith(v, key())
+  } catch (err) {
+    const prev = previousKey()
+    if (!prev) throw err
+    return decryptWith(v, prev)
+  }
 }
 export async function password(v: string, salt = randomBytes(16).toString('hex')) {
   const buf = await new Promise<Buffer>((resolve, reject) =>

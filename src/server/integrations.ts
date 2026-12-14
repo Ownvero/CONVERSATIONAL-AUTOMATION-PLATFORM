@@ -24,7 +24,9 @@ export const actions: Record<string, Action> = {
         `select id,kind,name,created_at,case when kind in ('product','booking','payment') then url else '' end url from integrations order by created_at desc`
       ),
       keys: ['owner', 'admin'].includes(c.role)
-        ? await c.q('select id,name,scopes,created_at from api_keys order by created_at desc')
+        ? await c.q(
+            'select id,name,scopes,expires_at,last_used_at,created_at from api_keys order by created_at desc'
+          )
         : [],
       scopes,
     }),
@@ -33,16 +35,39 @@ export const actions: Record<string, Action> = {
     role: 'admin',
     run: async (c, b) => {
       const input = z
-        .object({ name: z.string().trim().min(1).max(80), scopes: z.array(z.enum(scopes)).min(1).max(12) })
+        .object({
+          name: z.string().trim().min(1).max(80),
+          scopes: z.array(z.enum(scopes)).min(1).max(12),
+          expiresInDays: z.coerce.number().int().min(1).max(365).optional(),
+        })
         .parse(b)
       const key = 'ov_' + randomBytes(32).toString('base64url')
-      await c.q('insert into api_keys(name,scopes,user_id,digest) values($1,$2,$3,$4)', [
-        input.name,
-        input.scopes,
-        c.uid,
-        hash(key),
-      ])
-      return { key }
+      const expiresAt = input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 86400000) : null
+      const [row] = await c.q(
+        'insert into api_keys(name,scopes,user_id,digest,expires_at) values($1,$2,$3,$4,$5) returning id,expires_at',
+        [input.name, input.scopes, c.uid, hash(key), expiresAt]
+      )
+      return { id: row.id, key, expiresAt: row.expires_at }
+    },
+  },
+  'integrations/rotate-key': {
+    role: 'admin',
+    run: async (c, b) => {
+      const p = z
+        .object({ id: z.uuid(), expiresInDays: z.coerce.number().int().min(1).max(365).optional() })
+        .parse(b)
+      const [prev] = await c.q('delete from api_keys where id=$1 returning name,scopes,expires_at', [p.id])
+      if (!prev) fail('API key not found.', 404)
+      const key = 'ov_' + randomBytes(32).toString('base64url')
+      const expiresAt = p.expiresInDays
+        ? new Date(Date.now() + p.expiresInDays * 86400000)
+        : prev.expires_at || null
+      const [row] = await c.q(
+        'insert into api_keys(name,scopes,user_id,digest,expires_at) values($1,$2,$3,$4,$5) returning id,expires_at',
+        [prev.name, prev.scopes, c.uid, hash(key), expiresAt]
+      )
+      await c.emit('audit.api_key_rotated', { name: prev.name })
+      return { id: row.id, key, expiresAt: row.expires_at }
     },
   },
   'integrations/revoke': {

@@ -61,85 +61,266 @@ function Block({ title, desc, children }: { title: string; desc?: string; childr
     </article>
   )
 }
+function SecurityPanels() {
+  const { user, preview, refresh } = useApp()
+  const { busy, submit } = useSubmit()
+  const sessions = useData<{ sessions: any[] }>('auth/sessions')
+  const [setup, setSetup] = useState<{ secret: string; otpauthUrl: string; qr: string } | null>(null)
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
+  const [disableOpen, setDisableOpen] = useState(false)
+  const mfaEnabled = !!(user as any).mfa_enabled
+
+  return (
+    <div className="settings-pair">
+      <Block
+        title="Two-factor authentication"
+        desc="Protect your account with an RFC 6238 authenticator app and single-use recovery codes."
+      >
+        <div className="row">
+          <ShieldCheck size={18} />
+          <Badge tone={mfaEnabled ? 'green' : 'gray'}>{mfaEnabled ? 'Enabled' : 'Not enabled'}</Badge>
+        </div>
+        {preview ? (
+          <p className="muted">Two-factor authentication is available on live self-hosted installations.</p>
+        ) : mfaEnabled ? (
+          <div className="row">
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => setDisableOpen(true)}>
+              Disable 2FA
+            </Button>
+          </div>
+        ) : (
+          <div>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => submit('auth/mfa/setup', {}, (r) => setSetup(r))}
+            >
+              <ShieldCheck size={15} />
+              Set up authenticator app
+            </Button>
+          </div>
+        )}
+        {setup && (
+          <Modal open title="Set up two-factor authentication" onClose={() => setSetup(null)}>
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                const b = fields(e)
+                submit('auth/mfa/enable', { code: b.code }, (r) => {
+                  setSetup(null)
+                  setRecoveryCodes(r.recoveryCodes || [])
+                  refresh()
+                })
+              }}
+            >
+              <p className="muted">
+                Scan this QR code in your authenticator app or enter the setup key manually, then confirm
+                with a 6-digit code.
+              </p>
+              <div style={{ textAlign: 'center' }}>
+                <img src={setup.qr} alt="Authenticator QR code" width={200} height={200} />
+              </div>
+              <label className="field">
+                Manual setup key
+                <input readOnly value={setup.secret} onFocus={(e) => e.currentTarget.select()} />
+              </label>
+              <label className="field">
+                6-digit verification code
+                <input name="code" required autoComplete="one-time-code" placeholder="123456" maxLength={16} />
+              </label>
+              <Button type="submit" disabled={busy}>
+                Verify and enable 2FA
+              </Button>
+            </form>
+          </Modal>
+        )}
+        {!!recoveryCodes.length && (
+          <Modal
+            open
+            title="Save your recovery codes"
+            description="Each code works once if you lose access to your authenticator app. They will not be shown again."
+            onClose={() => setRecoveryCodes([])}
+          >
+            <div className="stack">
+              <pre style={{ padding: '12px', borderRadius: '8px', background: 'var(--bg-soft, #f4f4f6)' }}>
+                {recoveryCodes.join('\n')}
+              </pre>
+              <Button
+                variant="outline"
+                onClick={() =>
+                  navigator.clipboard
+                    .writeText(recoveryCodes.join('\n'))
+                    .then(() => toast.success('Recovery codes copied'))
+                    .catch(() => toast.error('Copy the codes manually'))
+                }
+              >
+                <Copy size={14} />
+                Copy recovery codes
+              </Button>
+            </div>
+          </Modal>
+        )}
+        {disableOpen && (
+          <Modal open title="Disable two-factor authentication" onClose={() => setDisableOpen(false)}>
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                const b = fields(e)
+                submit('auth/mfa/disable', { password: b.password, code: b.code }, () => {
+                  setDisableOpen(false)
+                  refresh()
+                })
+              }}
+            >
+              <label className="field">
+                Current password
+                <input type="password" name="password" required autoComplete="current-password" />
+              </label>
+              <label className="field">
+                Authenticator or recovery code
+                <input name="code" required autoComplete="one-time-code" />
+              </label>
+              <Button type="submit" variant="destructive" disabled={busy}>
+                Disable 2FA
+              </Button>
+            </form>
+          </Modal>
+        )}
+      </Block>
+      <Block
+        title="Active sessions"
+        desc="Review signed-in browsers and revoke any device you do not recognize."
+      >
+        <ErrorBox error={sessions.error} />
+        {!sessions.data ? (
+          <Loading />
+        ) : !sessions.data.sessions.length ? (
+          <p className="muted">No active browser sessions.</p>
+        ) : (
+          <>
+            {sessions.data.sessions.map((s: any) => (
+              <div className="ov-rule" key={s.ref}>
+                <div>
+                  <strong>
+                    {s.workspace_name} {s.current && <Badge tone="green">Current</Badge>}
+                  </strong>
+                  <p className="muted">
+                    {s.user_agent ? s.user_agent.slice(0, 64) : 'Browser session'} · Expires{' '}
+                    {new Date(s.expires_at).toLocaleString()}
+                  </p>
+                </div>
+                {!s.current && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => submit('auth/revoke-session', { ref: s.ref }, sessions.reload)}
+                  >
+                    Revoke
+                  </Button>
+                )}
+              </div>
+            ))}
+            {sessions.data.sessions.length > 1 && (
+              <div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => submit('auth/revoke-others', {}, sessions.reload)}
+                >
+                  Sign out all other sessions
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </Block>
+    </div>
+  )
+}
 function General() {
   const { workspace, user, preview, refresh } = useApp(),
     { busy, submit } = useSubmit()
   return (
-    <div className="settings-pair">
-      {['owner', 'admin'].includes(user.role) && (
-        <Block
-          title="Workspace preferences"
-          desc="Manage how your workspace appears to everyone on the team."
-        >
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              const b = fields(e)
-              submit('account/settings', { ...b, retention: Number(b.retention) }, refresh)
-            }}
+    <div className="stack">
+      <div className="settings-pair">
+        {['owner', 'admin'].includes(user.role) && (
+          <Block
+            title="Workspace preferences"
+            desc="Manage how your workspace appears to everyone on the team."
           >
-            <label className="field">
-              Workspace name
-              <input required name="name" defaultValue={workspace.name} maxLength={80} />
-            </label>
-            <label className="field">
-              Message retention in days
-              <input
-                type="number"
-                name="retention"
-                required
-                min={0}
-                max={3650}
-                defaultValue={workspace.settings.retention || 0}
-              />
-            </label>
-            <small className="muted">
-              Zero retains history indefinitely. A positive value permanently deletes older messages and their
-              attachments during maintenance. Contact retention is managed in Contacts.
-            </small>
-            <div>
-              <Button disabled={busy} type="submit">
-                Save preferences
-              </Button>
-            </div>
-          </form>
-        </Block>
-      )}
-      <Block title="Your account">
-        <div className="row">
-          <Avatar name={user.name} size={42} />
-          <div>
-            <strong>{user.name}</strong>
-            <p className="muted">{user.email}</p>
-          </div>
-        </div>
-        <Badge tone="purple">{user.role}</Badge>
-        {preview ? (
-          <p className="muted">
-            In this sample workspace, credentials and external sends are disabled. Set up a live installation
-            to manage users and passwords.
-          </p>
-        ) : (
-          <form
-            className="stack"
-            onSubmit={(e) => submit('auth/password', fields(e), () => location.reload())}
-          >
-            <label className="field">
-              Current password
-              <input name="existing" type="password" autoComplete="current-password" required />
-            </label>
-            <label className="field">
-              New password
-              <input name="next" type="password" minLength={12} autoComplete="new-password" required />
-            </label>
-            <div>
-              <Button disabled={busy} type="submit" variant="outline">
-                Change password and sign out
-              </Button>
-            </div>
-          </form>
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                const b = fields(e)
+                submit('account/settings', { ...b, retention: Number(b.retention) }, refresh)
+              }}
+            >
+              <label className="field">
+                Workspace name
+                <input required name="name" defaultValue={workspace.name} maxLength={80} />
+              </label>
+              <label className="field">
+                Message retention in days
+                <input
+                  type="number"
+                  name="retention"
+                  required
+                  min={0}
+                  max={3650}
+                  defaultValue={workspace.settings.retention || 0}
+                />
+              </label>
+              <small className="muted">
+                Zero retains history indefinitely. A positive value permanently deletes older messages and their
+                attachments during maintenance. Contact retention is managed in Contacts.
+              </small>
+              <div>
+                <Button disabled={busy} type="submit">
+                  Save preferences
+                </Button>
+              </div>
+            </form>
+          </Block>
         )}
-      </Block>
+        <Block title="Your account">
+          <div className="row">
+            <Avatar name={user.name} size={42} />
+            <div>
+              <strong>{user.name}</strong>
+              <p className="muted">{user.email}</p>
+            </div>
+          </div>
+          <Badge tone="purple">{user.role}</Badge>
+          {preview ? (
+            <p className="muted">
+              In this sample workspace, credentials and external sends are disabled. Set up a live installation
+              to manage users and passwords.
+            </p>
+          ) : (
+            <form
+              className="stack"
+              onSubmit={(e) => submit('auth/password', fields(e), () => location.reload())}
+            >
+              <label className="field">
+                Current password
+                <input name="existing" type="password" autoComplete="current-password" required />
+              </label>
+              <label className="field">
+                New password
+                <input name="next" type="password" minLength={12} autoComplete="new-password" required />
+              </label>
+              <div>
+                <Button disabled={busy} type="submit" variant="outline">
+                  Change password and sign out
+                </Button>
+              </div>
+            </form>
+          )}
+        </Block>
+      </div>
+      <SecurityPanels />
     </div>
   )
 }
@@ -166,6 +347,16 @@ function Team() {
             </p>
           </div>
           <Badge>{m.role}</Badge>
+          {!workspace.demo && roles.includes(m.role) && user.id !== m.id && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => submit('team/reset-password', { id: m.id }, (r) => setInvite(r.url))}
+            >
+              Reset password
+            </Button>
+          )}
           {roles.includes(m.role) && user.id !== m.id && (
             <Button size="sm" variant="outline" onClick={() => set(m)}>
               Edit
@@ -459,7 +650,8 @@ export function Integrations() {
     links = ['booking', 'payment', 'product']
   function save(e: FormEvent<HTMLFormElement>) {
     const form = new FormData(e.currentTarget)
-    const b = fields(e)
+    const b: Record<string, any> = fields(e)
+    if (!b.expiresInDays) delete b.expiresInDays
     submit(
       kind === 'key' ? 'integrations/key' : 'integrations/add',
       { kind, ...b, scopes: form.getAll('scopes') },
@@ -481,6 +673,8 @@ export function Integrations() {
                 <strong>{x.name}</strong>
                 <p className="muted">
                   {catalogue.find((t) => t[0] === x.kind)?.[1]} {x.scopes?.join(', ')}
+                  {x.expires_at ? ` · Expires ${new Date(x.expires_at).toLocaleDateString()}` : ''}
+                  {x.last_used_at ? ` · Last used ${new Date(x.last_used_at).toLocaleDateString()}` : ''}
                 </p>
               </div>
               {x.url && (
@@ -496,6 +690,23 @@ export function Integrations() {
                 >
                   <Copy size={14} />
                   Copy
+                </Button>
+              )}
+              {admin && x.kind === 'key' && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm('Rotate ' + x.name + '? The previous key will stop working immediately.'))
+                      submit('integrations/rotate-key', { id: x.id }, (r) => {
+                        setToken(r.key || '')
+                        reload()
+                      })
+                  }}
+                >
+                  <RefreshCw size={14} />
+                  Rotate
                 </Button>
               )}
               {admin && x.kind === 'pactora' && (
@@ -581,15 +792,21 @@ export function Integrations() {
               <input name="name" required maxLength={80} />
             </label>
             {kind === 'key' ? (
-              <fieldset className="stack">
-                <legend>Permissions</legend>
-                {data?.scopes.map((s: string) => (
-                  <label className="row" key={s}>
-                    <input name="scopes" type="checkbox" value={s} />
-                    {s.replace('/', ' · ')}
-                  </label>
-                ))}
-              </fieldset>
+              <>
+                <label className="field">
+                  Expires in days (optional, 1–365)
+                  <input type="number" name="expiresInDays" min={1} max={365} placeholder="90" />
+                </label>
+                <fieldset className="stack">
+                  <legend>Permissions</legend>
+                  {data?.scopes.map((s: string) => (
+                    <label className="row" key={s}>
+                      <input name="scopes" type="checkbox" value={s} />
+                      {s.replace('/', ' · ')}
+                    </label>
+                  ))}
+                </fieldset>
+              </>
             ) : (
               <>
                 <label className="field">

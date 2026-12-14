@@ -146,13 +146,17 @@ function Login({
   preview,
   load,
   invite,
+  reset,
 }: {
   error: string
   preview: boolean
   load: () => Promise<void>
   invite?: string
+  reset?: string
 }) {
   const [show, setShow] = useState(false)
+  const [mfaNeeded, setMfaNeeded] = useState(false)
+  const [resetDone, setResetDone] = useState(false)
   const [err, setErr] = useState(error),
     [busy, setBusy] = useState(false)
   return (
@@ -200,14 +204,22 @@ function Login({
             setBusy(true)
             setErr('')
             try {
+              const body = Object.fromEntries(new FormData(e.currentTarget))
+              if (reset) {
+                await api('auth/reset', { email: body.email, next: body.password, token: reset })
+                setResetDone(true)
+                location.replace('#overview')
+                return
+              }
               await api(
                 invite ? 'auth/accept' : 'auth/login',
-                preview ? { demo: true } : { ...Object.fromEntries(new FormData(e.currentTarget)), invite }
+                preview ? { demo: true } : { ...body, invite }
               )
               preference('logout', '', true)
               if (invite) location.replace('#channels')
               await load()
             } catch (e: any) {
+              if (/authenticator|recovery code/i.test(e.message || '')) setMfaNeeded(true)
               setErr(e.message)
             } finally {
               setBusy(false)
@@ -215,13 +227,17 @@ function Login({
           }}
         >
           <Brand />
-          <h1>{invite ? 'Join your workspace' : 'Welcome back'}</h1>
+          <h1>{reset ? 'Reset your password' : invite ? 'Join your workspace' : 'Welcome back'}</h1>
           <p className="muted">
-            {invite
-              ? 'Enter the invited email address and choose a password of at least 12 characters.'
-              : preview
-                ? 'Explore a sample workspace with local delivery.'
-                : 'Sign in to your workspace.'}
+            {resetDone
+              ? 'Your password has been updated and all prior sessions were signed out. Sign in with your new password.'
+              : reset
+                ? 'Enter your account email and choose a new password of at least 12 characters.'
+                : invite
+                  ? 'Enter the invited email address and choose a password of at least 12 characters.'
+                  : preview
+                    ? 'Explore a sample workspace with local delivery.'
+                    : 'Sign in to your workspace.'}
           </p>
           <ErrorBox error={err || error} />
           {!preview && (
@@ -231,15 +247,15 @@ function Login({
                 <input type="email" name="email" autoComplete="username" required />
               </label>
               <label className="field">
-                Password
+                {reset ? 'New password' : 'Password'}
                 <span className="ov-password">
                   <input
                     type={show ? 'text' : 'password'}
                     name="password"
-                    minLength={invite ? 12 : undefined}
-                    autoComplete={invite ? 'new-password' : 'current-password'}
+                    minLength={invite || reset ? 12 : undefined}
+                    autoComplete={invite || reset ? 'new-password' : 'current-password'}
                     required
-                    aria-label="Password"
+                    aria-label={reset ? 'New password' : 'Password'}
                   />
                   <button
                     type="button"
@@ -250,24 +266,41 @@ function Login({
                   </button>
                 </span>
               </label>
+              {!invite && !reset && mfaNeeded && (
+                <label className="field">
+                  Authenticator or recovery code
+                  <input
+                    name="totp"
+                    autoComplete="one-time-code"
+                    placeholder="123456 or A1B2C-3D4E5"
+                    required
+                  />
+                </label>
+              )}
             </>
           )}
           <Button type="submit" disabled={busy}>
             {busy
-              ? 'Signing in…'
-              : invite
-                ? 'Accept invitation'
-                : preview
-                  ? 'Open sample workspace'
-                  : 'Sign in'}
+              ? reset
+                ? 'Updating…'
+                : 'Signing in…'
+              : reset
+                ? 'Update password'
+                : invite
+                  ? 'Accept invitation'
+                  : preview
+                    ? 'Open sample workspace'
+                    : 'Sign in'}
             <ArrowRight size={16} />
           </Button>
           {!preview && (
             <small className="ov-access">
               <LockKeyhole size={13} />{' '}
-              {invite
-                ? 'This invitation can only be used once.'
-                : 'Need access? Ask your workspace owner for an invitation.'}
+              {reset
+                ? 'Password recovery links expire after 1 hour and can only be used once.'
+                : invite
+                  ? 'This invitation can only be used once.'
+                  : 'Need access? Ask your workspace owner for an invitation.'}
             </small>
           )}
         </form>
@@ -876,6 +909,7 @@ export default function Home() {
           preview={preview}
           load={load}
           invite={!preview && page === 'invite' ? selectedId : undefined}
+          reset={!preview && page === 'reset' ? selectedId : undefined}
         />
       ) : (
         <AppContext.Provider value={{ ...account, go, selectedId, refresh: load }}>
