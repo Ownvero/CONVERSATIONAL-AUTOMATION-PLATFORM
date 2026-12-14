@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import sanitizeHtml from 'sanitize-html'
 import { type Ctx, fail, origin, seal, tenant, unseal, hash } from './core'
-import { instagramHook, settings, sendInstagram, unified } from './instagram-meta'
+import { instagramHook, settings, sendInstagram, unified, testAudience, approved } from './instagram-meta'
 import { pool } from './core'
 import { prepareComment } from './instagram'
 import { authenticated } from './auth'
@@ -430,7 +430,17 @@ export function routes(app: FastifyInstance) {
         const events = normalize('instagram', route.account, {}, body).filter(
           (e) => e.kind !== 'in' || !e.name || '@' + e.name.toLowerCase() !== n.name.toLowerCase()
         )
-        for (const e of events) if (e.kind === 'in') e.meta.accountGeneration = n.generation
+        for (const e of events) {
+          if (e.kind !== 'in') continue
+          e.meta.accountGeneration = n.generation
+          // Provenance is assigned only on this signature-verified callback.
+          // Never persist the signature, app secret or raw request body.
+          e.meta.signedInstagramWebhook = true
+          if (e.type === 'comment') {
+            e.meta.commentSendingEnabled = approved()
+            e.meta.restrictedAtReceipt = !!testAudience()
+          }
+        }
         await ingest(c, n.id, events)
       })
     return { ok: true }

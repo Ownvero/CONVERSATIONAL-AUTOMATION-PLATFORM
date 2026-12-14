@@ -850,14 +850,15 @@ export const actions: Record<string, Action> = {
       let verifiedName, error, grantedScopes
       try {
         if (row.channel === 'instagram' && row.config.unified) {
+          await instagram.checkAssignment(row)
           const profile = await instagram.graphCall(
             instagram.tokenOf(row),
             row.account + '?fields=id,username'
           )
           if (profile.id !== row.account || typeof profile.username !== 'string' || !profile.username.trim())
-            fail('Instagram did not confirm this account.')
+            throw new instagram.MetaError('reconnect', 'Instagram did not confirm this account. Reconnect Instagram.')
           verifiedName = '@' + profile.username
-          grantedScopes = await instagram.permissions(instagram.tokenOf(row))
+          grantedScopes = (await instagram.permissions(instagram.tokenOf(row))) ?? null
           if (grantedScopes && instagram.missingGrant({ config: { grantedScopes } }, true)) {
             await instagram.revoke(c, row)
             return {
@@ -869,6 +870,7 @@ export const actions: Record<string, Action> = {
       } catch (e: any) {
         if (e instanceof instagram.MetaError) {
           if (e.outcome === 'reconnect') await instagram.revoke(c, row)
+          else await c.q("update connections set config=config-'grantedScopes'-'checkedAt' where id=$1", [row.id])
           return { ok: false, error: e.message }
         }
         if (!e.permanent) throw e

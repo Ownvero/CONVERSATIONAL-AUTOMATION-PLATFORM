@@ -15,6 +15,7 @@ import {
 import {
   approved,
   liveEntitled,
+  liveRegistered,
   missingGrant,
   testAudience,
   graphCall,
@@ -513,7 +514,7 @@ export async function onError(c: Ctx, n: any, m: any, kind: string, error: unkno
 // actual creation time. Resolve it from Graph in the worker, never at ingress.
 export async function prepareComment(c: Ctx, n: any, e: Incoming) {
   if (!instagramAccount.safeParse(e.meta?.commentId).success || e.address === n.account) return false
-  if (e.meta.live && !liveEntitled()) return false
+  if (e.meta.live && !liveRegistered(n)) return false
   const [{ since }] = await c.q(
     'select min(enabled_at) as since from instagram_rules where connection_id=$1 and trigger_type=$2',
     [n.id, e.meta.live ? 'live_comment' : 'comment']
@@ -525,7 +526,8 @@ export async function prepareComment(c: Ctx, n: any, e: Incoming) {
   const earliest = studio && (!since || studio < since) ? studio : since
   if (!earliest || n.received_at < earliest) return false
   const audience = testAudience()
-  if (audience === null) return false
+  if (audience === null || e.meta.commentSendingEnabled === false) return false
+  if (e.meta.restrictedAtReceipt && !audience) return false
   if (audience) {
     if (e.name?.toLowerCase() !== audience) return false
     e.meta.testUsername = audience
@@ -599,6 +601,7 @@ export async function matchRule(
         : 'igrule:' + hash(connectionId + '/' + meta.eventId),
       meta: {
         ...(meta.commentId ? { commentId: meta.commentId, commentAt: meta.commentAt } : {}),
+        accountGeneration: meta.accountGeneration,
         instagramRuleId: rule.id,
         instagramRuleName: rule.name,
         eventAt: meta.eventAt,
@@ -619,21 +622,25 @@ export async function matchRule(
 
 export async function guard(c: Ctx, n: any, m: any) {
   if (!approved()) return 'Sending disabled by installation owner.'
-  if (testUsername() && (!m.meta.instagramRevision || m.meta.testUsername !== testUsername()))
+  if ((m.meta.testUsername || '') !== testUsername() || (testUsername() && !m.meta.instagramRevision))
     return 'Only the approved test commenter can receive an automated reply.'
   if (n.config.connectedAt && !(Date.parse(m.created_at) >= Date.parse(n.config.connectedAt)))
     return 'Instagram was reconnected after this message was queued.'
   const permission = missingGrant(n, !!m.meta.commentId)
   if (permission) return permission
-  if (m.meta.live && !liveEntitled()) return 'Live comments are disabled.'
+  if (m.meta.live && !liveRegistered(n)) return 'Live comments are disabled.'
+  if (m.meta.accountGeneration && m.meta.accountGeneration !== n.config.generation)
+    return 'The original Instagram account grant has changed.'
   if (
     m.meta.commentId &&
     m.run_id &&
     !currentComment(m.meta.commentAt, n.config.studioCommentsAt ? new Date(n.config.studioCommentsAt) : null)
   )
     return 'Studio comments were disabled or changed.'
-  if (m.meta.eventAt && !m.meta.commentId && !(Date.now() - Date.parse(m.meta.eventAt) < 86400000))
-    return 'This request is older than 24 hours.'
+  if (m.meta.eventAt && !m.meta.commentId) {
+    const age = Date.now() - Date.parse(m.meta.eventAt)
+    if (!(age >= 0 && age < 86400000)) return 'This request is outside the 24-hour reply window.'
+  }
   if (m.meta.instagramRevision) {
     const [active] = await c.q(
       `select 1 from instagram_rules where connection_id=$1 and revision=$2 and enabled_at is not null
