@@ -103,9 +103,7 @@ export function Launch({ summary: s, days }: { summary: Summary; days: number })
             : !s.approved
               ? 'Sending is disabled on this installation.'
               : s.keyword
-                ? s.keyword
-                  ? 'New matches for “' + s.keyword + '” trigger a reply.'
-                  : 'Your automation is active.'
+                ? 'New matches for “' + s.keyword + '” trigger a reply.'
                 : s.enabled + ' rules are enabled across your accounts.'
   return (
     <article className="card launch">
