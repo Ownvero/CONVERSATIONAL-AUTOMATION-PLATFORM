@@ -81,3 +81,9 @@ The new recovery migration expires outstanding reset links, scopes team resets t
 ### Operations checkpoint
 
 Fixed queue count joins and duplicate Instagram account counts, Compose environment propagation, recovery database selection, upgrade health checks, verification cleanup and key rotation across credentials, embedded AI gateway secrets and pending event bodies. Eleven PostgreSQL tests and six installer tests passed locally. For a key change stop writers and use the migration owner. Rotation refuses external objects, which require separate migration before retiring a key.
+
+### Integrated development candidate
+
+- Restored direct Instagram rule processing, Studio routing and grant checks. The new rule migration leaves previously inert non-comment rules paused pending review. Signed fixture tests include forced worker death and loss of database connectivity after dispatch.
+- Integrated 41 templates, review and draft history, per-agent limits, retrieval and evaluations, catalogues, team bookings, signed Stripe callbacks, optional Ownvero exchanges, opt-in demo presets, Growth, Sales and first-touch analytics. The new funnel counts confirmed customers separately from recorded conversions.
+- For local browser testing use TEST_BROWSER=chromium, firefox or webkit and TEST_URL against a separately seeded installation. Keep credentials in ignored settings. The Dockerfile can use a transient BuildKit proxy_ca secret for builds behind an intercepting proxy.

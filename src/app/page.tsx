@@ -4,6 +4,8 @@ import dynamic from 'next/dynamic'
 import { Toaster, toast } from 'sonner'
 import {
   LayoutDashboard,
+  Sprout,
+  ShoppingBag,
   Workflow,
   Inbox,
   Users,
@@ -58,7 +60,13 @@ import {
 import { Finder } from '@/ui/finder'
 import { Overview } from '@/ui/overview'
 const pages = [
-  ['overview', 'Overview', LayoutDashboard, Overview],
+  ['overview', 'Home', LayoutDashboard, Overview],
+  [
+    'inbox',
+    'Inbox',
+    Inbox,
+    dynamic(() => import('@/ui/inbox').then((m) => m.Inbox), { loading: Loading, ssr: false }),
+  ],
   [
     'automations',
     'Automations',
@@ -66,10 +74,10 @@ const pages = [
     dynamic(() => import('@/ui/editor').then((m) => m.Automations), { loading: Loading, ssr: false }),
   ],
   [
-    'inbox',
-    'Inbox',
-    Inbox,
-    dynamic(() => import('@/ui/inbox').then((m) => m.Inbox), { loading: Loading, ssr: false }),
+    'agents',
+    'AI Agents',
+    Bot,
+    dynamic(() => import('@/ui/ai').then((m) => m.Agents), { loading: Loading, ssr: false }),
   ],
   [
     'contacts',
@@ -84,10 +92,16 @@ const pages = [
     dynamic(() => import('@/ui/crm').then((m) => m.Campaigns), { loading: Loading, ssr: false }),
   ],
   [
-    'agents',
-    'AI Agents',
-    Bot,
-    dynamic(() => import('@/ui/ai').then((m) => m.Agents), { loading: Loading, ssr: false }),
+    'growth',
+    'Growth',
+    Sprout,
+    dynamic(() => import('@/ui/growth').then((m) => m.Growth), { loading: Loading, ssr: false }),
+  ],
+  [
+    'sales',
+    'Sales',
+    ShoppingBag,
+    dynamic(() => import('@/ui/sales').then((m) => m.Sales), { loading: Loading, ssr: false }),
   ],
   [
     'knowledge',
@@ -125,15 +139,9 @@ function Brand() {
   return (
     <div className="brand">
       <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden>
-        <defs>
-          <linearGradient id="vio" x1="0" y1="0" x2="35" y2="29" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#9175ff" />
-            <stop offset="1" stopColor="#5040eb" />
-          </linearGradient>
-        </defs>
         <g transform="rotate(35 18 18)">
-          <rect x="4" y="2.6" width="20" height="30.8" rx="10" stroke="url(#vio)" strokeWidth="5.1" />
-          <rect x="12" y="2.6" width="20" height="30.8" rx="10" stroke="url(#vio)" strokeWidth="5.1" />
+          <rect x="4" y="2.6" width="20" height="30.8" rx="10" stroke="var(--primary)" strokeWidth="5.1" />
+          <rect x="12" y="2.6" width="20" height="30.8" rx="10" stroke="var(--primary)" strokeWidth="5.1" />
           <path d="M14.55 13v9" stroke="#a7a1ff" strokeWidth="1.35" strokeLinecap="round" />
         </g>
       </svg>
@@ -211,10 +219,7 @@ function Login({
                 location.replace('#overview')
                 return
               }
-              await api(
-                invite ? 'auth/accept' : 'auth/login',
-                preview ? { demo: true } : { ...body, invite }
-              )
+              await api(invite ? 'auth/accept' : 'auth/login', preview ? { demo: true } : { ...body, invite })
               preference('logout', '', true)
               if (invite) location.replace('#channels')
               await load()
@@ -537,9 +542,9 @@ function Shell({
         <nav aria-label="Workspace">
           {pages.map(([key, title, Icon], idx) => (
             <div key={key}>
-              {[0, 5, 8].includes(idx) && (
+              {[0, 4, 10].includes(idx) && (
                 <div className="nav-label">
-                  {idx === 0 ? 'Workspace' : idx === 5 ? 'Intelligence' : 'Manage'}
+                  {idx === 0 ? 'Workspace' : idx === 4 ? 'Customers' : 'Manage'}
                 </div>
               )}
               <a

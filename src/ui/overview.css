@@ -513,3 +513,22 @@
     font-size: 14px;
   }
 }
+
+.ov-kpis.card {
+  gap: 1px;
+  overflow: hidden;
+  background: var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.ov-kpis .kpi {
+  background: var(--panel);
+}
+.kpi-label > span {
+  width: auto;
+  height: auto;
+  color: var(--muted);
+  background: none;
+}
+.kpi-number {
+  font-weight: 600;
+}

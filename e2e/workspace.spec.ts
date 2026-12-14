@@ -6,6 +6,8 @@ const pages = [
   'inbox',
   'contacts',
   'campaigns',
+  'growth',
+  'sales',
   'agents',
   'knowledge',
   'analytics',
