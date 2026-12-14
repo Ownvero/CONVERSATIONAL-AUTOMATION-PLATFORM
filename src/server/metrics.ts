@@ -1,8 +1,10 @@
+import { funnel } from './funnel'
 import { instagramOverview } from './overview'
 import { searchAction } from './search'
 import { z } from 'zod'
 import { type Action, fail, hash } from './core'
 export const actions: Record<string, Action> = {
+  'dashboard/funnel': funnel,
   'dashboard/overview': {
     role: 'viewer',
     read: true,
