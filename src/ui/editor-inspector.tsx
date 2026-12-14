@@ -195,7 +195,12 @@ function TriggerFields({ d, set }: Fields) {
           <Select
             label="Match"
             value={d.match || 'contains'}
-            options={{ contains: 'Contains', starts: 'Starts with', exact: 'Exact match' }}
+            options={{
+              contains: 'Contains',
+              starts: 'Starts with',
+              exact: 'Exact match',
+              intent: 'Intent phrases',
+            }}
             change={(match) => set({ match })}
           />
         </>
@@ -695,6 +700,24 @@ export function Inspector({
           </>
         )}
         {type === 'assign' && <AssignFields {...fields} />}
+        {type === 'approval' && (
+          <>
+            <Text
+              label="Approval prompt"
+              multiline
+              variables={variables}
+              value={d.prompt}
+              hint="Describe what the reviewer should confirm"
+              change={(prompt) => patch({ prompt })}
+            />
+            <Text
+              label="Approving team (optional)"
+              value={d.team}
+              hint="Sales"
+              change={(team) => patch({ team })}
+            />
+          </>
+        )}
         {type === 'subflow' && <NestedFlows {...fields} flowId={flowId} />}
         {type === 'http' && (
           <>

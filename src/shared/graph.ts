@@ -14,6 +14,7 @@ export type Kind =
   | 'http'
   | 'notify'
   | 'assign'
+  | 'approval'
   | 'ai'
   | 'set'
   | 'end'
@@ -31,7 +32,7 @@ export type Edge = {
   sourceHandle?: string | null
 }
 export type Graph = { nodes: Block[]; edges: Edge[] }
-export type Issue = { nodeId: string; message: string }
+export type Issue = { nodeId: string; message: string; severity?: 'error' | 'warning' }
 export const kinds: Kind[] = [
   'trigger',
   'message',
@@ -46,6 +47,7 @@ export const kinds: Kind[] = [
   'http',
   'notify',
   'assign',
+  'approval',
   'ai',
   'set',
   'end',
@@ -62,9 +64,10 @@ export const defaults: Record<Kind, Data> = {
   update: { field: 'stage', value: 'Qualified' },
   tag: { tag: '', remove: false },
   score: { amount: 10 },
-  http: { url: '', method: 'GET', variable: 'response' },
+  http: { url: '', method: 'GET', variable: 'response', retries: 0 },
   notify: { text: '' },
   assign: { team: '', human: true },
+  approval: { prompt: 'Review and approve before continuing', team: '' },
   ai: { task: 'reply', text: '{{text}}', variable: 'answer' },
   set: { variable: 'result', value: '' },
   end: {},
@@ -77,6 +80,8 @@ export function ports(n: Block): string[] {
       return ['a', 'b']
     case 'wait':
       return ['reply', 'timeout']
+    case 'approval':
+      return ['approved', 'rejected']
     case 'end':
       return []
     default:
@@ -94,12 +99,34 @@ const draftData = z
     keyword: draftText,
     source: draftText,
     at: draftText,
+    recurrence: draftText,
+    timezone: draftText,
+    secondaryTriggers: z
+      .array(
+        z
+          .strictObject({
+            event: draftText,
+            keyword: draftText,
+            match: draftText,
+            source: draftText,
+          })
+          .partial()
+      )
+      .max(10),
     tag: draftText,
     text: draftText,
     field: draftText,
     op: draftText,
     value: draftText,
     seconds: z.number(),
+    businessHours: z
+      .strictObject({
+        timezone: draftText,
+        days: z.array(z.number()).max(7),
+        start: draftText,
+        end: draftText,
+      })
+      .partial(),
     variable: draftText,
     percent: z.number(),
     sticky: z.boolean(),
@@ -109,14 +136,18 @@ const draftData = z
     url: draftText,
     method: draftText,
     body: draftText,
+    retries: z.number(),
     team: draftText,
     userId: draftText,
     human: z.boolean(),
+    prompt: draftText,
     task: draftText,
     agentId: draftText,
     instructions: draftText,
     media: z.strictObject({ type: draftText, url: draftText }).partial(),
-    template: z.strictObject({ name: draftText, language: draftText }).partial(),
+    template: z
+      .strictObject({ name: draftText, language: draftText, params: z.array(draftText).max(20) })
+      .partial(),
     buttons: z.array(draftText).max(50),
     quickReplies: z.array(draftText).max(50),
     carousel: z
@@ -209,6 +240,36 @@ const card = z
     image: z.union([url, z.literal('')]).optional(),
   })
   .refine((c) => !!(c.subtitle?.trim() || c.image), 'Add a subtitle or an image')
+const ianaTimezone = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine((v) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: v })
+      return true
+    } catch {
+      return false
+    }
+  }, 'Use a valid IANA time zone')
+
+const hhmm = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24-hour time')
+
+const businessHoursSchema = z.strictObject({
+  timezone: ianaTimezone,
+  days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+  start: hhmm,
+  end: hhmm,
+})
+
+const secondaryTriggerSchema = z.strictObject({
+  event: z.enum(['message', 'keyword', 'comment', 'story', 'mention', 'referral', 'webhook']),
+  match: z.enum(['contains', 'starts', 'exact', 'intent']).optional(),
+  keyword: z.string().max(1000).optional(),
+  source: z.string().max(250).optional(),
+})
+
 const schemas: Record<Kind, z.ZodType> = {
   trigger: z.strictObject({
     label,
@@ -226,10 +287,13 @@ const schemas: Record<Kind, z.ZodType> = {
       'webhook',
     ]),
     channel: z.enum(channels).optional(),
-    match: z.enum(['contains', 'starts', 'exact']).optional(),
+    match: z.enum(['contains', 'starts', 'exact', 'intent']).optional(),
     keyword: z.string().max(1000).optional(),
     source: z.string().max(250).optional(),
     at: z.string().max(80).optional(),
+    recurrence: z.enum(['none', 'daily', 'weekly', 'monthly']).optional(),
+    timezone: ianaTimezone.optional(),
+    secondaryTriggers: z.array(secondaryTriggerSchema).max(10).optional(),
     tag: z.string().max(120).optional(),
   }),
   message: z
@@ -243,6 +307,7 @@ const schemas: Record<Kind, z.ZodType> = {
         .strictObject({
           name: z.string().regex(/^[a-z0-9_]{1,512}$/),
           language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/),
+          params: z.array(z.string().max(1024)).max(20).optional(),
         })
         .optional(),
     })
@@ -257,10 +322,10 @@ const schemas: Record<Kind, z.ZodType> = {
   condition: z.strictObject({
     label,
     field: path,
-    op: z.enum(['eq', 'neq', 'contains', 'gt', 'lt', 'exists', 'tag']),
+    op: z.enum(['eq', 'neq', 'contains', 'gt', 'lt', 'exists', 'tag', 'business_hours']),
     value: text,
   }),
-  delay: z.strictObject({ label, seconds }),
+  delay: z.strictObject({ label, seconds, businessHours: businessHoursSchema.optional() }),
   wait: z.strictObject({ label, seconds, variable }),
   split: z.strictObject({
     label,
@@ -293,6 +358,7 @@ const schemas: Record<Kind, z.ZodType> = {
     url,
     method: z.enum(['GET', 'POST']),
     body: text.optional(),
+    retries: z.number().int().min(0).max(3).optional(),
     variable,
   }),
   notify: z.strictObject({ label, text: nonempty }),
@@ -304,6 +370,12 @@ const schemas: Record<Kind, z.ZodType> = {
       human: z.boolean().optional(),
     })
     .refine((d) => !!(d.team?.trim() || d.userId || d.human), 'Select a teammate, team or human handoff'),
+  approval: z.strictObject({
+    label,
+    prompt: nonempty.max(500),
+    team: z.string().max(120).optional(),
+    userId: optionalId,
+  }),
   ai: z.strictObject({
     label,
     task: z.enum(['reply', 'classify', 'extract', 'retrieve', 'qualify']),
@@ -462,9 +534,10 @@ export function validateGraph(g: Graph): Issue[] {
     out.set(src.id, entries)
   }
   for (const n of g.nodes) {
-    if (['condition', 'trigger', 'wait', 'split'].includes(n.type)) {
+    if (['condition', 'trigger', 'wait', 'split', 'approval'].includes(n.type)) {
       for (const port of ports(n))
-        if (port !== 'timeout' && !out.get(n.id)?.has(port)) add(n.id, 'Connect the ' + port + ' output')
+        if (!['timeout', 'rejected'].includes(port) && !out.get(n.id)?.has(port))
+          add(n.id, 'Connect the ' + port + ' output')
     }
   }
   const seen = new Set<string>(),
@@ -536,7 +609,82 @@ export function bucket(seed: string) {
   for (let i = 0; i < seed.length; i++) value = Math.imul(value ^ seed.charCodeAt(i), 16777619)
   return (value >>> 0) % 100
 }
-export function choose(n: Block, v: Data, seed: string) {
+export function inBusinessHours(
+  cfg: { timezone: string; days: number[]; start: string; end: string },
+  now = new Date()
+): boolean {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: cfg.timezone,
+    weekday: 'short',
+    hourCycle: 'h23',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(now)
+  const part = (k: string) => parts.find((p) => p.type === k)?.value || ''
+  const day = days.indexOf(part('weekday'))
+  const time = part('hour') + ':' + part('minute')
+  if (cfg.start === cfg.end) return cfg.days.includes(day)
+  if (cfg.start < cfg.end) return cfg.days.includes(day) && time >= cfg.start && time < cfg.end
+  return time >= cfg.start ? cfg.days.includes(day) : time < cfg.end && cfg.days.includes((day + 6) % 7)
+}
+
+export function nextBusinessOpening(
+  cfg: { timezone: string; days: number[]; start: string; end: string },
+  from = new Date()
+): Date {
+  if (inBusinessHours(cfg, from)) return from
+  // Advance in 15-minute increments up to 8 days to deterministically find next opening across DST.
+  const base = Math.ceil(from.getTime() / 900000) * 900000
+  for (let i = 0; i < 8 * 24 * 4; i++) {
+    const candidate = new Date(base + i * 900000)
+    if (inBusinessHours(cfg, candidate)) return candidate
+  }
+  return from
+}
+
+/**
+ * Inspect a graph for non-blocking warnings such as unresolved {{variable}} references.
+ */
+export function graphWarnings(g: Graph): Issue[] {
+  const defined = new Set<string>(reserved)
+  for (const n of g.nodes) {
+    if (['wait', 'set', 'http', 'ai'].includes(n.type) && typeof n.data?.variable === 'string' && n.data.variable)
+      defined.add(n.data.variable)
+  }
+  const warnings: Issue[] = []
+  const scan = (nodeId: string, val: unknown) => {
+    if (typeof val !== 'string') return
+    for (const m of val.matchAll(/{{\s*([\w.]{1,256})\s*}}/g)) {
+      const root = m[1].split('.')[0]
+      if (!defined.has(root)) {
+        warnings.push({
+          nodeId,
+          severity: 'warning',
+          message: `Unresolved variable "{{${m[1]}}}" is not defined by any step in this automation`,
+        })
+      }
+    }
+  }
+  for (const n of g.nodes) {
+    const d = n.data || {}
+    scan(n.id, d.text)
+    scan(n.id, d.value)
+    scan(n.id, d.body)
+    scan(n.id, d.tag)
+    scan(n.id, d.prompt)
+    for (const b of d.buttons || []) scan(n.id, b)
+    for (const q of d.quickReplies || []) scan(n.id, q)
+    for (const p of d.template?.params || []) scan(n.id, p)
+    for (const card of d.carousel || []) {
+      scan(n.id, card.title)
+      scan(n.id, card.subtitle)
+    }
+  }
+  return warnings
+}
+
+export function choose(n: Block, v: Data, seed: string, now = new Date()) {
   const d = n.data
   if (n.type === 'split') {
     const key = d.sticky && v.contact?.id ? v.contact.id : seed
@@ -568,6 +716,20 @@ export function choose(n: Block, v: Data, seed: string) {
     case 'tag':
       yes = v.tags?.some((x: string) => x.toLowerCase() === b)
       break
+    case 'business_hours': {
+      // Accepts "HH:MM-HH:MM@Timezone" or bare IANA timezone (default Mon-Fri 09:00-17:00)
+      const raw = interpolate(d.value || '09:00-17:00@UTC', v).trim()
+      const m = raw.match(/^(\d{2}:\d{2})-(\d{2}:\d{2})@(.+)$/)
+      const start = m ? m[1] : '09:00'
+      const end = m ? m[2] : '17:00'
+      const timezone = m ? m[3].trim() : raw || 'UTC'
+      try {
+        yes = inBusinessHours({ timezone, days: [1, 2, 3, 4, 5], start, end }, now)
+      } catch {
+        yes = false
+      }
+      break
+    }
   }
   return yes ? 'yes' : 'no'
 }
@@ -618,23 +780,42 @@ export function applyLocal(n: Block, v: Data, input: Data = v) {
   return ''
 }
 
-export function matches(d: Data, e: Data) {
+function matchSingleTrigger(d: Data, e: Data): boolean {
   if ((d.event === 'keyword' ? 'message' : d.event) !== e.type) return false
   if (d.channel && d.channel !== e.channel) return false
-  if (d.source?.trim() && ![e.meta?.mediaId, e.meta?.source, e.meta?.formId].includes(d.source.trim()))
+  if (
+    d.source?.trim() &&
+    ![e.meta?.mediaId, e.meta?.source, e.meta?.formId, e.meta?.adId].includes(d.source.trim())
+  )
     return false
   if (!d.keyword?.trim()) return true
   const text = (e.text || '').trim().toLowerCase()
+  const tokens = new Set(text.split(/[^\p{L}\p{N}_]+/u).filter(Boolean))
   return d.keyword
     .toLowerCase()
     .split(',')
     .some((s: string) => {
       const k = s.trim()
-      return (
-        !!k &&
-        (d.match === 'exact' ? text === k : d.match === 'starts' ? text.startsWith(k) : text.includes(k))
-      )
+      if (!k) return false
+      if (d.match === 'exact') return text === k
+      if (d.match === 'starts') return text.startsWith(k)
+      if (d.match === 'intent') {
+        if (text.includes(k)) return true
+        const required = k.split(/[^\p{L}\p{N}_]+/u).filter(Boolean)
+        return required.length > 0 && required.every((t) => tokens.has(t))
+      }
+      return text.includes(k)
     })
+}
+
+export function matches(d: Data, e: Data) {
+  if (matchSingleTrigger(d, e)) return true
+  if (Array.isArray(d.secondaryTriggers)) {
+    for (const sec of d.secondaryTriggers) {
+      if (matchSingleTrigger({ ...sec, channel: d.channel }, e)) return true
+    }
+  }
+  return false
 }
 
 export function simulate(
@@ -642,6 +823,7 @@ export function simulate(
   input: {
     text: string
     replies?: string[]
+    approvals?: boolean[]
     contact?: Data
     seed?: string
     subflows?: Record<string, Graph>
@@ -664,7 +846,8 @@ export function simulate(
     structuredClone(input.contact || {})
   )
   let waiting = false,
-    reply = 0
+    reply = 0,
+    approvalIdx = 0
   function visit(graph: Graph, depth: number, flowId?: string) {
     if (depth > 8) throw new Error('Nested workflow depth exceeded')
     const issues = validateGraph(graph)
@@ -717,8 +900,21 @@ export function simulate(
           }
           break
         }
+        case 'approval': {
+          const decision = input.approvals?.[approvalIdx++]
+          if (decision == null) {
+            port = 'approved'
+            detail = 'Approval simulated (approved) · ' + interpolate(d.prompt || '', vars)
+          } else {
+            port = decision ? 'approved' : 'rejected'
+            detail = decision ? 'Approved by reviewer' : 'Rejected by reviewer'
+          }
+          break
+        }
         case 'delay':
-          detail = 'Advance ' + d.seconds + 's'
+          detail = d.businessHours
+            ? `Advance ${d.seconds}s + business hours (${d.businessHours.timezone})`
+            : 'Advance ' + d.seconds + 's'
           break
         case 'assign':
           detail = d.human ? 'Hand over to a person' : 'Assign to ' + (d.team || d.userId)

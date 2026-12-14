@@ -5,6 +5,7 @@ import {
   initialise,
   interpolate,
   messageError,
+  nextBusinessOpening,
   nextNode,
   type Block,
   type Data,
@@ -226,8 +227,26 @@ async function advance(c: Ctx, r: Run, v: Version, n: Block, port: string, detai
       if (target.type === 'wait' && !r.identity_id)
         return stop(c, r, target, new Fault('identity', 'A reply requires a channel identity'))
       r.status = target.type === 'wait' ? 'waiting' : 'sleeping'
-      r.due_at = new Date(Date.now() + target.data.seconds * 1000)
+      let due = new Date(Date.now() + target.data.seconds * 1000)
+      if (target.type === 'delay' && target.data.businessHours) {
+        due = nextBusinessOpening(target.data.businessHours, due)
+      }
+      r.due_at = due
       await record(c, r, target, r.status, 'Until ' + r.due_at.toISOString())
+    } else if (target.type === 'approval') {
+      r.status = 'paused'
+      r.prior_status = 'running'
+      r.pause_reason = 'approval'
+      r.due_at = null
+      const prompt = interpolate(target.data.prompt || 'Approval required', r.vars)
+      await record(c, r, target, 'waiting_approval', prompt)
+      await c.emit('flow.approval_requested', {
+        runId: r.id,
+        flowId: r.flow_id,
+        nodeId: target.id,
+        prompt,
+        team: target.data.team || '',
+      })
     }
   }
   await store(c, r)
@@ -278,8 +297,30 @@ export async function mergeRuns(c: Ctx, from: string, to: string) {
   ])
 }
 
-export async function control(c: Ctx, r: Run, action: 'pause' | 'resume' | 'cancel', reason = 'manual') {
+export async function control(
+  c: Ctx,
+  r: Run,
+  action: 'pause' | 'resume' | 'cancel' | 'approve' | 'reject',
+  reason = 'manual'
+) {
   if (terminal.has(r.status)) fail('The execution has already ended', 409)
+  if (action === 'approve' || action === 'reject') {
+    if (r.status !== 'paused' || r.pause_reason !== 'approval')
+      fail('This execution is not awaiting approval', 409)
+    const v = await currentVersion(c, r)
+    const node = v.graph.nodes.find((n) => n.id === r.node_id)!
+    r.prior_status = null
+    r.pause_reason = null
+    await advance(
+      c,
+      r,
+      v,
+      node,
+      action === 'approve' ? 'approved' : 'rejected',
+      action === 'approve' ? 'Approved by teammate' : 'Rejected by teammate'
+    )
+    return
+  }
   if (action === 'pause') {
     if (r.status === 'paused') return
     r.prior_status = r.status as Live
@@ -288,6 +329,7 @@ export async function control(c: Ctx, r: Run, action: 'pause' | 'resume' | 'canc
   } else {
     if (action === 'resume') {
       if (r.status !== 'paused' || !r.prior_status) fail('Only paused executions can resume', 409)
+      if (r.pause_reason === 'approval') fail('Approve or reject this step instead of resuming', 409)
       const [blocked] = await c.q(
         `select 1 from conversations where workspace_id=$1 and identity_id=$2 and human`,
         [c.wid, r.identity_id]
@@ -582,6 +624,8 @@ async function execute(c: Ctx, r: Run, n: Block, httpFresh: boolean, fetch: type
     case 'assign':
       await assign(c, r, d)
       return d.human ? 'Handed over to a person' : 'Conversation assigned'
+    case 'approval':
+      return 'Approval gate reached'
     case 'ai': {
       try {
         const answer = await runAI(c, {

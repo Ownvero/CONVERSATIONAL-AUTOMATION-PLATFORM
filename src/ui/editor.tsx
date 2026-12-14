@@ -35,9 +35,10 @@ import {
 import { entry, type Draft, type Flow } from './editor-state'
 import { Studio } from './editor-canvas'
 import { Runs } from './editor-debug'
+import { GuidedAutomationModal } from './guided-automation'
 import './editor.css'
 
-type Method = 'new' | 'quick' | 'generate'
+type Method = 'new' | 'quick' | 'generate' | 'guided'
 const options = [
   { id: 'new', icon: FilePlus2, title: 'Start blank' },
   { id: 'quick', icon: Zap, title: 'Quick reply' },
@@ -270,6 +271,12 @@ function Library({ modal }: { modal?: Method }) {
             Templates
           </Button>
           {editable && (
+            <Button variant="outline" onClick={() => go('automations', 'guided')}>
+              <Sparkles size={16} />
+              Guided setup
+            </Button>
+          )}
+          {editable && (
             <Button onClick={() => go('automations', 'new')}>
               <Plus size={17} />
               New automation
@@ -419,7 +426,8 @@ function Library({ modal }: { modal?: Method }) {
           </div>
         )}
       </div>
-      {modal && editable && <Creator initial={modal} close={() => go('automations')} />}
+      {modal === 'guided' && editable && <GuidedAutomationModal close={() => go('automations')} />}
+      {modal && modal !== 'guided' && editable && <Creator initial={modal} close={() => go('automations')} />}
       {runs && <Runs flow={runs} close={() => setRuns(undefined)} />}
     </Page>
   )
@@ -427,7 +435,8 @@ function Library({ modal }: { modal?: Method }) {
 
 export function Automations() {
   const { selectedId, workspace, user } = useApp()
-  const modal = options.find((o) => o.id === selectedId)?.id
+  const modal: Method | undefined =
+    selectedId === 'guided' ? 'guided' : options.find((o) => o.id === selectedId)?.id
   if (selectedId && !modal)
     return <EditorRoute key={[workspace.id, user.id, user.role, selectedId].join('/')} id={selectedId} />
   return <Library key={workspace.id} modal={modal} />

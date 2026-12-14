@@ -53,6 +53,7 @@ export const operators: Record<string, string> = {
   lt: 'less than',
   exists: 'has a value',
   tag: 'has tag',
+  business_hours: 'within business hours',
 }
 export const info: Record<Kind, [string, LucideIcon, string, string]> = {
   trigger: ['Trigger', Zap, 'orange', 'Choose when to start'],
@@ -68,6 +69,7 @@ export const info: Record<Kind, [string, LucideIcon, string, string]> = {
   http: ['HTTP request', Globe, 'slate', 'Call an HTTPS endpoint'],
   notify: ['Internal note', BellRing, 'blue', 'Leave a note in the inbox'],
   assign: ['Assign conversation', UserRoundCheck, 'blue', 'Route to a person or team'],
+  approval: ['Approval gate', UserRoundCheck, 'amber', 'Pause for teammate approval'],
   ai: ['AI task', Sparkles, 'purple', 'Reply, classify or extract'],
   set: ['Set variable', Braces, 'slate', 'Store a reusable value'],
   end: ['End', CircleStop, 'slate', 'Stop this path'],
@@ -78,6 +80,8 @@ export const portName = (port: string, n: Block) =>
     next: 'Next',
     reply: 'Replied',
     timeout: 'Timed out',
+    approved: 'Approved',
+    rejected: 'Rejected',
     yes: 'Yes',
     no: 'No',
     a: 'A · ' + n.data.percent + '%',
@@ -122,6 +126,8 @@ export function summary(n: Block): string {
       return [d.team || (d.userId ? 'Teammate' : 'Unassigned'), d.human && 'Human takeover']
         .filter(Boolean)
         .join(' · ')
+    case 'approval':
+      return d.prompt || 'Require teammate approval'
     case 'score':
       return (d.amount > 0 ? '+' : '') + d.amount + ' points'
     case 'tag':

@@ -38,12 +38,24 @@ function backoff(attempts: number) {
   return Math.min(3600, base + Math.floor(Math.random() * base * 0.2))
 }
 export async function tick(onlyWorkspace?: string) {
+  // Fair workspace allocation: when claiming globally across tenants, prioritize
+  // workspaces with the fewest active working jobs so one high-volume workspace
+  // cannot starve smaller workspaces under backpressure.
   const [job] = (
     await pool.query(
-      `update jobs set lease=gen_random_uuid(),status='working',attempts=attempts+1,due_at=now()+interval '180 seconds'
- where id=(select id from jobs where status in ('pending','working') and due_at<=now() and ($1::uuid is null or workspace_id=$1) order by due_at,id for update skip locked limit 1)
+      onlyWorkspace
+        ? `update jobs set lease=gen_random_uuid(),status='working',attempts=attempts+1,due_at=now()+interval '180 seconds'
+ where id=(select id from jobs where status in ('pending','working') and due_at<=now() and workspace_id=$1 order by due_at,id for update skip locked limit 1)
+ returning *`
+        : `update jobs set lease=gen_random_uuid(),status='working',attempts=attempts+1,due_at=now()+interval '180 seconds'
+ where id=(
+   select j.id from jobs j
+   where j.status in ('pending','working') and j.due_at<=now()
+   order by (select count(*) from jobs w where w.workspace_id=j.workspace_id and w.status='working' and w.due_at>now()), j.due_at, j.id
+   for update skip locked limit 1
+ )
  returning *`,
-      [onlyWorkspace || null]
+      onlyWorkspace ? [onlyWorkspace] : []
     )
   ).rows
   if (!job) return false

@@ -39,7 +39,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge, Button, ChannelIcon, ErrorBox, Modal, useApp } from './kit'
-import { kinds, ports, validateGraph, type Block, type Graph, type Kind } from '../shared/graph'
+import { graphWarnings, kinds, ports, validateGraph, type Block, type Graph, type Kind } from '../shared/graph'
 import { BlockIcon, canEdit, info, portName, Status, summary, title } from './editor-parts'
 import {
   addBlock,
@@ -298,6 +298,7 @@ export function Studio({ initial }: { initial: Flow }) {
   const [origin, setOrigin] = useState<Origin>()
   const [map, setMap] = useState(true)
   const issues = useMemo(() => validateGraph(graph), [graph])
+  const warnings = useMemo(() => graphWarnings(graph), [graph])
   const active = selected.length === 1 ? graph.nodes.find((n) => n.id === selected[0]) : undefined
   const tool = panel === 'inspect' && !active ? undefined : panel
   const openPalette = useCallback((from?: Origin) => {
@@ -895,6 +896,25 @@ export function Studio({ initial }: { initial: Flow }) {
                       <ErrorBox key={i} error={issue.message} />
                     )
                   })}
+                  {warnings.length > 0 && (
+                    <div className="stack" style={{ marginTop: 8 }}>
+                      <small className="muted">
+                        <strong>Warnings ({warnings.length})</strong> — non-blocking, review before publishing.
+                      </small>
+                      {warnings.map((w, i) => {
+                        const n = graph.nodes.find((n) => n.id === w.nodeId)
+                        return n ? (
+                          <button key={'w-' + i} className="ed-step" onClick={() => focus(n.id)}>
+                            <BlockIcon kind={n.type} />
+                            <span>
+                              <strong>{title(n)}</strong>
+                              <small>{w.message}</small>
+                            </span>
+                          </button>
+                        ) : null
+                      })}
+                    </div>
+                  )}
                 </>
               )}
               {tool === 'simulate' && <Simulator graph={graph} focus={(id) => focus(id, false)} />}

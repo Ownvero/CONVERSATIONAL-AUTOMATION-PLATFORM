@@ -42,9 +42,11 @@ test('all block kinds have editor defaults and deterministic outputs', () => {
           ? ['reply', 'timeout']
           : k === 'split'
             ? ['a', 'b']
-            : k === 'end'
-              ? []
-              : ['next']
+            : k === 'approval'
+              ? ['approved', 'rejected']
+              : k === 'end'
+                ? []
+                : ['next']
     )
   }
 })

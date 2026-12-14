@@ -59,6 +59,74 @@ async function recipient(c: Ctx, e: FlowEvent) {
   }
 }
 
+const flowPolicySchema = z
+  .strictObject({
+    collisionPolicy: z.enum(['allow_parallel', 'skip_if_active', 'cancel_previous']).default('allow_parallel'),
+    maxRunsPerContactHour: z.number().int().min(1).max(1000).default(200),
+    maxActiveRunsPerContact: z.number().int().min(1).max(100).default(25),
+    cooldownSeconds: z.number().int().min(0).max(86400).default(0),
+  })
+  .partial()
+
+type FlowPolicy = z.infer<typeof flowPolicySchema>
+
+async function checkExecutionPolicy(
+  c: Ctx,
+  flowId: string,
+  contactId: string,
+  policy: FlowPolicy = {}
+): Promise<boolean> {
+  const collision = policy.collisionPolicy || 'allow_parallel'
+  const maxHour = policy.maxRunsPerContactHour ?? 200
+  const maxActive = policy.maxActiveRunsPerContact ?? 25
+  const cooldown = policy.cooldownSeconds ?? 0
+
+  if (cooldown > 0) {
+    const [recent] = await c.q(
+      `select 1 from flow_runs where workspace_id=$1 and flow_id=$2 and contact_id=$3
+       and created_at > clock_timestamp() - make_interval(secs => $4) limit 1`,
+      [c.wid, flowId, contactId, cooldown]
+    )
+    if (recent) {
+      await c.emit('flow.collision', { flowId, contactId, reason: 'cooldown' })
+      return false
+    }
+  }
+
+  const [{ hourly }] = await c.q(
+    `select count(*)::int as hourly from flow_runs
+     where workspace_id=$1 and flow_id=$2 and contact_id=$3 and created_at > clock_timestamp() - interval '1 hour'`,
+    [c.wid, flowId, contactId]
+  )
+  if (hourly >= maxHour) {
+    await c.emit('flow.collision', { flowId, contactId, reason: 'rate_limit', limit: maxHour })
+    return false
+  }
+
+  const activeRuns = await c.q<{ id: string }>(
+    `select id from flow_runs where workspace_id=$1 and flow_id=$2 and contact_id=$3
+     and status in ('running','waiting','sleeping') for update`,
+    [c.wid, flowId, contactId]
+  )
+  if (activeRuns.length > 0) {
+    if (collision === 'skip_if_active') {
+      await c.emit('flow.collision', { flowId, contactId, reason: 'active_run' })
+      return false
+    }
+    if (collision === 'cancel_previous') {
+      await c.q(
+        `update flow_runs set status='cancelled',due_at=null,prior_status=null,pause_reason=null,ticket=ticket+1,updated_at=clock_timestamp()
+         where workspace_id=$1 and flow_id=$2 and contact_id=$3 and status in ('running','waiting','sleeping')`,
+        [c.wid, flowId, contactId]
+      )
+    } else if (activeRuns.length >= maxActive) {
+      await c.emit('flow.collision', { flowId, contactId, reason: 'max_active', limit: maxActive })
+      return false
+    }
+  }
+  return true
+}
+
 export async function trigger(c: Ctx, input: FlowEvent): Promise<void> {
   if (['schedule', 'subflow'].includes(input.type)) fail('This trigger is internal')
   const e = { ...input }
@@ -73,19 +141,23 @@ export async function trigger(c: Ctx, input: FlowEvent): Promise<void> {
   if (!receipt) return
   // Lock definitions before waits, in the same order as pause and resume.
   // Large canvas payloads stay in Postgres until a matching job executes.
-  const versions = await c.q<{ flow_id: string; version: number; entry: Block }>(
-    `select v.flow_id,v.version,
+  const versions = await c.q<{ flow_id: string; version: number; entry: Block; policy: FlowPolicy }>(
+    `select v.flow_id,v.version,f.policy,
       jsonb_path_query_first(v.graph,'$.nodes[*] ? (@.type == "trigger")') entry
      ${live} order by f.id for share of f`,
     [c.wid]
   )
   const handled = await consume(c, e)
   for (const v of versions) {
-    if (!handled.has(v.flow_id) && matches(v.entry.data, e)) await start(c, v, e, contact, correlation)
+    if (!handled.has(v.flow_id) && matches(v.entry.data, e)) {
+      if (await checkExecutionPolicy(c, v.flow_id, contact.id, v.policy || {})) {
+        await start(c, v, e, contact, correlation)
+      }
+    }
   }
 }
 
-const byId = `select f.id,f.name,f.revision,f.version,f.status,f.draft,f.updated_at,
+const byId = `select f.id,f.name,f.revision,f.version,f.status,f.draft,f.policy,f.updated_at,
    totals.runs,totals.completed,experiments.results experiments from flows f
    cross join lateral (
      select coalesce(jsonb_agg(x order by x.version desc,x.node_id),'[]'::jsonb) results from (
@@ -120,17 +192,22 @@ async function save(c: Ctx, input: unknown) {
       revision: revision.optional(),
       name: z.string().trim().min(1).max(140),
       draft: graphSchema,
+      policy: flowPolicySchema.optional(),
     })
     .parse(input)
   if (Buffer.byteLength(JSON.stringify(p.draft)) > 512 * 1024) fail('Keep the workflow under 512 KiB')
   if (new Set(p.draft.nodes.map((n) => n.id)).size !== p.draft.nodes.length) fail('Block IDs must be unique')
   const [saved] = p.id
     ? await c.q(
-        `update flows set name=$3,draft=$4,revision=revision+1,updated_at=clock_timestamp()
+        `update flows set name=$3,draft=$4,policy=coalesce($6,policy),revision=revision+1,updated_at=clock_timestamp()
      where workspace_id=$1 and id=$2 and revision=$5 returning id`,
-        [c.wid, p.id, p.name, p.draft, p.revision || 0]
+        [c.wid, p.id, p.name, p.draft, p.revision || 0, p.policy ? JSON.stringify(p.policy) : null]
       )
-    : await c.q('insert into flows(name,draft) values($1,$2) returning id', [p.name, p.draft])
+    : await c.q('insert into flows(name,draft,policy) values($1,$2,$3) returning id', [
+        p.name,
+        p.draft,
+        JSON.stringify(p.policy || {}),
+      ])
   if (!saved) fail(stale, 409)
   await c.emit('flow.saved', { id: saved.id })
   return get(c, saved.id)
@@ -196,17 +273,31 @@ async function bind(c: Ctx, f: Flow) {
   return bindings
 }
 
-async function schedule(c: Ctx, v: Version, cursor?: string) {
+function nextScheduleDate(at: Date, recurrence?: string): Date | null {
+  if (!recurrence || recurrence === 'none') return null
+  const next = new Date(at.getTime())
+  if (recurrence === 'daily') next.setUTCDate(next.getUTCDate() + 1)
+  else if (recurrence === 'weekly') next.setUTCDate(next.getUTCDate() + 7)
+  else if (recurrence === 'monthly') next.setUTCMonth(next.getUTCMonth() + 1)
+  else return null
+  return next
+}
+
+async function schedule(c: Ctx, v: Version, cursor?: string, occurrence?: string) {
   const d = triggerData(v.graph)
   if (d.event !== 'schedule') return
+  const due = occurrence ? new Date(occurrence) : new Date(d.at)
   await c.job(
     'flow.schedule',
-    { flowId: v.flow_id, version: v.version, cursor },
+    { flowId: v.flow_id, version: v.version, cursor, occurrence: due.toISOString() },
     'flow.schedule:' + id(),
-    new Date(d.at)
+    due
   )
 }
-async function scheduled(c: Ctx, b: { flowId: string; version: number; cursor?: string }) {
+async function scheduled(
+  c: Ctx,
+  b: { flowId: string; version: number; cursor?: string; occurrence?: string }
+) {
   const [v] = await c.q<Version>(active + ' and f.id=$2 and f.version=$3 for share of f', [
     c.wid,
     b.flowId,
@@ -215,8 +306,10 @@ async function scheduled(c: Ctx, b: { flowId: string; version: number; cursor?: 
   if (!v) return
   const d = triggerData(v.graph)
   if (d.event !== 'schedule') return
-  if (new Date(d.at).getTime() > Date.now()) throw new Error('Schedule claimed too early')
-  const eventId = 'schedule:' + v.flow_id + ':' + v.version
+  const runAt = b.occurrence ? new Date(b.occurrence) : new Date(d.at)
+  if (runAt.getTime() > Date.now()) throw new Error('Schedule claimed too early')
+  const suffix = b.occurrence && d.recurrence && d.recurrence !== 'none' ? ':' + runAt.toISOString() : ''
+  const eventId = 'schedule:' + v.flow_id + ':' + v.version + suffix
   // Running a second page or resuming after a pause may scan some contacts
   // again. The unique per-run correlation prevents repeat starts.
   const [done] = await c.q(
@@ -235,7 +328,7 @@ async function scheduled(c: Ctx, b: { flowId: string; version: number; cursor?: 
     where p.workspace_id=$1 and p.tags @> array[$2::text] and ($4::uuid is null or p.id>$4)
       and not p.suppressed and p.created_at<=$5 and ($3='' or a.identity_id is not null)
     order by p.id limit 100`,
-    [c.wid, d.tag.trim(), d.channel || '', b.cursor || null, new Date(d.at)]
+    [c.wid, d.tag.trim(), d.channel || '', b.cursor || null, runAt]
   )
   for (const p of people) {
     if (p.human) continue
@@ -249,8 +342,12 @@ async function scheduled(c: Ctx, b: { flowId: string; version: number; cursor?: 
     }
     await start(c, v, event, p, hash(eventId + ':' + p.id))
   }
-  if (people.length === 100) await schedule(c, v, people.at(-1).id)
-  else await c.emit('flow.schedule.finished', { eventId })
+  if (people.length === 100) await schedule(c, v, people.at(-1).id, runAt.toISOString())
+  else {
+    await c.emit('flow.schedule.finished', { eventId })
+    const next = nextScheduleDate(runAt, d.recurrence)
+    if (next) await schedule(c, v, undefined, next.toISOString())
+  }
 }
 // Remove message copies and derived values from ended runs. Retain the
 // timestamps, references and branch counts for history until contact erasure.
@@ -403,7 +500,9 @@ async function details(c: Ctx, input: unknown) {
 }
 
 async function changeRun(c: Ctx, input: unknown) {
-  const p = identity.extend({ action: z.enum(['pause', 'resume', 'cancel', 'replay']) }).parse(input)
+  const p = identity
+    .extend({ action: z.enum(['pause', 'resume', 'cancel', 'replay', 'approve', 'reject']) })
+    .parse(input)
   // Use the same lock order as whole-workflow pause and resume.
   const [flow] = await c.q(
     `select f.status from flows f join flow_runs r on r.workspace_id=f.workspace_id and r.flow_id=f.id
@@ -413,7 +512,7 @@ async function changeRun(c: Ctx, input: unknown) {
   if (!flow) fail('Execution not found', 404)
   const r = await lockRun(c, p.id)
   if (!r) fail('Execution not found', 404)
-  if (['resume', 'replay'].includes(p.action) && flow.status !== 'live')
+  if (['resume', 'replay', 'approve', 'reject'].includes(p.action) && flow.status !== 'live')
     fail('Activate this automation first', 409)
   if (p.action === 'replay') {
     if (!['completed', 'cancelled', 'failed'].includes(r.status))
