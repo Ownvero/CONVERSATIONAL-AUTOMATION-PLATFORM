@@ -1,5 +1,15 @@
 # Ownvero V1 candidate work
 
+## 1.0.0-rc.2 · private handover · 14 December 2026
+
+Runtime d78993b, testing and guide updates 5ae2d0e, evidence and image freeze 563e97e. The final package records the exact source commit in BUILD.txt. See [results](FINAL-BUILD-REPORT.md), [release gates](RELEASE-STATUS.md), [operator guide](docs/operations.md) and [separate founder checks](INTERNAL-ACCEPTANCE-MATRIX.md).
+
+1. Resume with `git fetch origin --prune`, then `git switch dev/ownvero-v1-rc2` and `git status --short --branch`. Confirm the source commit against the supplied BUILD.txt. Keep the work on a development branch. Preserve the RC1 branch and backups.
+2. For immediate no-login testing, verify the kit and follow [the local guide](INTERNAL-TESTING-GUIDE.md). For engineering use Node 24, `npm ci` and a disposable local PostgreSQL 17 cluster. Apply the 28 migrations once per database, serially. Run the affected suites and record fresh results without changing prior measurement files.
+3. Reproduce the assembled kit from the exact checkout using `bash deploy/package-internal.sh /absolute/path/to/extracted-kit /absolute/path/to/new-output`. Compare PACKAGES.sha256. For a runtime change, build fresh images, repeat clean install, inventories and scans, then explicitly update the frozen inputs and version.
+4. Live Instagram is open. No sign-in was authorised. Keep sends off and do not use demo events as acceptance. Only an already authorised staging operator with a consenting test pair can proceed with [the controlled checklist](docs/instagram-live.md#6-controlled-acceptance-test). Keep tokens, usernames and raw callbacks out of Git.
+5. Remaining gates include platform installs, live provider receipts, unresolved product gaps, manual accessibility, independent security and licence review, founder testing and sustained operations. See [defects](DEFECTS.md) and [endurance procedures](PERFORMANCE-REPORT.md). No stable release, public deployment or protected branch merge.
+
 ## 14 December 2026 · dev/ownvero-v1-rc2
 
 - Fresh fetch confirmed `bfd858e76907551977e5ab4b955b1655275ce0c7` as the most advanced verified tip. Both earlier branches remain intact. The six existing independent worktrees were fast-forwarded to that checkpoint for RC2. No hosted CI, provider login, live send or public deployment.
