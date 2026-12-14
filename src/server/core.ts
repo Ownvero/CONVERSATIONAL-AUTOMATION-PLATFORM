@@ -99,18 +99,31 @@ export async function checkPassword(v: string, saved: string) {
 }
 export async function transaction<T>(fn: (db: pg.PoolClient) => Promise<T>) {
   const db = await pool.connect()
+  // pg-pool handles idle socket errors only. A database restart while a
+  // checked-out client awaits another service can emit an unhandled error
+  // between queries. Wait for the callback to settle before destroying the
+  // client. Never repeat a callback or infer whether a commit reached WAL.
+  let interrupted = false
+  const disconnect = () => {
+    interrupted = true
+  }
+  db.on('error', disconnect)
   try {
     await db.query(
       "begin; set local statement_timeout='30s'; set local idle_in_transaction_session_timeout='90s'; set local lock_timeout='8s'"
     )
     const result = await fn(db)
-    await db.query('commit')
+    if (!interrupted) await db.query('commit')
+    if (interrupted) throw new Error('Database connection interrupted')
     return result
   } catch (e) {
-    await db.query('rollback').catch(() => {})
+    if (!interrupted) await db.query('rollback').catch(() => {})
+    if (interrupted)
+      throw Object.assign(new Error('Database connection interrupted during transaction'), { code: '08006' })
     throw e
   } finally {
-    db.release()
+    db.off('error', disconnect)
+    db.release(interrupted)
   }
 }
 export async function tenant<T>(wid: string, fn: (c: Ctx) => Promise<T>): Promise<T> {

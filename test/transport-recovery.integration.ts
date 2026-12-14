@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { PoolClient } from 'pg'
-import { id, pool, tenant } from '../src/server/core'
+import { id, pool, tenant, transaction } from '../src/server/core'
 import { dispatch, queueMessage } from '../src/server/deliveries'
 import { fixture } from './support'
 
@@ -33,7 +33,6 @@ test('real PostgreSQL socket loss after an injected provider response quarantine
           calls++
           const db = active!
           const ended = new Promise<void>((resolve) => db.once('end', resolve))
-          db.on('error', () => {})
           db.connection.stream.destroy()
           await ended
           return { providerId: 'synthetic-acceptance' }
@@ -50,3 +49,18 @@ test('real PostgreSQL socket loss after an injected provider response quarantine
     assert.equal(calls, 1)
     assert.equal(await status(), 'uncertain')
   }))
+
+test('a socket lost between queries rejects the transaction without crashing or repeating the callback', async () => {
+  let calls = 0
+  await assert.rejects(
+    transaction(async (db) => {
+      calls++
+      const done = new Promise<void>((resolve) => db.once('end', resolve))
+      db.connection.stream.destroy()
+      await done
+    }),
+    { code: '08006' }
+  )
+  assert.equal(calls, 1)
+  assert.equal((await transaction(async (db) => db.query('select 7 as value'))).rows[0].value, 7)
+})
