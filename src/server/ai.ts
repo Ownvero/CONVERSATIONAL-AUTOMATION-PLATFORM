@@ -38,6 +38,7 @@ import { generate } from './ai-graph'
 const text = (length: number) => z.string().max(length).transform(clean).pipe(z.string().max(length))
 const nonempty = (length: number) => text(length).refine((s) => s.length > 0, 'Enter some text.')
 const idBody = z.strictObject({ id: z.uuid() })
+const revisionBody = idBody.extend({ revision: z.int().positive().optional() })
 const model = z
   .string()
   .trim()
@@ -466,11 +467,13 @@ export const actions: Record<string, Action> = {
   'ai/delete-agent': {
     role: 'editor',
     run: async (c, b) => {
-      const { id } = idBody.parse(b)
-      const rows = await c.q('delete from ai_agents where workspace_id=$1 and id=$2 returning id', [
-        c.wid,
-        id,
-      ])
+      const { id, revision } = revisionBody.parse(b)
+      const rows = await c.q(
+        'delete from ai_agents where workspace_id=$1 and id=$2 and ($3::int is null or revision=$3) returning id',
+        [c.wid, id, revision]
+      )
+      if (!rows.length && revision)
+        fail('This agent changed or was removed. Reopen the editor before deleting.', 409)
       if (!rows.length) fail('Agent not found.', 404)
       await c.emit('ai.agent.deleted', { id })
       return { id }
@@ -492,6 +495,20 @@ export const actions: Record<string, Action> = {
       return source.kind === 'website' ? inspectPage(c, source.url) : parseFile(source.name, source.content)
     },
   },
+  'ai/catalog': {
+    role: 'editor',
+    read: true,
+    run: async (c) => {
+      if (!(await c.q("select to_regclass('sales_catalog') as available"))[0].available) return []
+      // A document is a reviewed snapshot. Do not copy mutable prices, quantities
+      // or payment links into text that could be quoted after an inventory change.
+      return c.q(
+        `select s.id,s.name,s.kind,s.minutes,coalesce(to_jsonb(s)->>'description','') as description
+        from sales_catalog s where s.workspace_id=$1 order by s.name,s.id limit 250`,
+        [c.wid]
+      )
+    },
+  },
   'ai/source': { role: 'editor', run: saveSource },
   'ai/gaps': { role: 'editor', read: true, run: gapReport },
   'ai/source-history': {
@@ -510,7 +527,7 @@ export const actions: Record<string, Action> = {
     role: 'viewer',
     read: true,
     run: async (c, b) => {
-      const { id, revision } = idBody.extend({ revision: z.int().positive().optional() }).parse(b)
+      const { id, revision } = revisionBody.parse(b)
       if (revision && !['owner', 'admin', 'editor'].includes(c.role)) fail('Editor access required.', 403)
       const [source] = revision
         ? await c.q(
@@ -528,11 +545,13 @@ export const actions: Record<string, Action> = {
   'ai/delete-source': {
     role: 'editor',
     run: async (c, b) => {
-      const { id } = idBody.parse(b)
-      const deleted = await c.q('delete from ai_sources where workspace_id=$1 and id=$2 returning id', [
-        c.wid,
-        id,
-      ])
+      const { id, revision } = revisionBody.parse(b)
+      const deleted = await c.q(
+        'delete from ai_sources where workspace_id=$1 and id=$2 and ($3::int is null or revision=$3) returning id',
+        [c.wid, id, revision]
+      )
+      if (!deleted.length && revision)
+        fail('This source changed or was removed. Reopen the editor before deleting.', 409)
       if (!deleted.length) fail('Source not found.', 404)
       await c.q(
         'update ai_agents set source_ids=array_remove(source_ids,$2),revision=revision+1,updated_at=now() where workspace_id=$1 and $2=any(source_ids)',

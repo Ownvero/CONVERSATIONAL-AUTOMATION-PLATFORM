@@ -58,6 +58,7 @@ test('agent channel access uses real identities in automations and inbox, with n
       assert.equal(saved.monthly_limit, 0)
       await call(c, 'agent', { ...saved, channels: [] })
       await assert.rejects(call(c, 'agent', saved), { status: 409 })
+      await assert.rejects(call(c, 'delete-agent', { id: saved.id, revision: 1 }), { status: 409 })
       await assert.rejects(runAI(c, input, allowed.identityId), { handoff: true })
     })
   )
@@ -135,6 +136,7 @@ test('knowledge revisions preserve previous answers, reject stale edits and surf
         const failure = results.find((r: any) => !r.passed)
         assert.equal(failure.actual.sources[0].revision, 2)
         assert.equal(failure.actual.text, 'No dogs.')
+        await assert.rejects(call(c, 'delete-source', { ...source, revision: 1 }), { status: 409 })
         const previous = await call(c, 'get-source', { ...source, revision: 1 })
         await assert.rejects(call({ ...c, role: 'viewer' }, 'get-source', { ...source, revision: 1 }), {
           status: 403,
