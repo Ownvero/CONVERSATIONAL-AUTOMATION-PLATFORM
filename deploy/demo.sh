@@ -7,8 +7,8 @@ for key in $(grep -Eoh '\$\{[A-Z_][A-Z_0-9]*' compose.yaml | cut -c3- | sort -u)
 unset COMPOSE_PROFILES COMPOSE_PROJECT_NAME COMPOSE_FILE
 export PREVIEW=true INSTAGRAM_LIVE_SENDS=false TRUST_PROXY=0 BIND_ADDRESS=127.0.0.1
 export PORT=3080 APP_ORIGIN=http://localhost:3080 DB_NAME=ownvero
-export OWNVERO_IMAGE=ownvero:candidate OWNVERO_DB_IMAGE=ownvero:postgres17
-if [ ! -f .env.demo ]; then
+export OWNVERO_IMAGE=ownvero:1.0.0-rc.2 OWNVERO_DB_IMAGE=ownvero:postgres17-rc2
+if [ ! -f .env.demo-rc2 ]; then
   umask 077
   set -C
   command -v openssl >/dev/null
@@ -18,10 +18,10 @@ if [ ! -f .env.demo ]; then
       value=$(openssl rand -hex 32)
       printf '%s=%s\n' "$key" "$value"
     done
-  } >.env.demo
+  } >.env.demo-rc2
 fi
 demo_compose() {
-  docker compose --env-file .env.demo -p ownvero-demo -f compose.yaml -f deploy/demo.yaml "$@"
+  docker compose --env-file .env.demo-rc2 -p ownvero-demo-rc2 -f compose.yaml -f deploy/demo.yaml "$@"
 }
 case "${1:-start}" in
   build)

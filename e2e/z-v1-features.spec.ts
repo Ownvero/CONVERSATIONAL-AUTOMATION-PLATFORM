@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 
-test('V1 completion journey: Guided Automation, 33+ Templates, Channel Registry, Inbox shortcuts and Settings security', async ({
+test('V1 completion journey: Guided Automation, 41+ Templates, Channel Registry, Inbox shortcuts and Settings security', async ({
   page,
 }) => {
   test.setTimeout(60000)
@@ -21,19 +21,19 @@ test('V1 completion journey: Guided Automation, 33+ Templates, Channel Registry,
   await dialog.getByRole('button', { name: /Save draft/i }).click()
   await expect(dialog).toBeHidden()
 
-  // 2. Templates gallery (30+ distinct cross-channel templates)
+  // 2. Templates gallery (41+ distinct cross-channel templates)
   await page.goto('/#templates')
   await expect(page.getByRole('heading', { name: 'Templates', exact: true })).toBeVisible()
   const cards = page.locator('.ed-template')
   const count = await cards.count()
-  expect(count).toBeGreaterThanOrEqual(30)
+  expect(count).toBeGreaterThanOrEqual(41)
   await page.screenshot({ path: test.info().outputPath('templates-gallery.png') })
 
   // 3. Versioned Provider Capability Registry on Channels
   await page.goto('/#channels')
   await expect(page.getByRole('heading', { name: 'Channels', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Compare capabilities' }).click()
-  await expect(page.getByText(/2026\.12\.v1/)).toBeVisible()
+  await expect(page.getByText(/2026\.12\.v2/)).toBeVisible()
   await page.screenshot({ path: test.info().outputPath('channel-registry.png') })
   await page.keyboard.press('Escape')
 

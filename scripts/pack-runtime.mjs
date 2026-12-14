@@ -37,6 +37,7 @@ for (const pkg of [
   'tsx',
   'ipaddr.js',
   'svix',
+  'nodemailer',
   'pdf-parse',
   '@aws-sdk/client-s3',
   'papaparse',
