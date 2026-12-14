@@ -54,6 +54,7 @@ function Preview({
   const person = data?.sample.find((x: any) => x.id === choice) || data?.sample[0]
   const future = draft.scheduledAt && new Date(draft.scheduledAt) > new Date()
   const disabled = busy || q !== search || !data
+  const action = draft.requireApproval ? 'Request approval' : future ? 'Schedule campaign' : 'Launch campaign'
   return (
     <div className="stack">
       <div>
@@ -157,14 +158,20 @@ function Preview({
                 {workspace.demo
                   ? 'Demo mode keeps all messages in this workspace.'
                   : 'This is a live account. Test sends reach a real recipient.'}{' '}
-                {future ? 'Scheduled for ' + when(draft.scheduledAt!) : 'Starts immediately'} · Up to{' '}
-                {draft.rate} per minute.
+                {draft.requireApproval && 'Admin approval required for this campaign. '}
+                {future
+                  ? 'Requested start ' + when(draft.scheduledAt!)
+                  : draft.requireApproval
+                    ? 'Starts after approval'
+                    : 'Starts immediately'}{' '}
+                · Up to {draft.rate} per minute.
               </div>
               {confirmation === 'test' ? (
                 <div className="crm-box stack">
                   <strong>Start the complete sequence now for {person?.address}?</strong>
                   <span className="crm-muted">
                     Only this recipient will be included. Their assigned variant is selected automatically.
+                    {draft.requireApproval && ' A test send does not wait for campaign approval.'}
                   </span>
                   <div className="crm-actions">
                     <Button variant="ghost" onClick={() => setConfirm('')}>
@@ -178,14 +185,15 @@ function Preview({
               ) : confirmation === 'launch' ? (
                 <div className="crm-box stack">
                   <strong>
-                    {future ? 'Schedule' : 'Launch'} “{draft.name}” for {data.eligible} contacts?
+                    {draft.requireApproval ? 'Request approval for' : future ? 'Schedule' : 'Launch'} “
+                    {draft.name}” for {data.eligible} contacts?
                   </strong>
                   <div className="crm-actions">
                     <Button variant="ghost" onClick={() => setConfirm('')}>
                       Cancel
                     </Button>
                     <Button disabled={disabled} onClick={() => save('launch', undefined, data.eligible)}>
-                      Confirm {future ? 'schedule' : 'launch'}
+                      Confirm {draft.requireApproval ? 'approval request' : future ? 'schedule' : 'launch'}
                     </Button>
                   </div>
                 </div>
@@ -197,7 +205,7 @@ function Preview({
                   </Button>
                   <Button disabled={disabled} onClick={() => setConfirm('launch')}>
                     {future ? <CalendarClock size={15} /> : <Send size={15} />}
-                    {future ? 'Schedule campaign' : 'Launch campaign'}
+                    {action}
                   </Button>
                 </div>
               )}
@@ -225,7 +233,10 @@ function Composer({
     connectionId: source?.connection_id || accounts[0]?.id || '',
     steps: source?.steps || [{ body: '', subject: '', delay: 0 }],
     filters: source?.filters || {},
-    excludeFilters: source?.exclude_filters && Object.keys(source.exclude_filters).length ? source.exclude_filters : undefined,
+    excludeFilters:
+      source?.exclude_filters && Object.keys(source.exclude_filters).length
+        ? source.exclude_filters
+        : undefined,
     quietHours: source?.quiet_hours?.enabled
       ? source.quiet_hours
       : { enabled: false, timezone: 'UTC', start: '22:00', end: '08:00' },
@@ -270,7 +281,7 @@ function Composer({
     const d = preview || validated()
     if (!d) return
     run(async () => {
-      await api('campaigns/create', {
+      const savedCampaign = await api('campaigns/create', {
         ...d,
         mode,
         requestId,
@@ -283,7 +294,9 @@ function Composer({
           ? 'Draft saved'
           : mode === 'test'
             ? 'Test scheduled for one recipient'
-            : 'Campaign scheduled'
+            : savedCampaign.status === 'pending_approval'
+              ? 'Campaign awaiting admin approval'
+              : 'Campaign scheduled'
       )
       if (mode === 'test') {
         renew(crypto.randomUUID())
@@ -769,6 +782,10 @@ function Report({
                 <div className="crm-heading">
                   <h3>Attributed conversions</h3>
                 </div>
+                <p className="crm-note">
+                  Attribution can include manually recorded outcomes. Amounts here are recorded values. See
+                  Analytics for confirmed payments.
+                </p>
                 {!data.conversions.length && (
                   <span className="crm-muted">No recorded conversions attributed to this campaign.</span>
                 )}
@@ -841,7 +858,7 @@ function Report({
 
 export function Campaigns() {
   const [tab, setTab] = useState('Campaigns')
-  const { selectedId: id, go } = useApp()
+  const { selectedId: id, go, workspace } = useApp()
   const inspect = (next: string) => go('campaigns', next)
   const [source, compose] = useState<any>()
   const { edit } = useAccess()
@@ -882,7 +899,7 @@ export function Campaigns() {
                   <th>Campaign</th>
                   <th>Status</th>
                   <th>Audience</th>
-                  <th>Sent</th>
+                  <th>{workspace.demo ? 'Simulated messages' : 'Sent'}</th>
                   <th>Conversions</th>
                   <th>Start</th>
                 </tr>
