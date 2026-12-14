@@ -40,6 +40,7 @@ type Run = {
   updated_at: string
   due_at: string | null
   pause_reason?: string
+  ticket: number
   error?: { code?: string; message?: string }
 }
 type Step = {
@@ -51,7 +52,13 @@ type Step = {
   detail: string
   created_at: string
 }
-type RunData = { run: Run & { vars: Data }; steps: Step[]; graph: Graph }
+type RunData = {
+  run: Run & { vars: Data }
+  steps: Step[]
+  graph: Graph
+  deliveries: { id: string; status: string; reason?: string; created_at: string }[]
+  replayBlocked: string | null
+}
 const dateTime = (at: string) => new Date(at).toLocaleString()
 function Variables({ data, label = 'Variables' }: { data: Data; label?: string }) {
   return (
@@ -169,14 +176,15 @@ function RunView({ id, back, change }: { id: string; back: () => void; change: (
   const { data, error, reload } = useData<RunData>('flows/run', { id })
   const { user } = useApp()
   const [pending, setPending] = useState(false)
-  const [confirm, setConfirm] = useState('')
+  const [decision, setDecision] = useState<{ action: string; ticket: number }>()
+  const confirm = decision?.ticket === data?.run.ticket ? decision?.action : undefined
   async function control(action: string) {
     setPending(true)
     try {
-      const result = await api<{ id: string }>('flows/control', { id, action })
+      const result = await api<{ id: string }>('flows/control', { id, action, ticket: data?.run.ticket })
       if (action === 'replay') change(result.id)
       else reload()
-      setConfirm('')
+      setDecision(undefined)
       toast.success(action === 'replay' ? 'Replay started' : 'Execution updated')
     } catch (err) {
       toast.error(errorMessage(err))
@@ -185,6 +193,7 @@ function RunView({ id, back, change }: { id: string; back: () => void; change: (
     }
   }
   const run = data?.run
+  const approval = run?.status === 'paused' && run.pause_reason === 'approval'
   const ended = run && ['completed', 'failed', 'cancelled'].includes(run.status)
   return (
     <div className="stack">
@@ -219,33 +228,77 @@ function RunView({ id, back, change }: { id: string; back: () => void; change: (
               <ErrorBox error={[run.error.code, run.error.message].filter(Boolean).join(' · ')} />
             )}
           </div>
+          {approval && (
+            <div className="ed-warning">
+              <strong>Approval requested</strong>
+              <p>{data.steps.at(-1)?.detail}</p>
+            </div>
+          )}
+          {ended && data.replayBlocked && <small>{data.replayBlocked}</small>}
           {canEdit(user.role) &&
+            !(ended && data.replayBlocked) &&
             (confirm ? (
               <div className="stack">
                 <div className="ed-warning">
                   {confirm === 'replay'
-                    ? 'Replaying starts a new run and may send duplicate messages or repeat external actions.'
-                    : 'Cancel this run permanently? Actions already queued may still complete.'}
+                    ? 'Start a new run with the original input? Contact updates or other actions can repeat.'
+                    : confirm === 'approve'
+                      ? 'Approve this step and continue the approved branch?'
+                      : confirm === 'reject'
+                        ? 'Reject this step and continue the rejection branch?'
+                        : 'Cancel this run permanently? Actions already queued may still complete.'}
                 </div>
                 <div className="row">
-                  <Button variant="outline" disabled={pending} onClick={() => setConfirm('')}>
+                  <Button variant="outline" disabled={pending} onClick={() => setDecision(undefined)}>
                     Go back
                   </Button>
-                  <Button variant="destructive" disabled={pending} onClick={() => control(confirm)}>
-                    {confirm === 'replay' ? 'Replay run' : 'Cancel run'}
+                  <Button
+                    variant={confirm === 'approve' ? undefined : 'destructive'}
+                    disabled={pending}
+                    onClick={() => control(confirm)}
+                  >
+                    {confirm === 'replay'
+                      ? 'Replay run'
+                      : confirm === 'approve'
+                        ? 'Approve step'
+                        : confirm === 'reject'
+                          ? 'Reject step'
+                          : 'Cancel run'}
                   </Button>
                 </div>
               </div>
             ) : (
               <div className="row">
                 {ended ? (
-                  <Button variant="outline" size="sm" onClick={() => setConfirm('replay')}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setDecision({ action: 'replay', ticket: run.ticket })}
+                  >
                     <RotateCcw size={14} />
                     Replay
                   </Button>
                 ) : (
                   <>
-                    {run.status === 'paused' ? (
+                    {approval ? (
+                      <>
+                        <Button
+                          size="sm"
+                          disabled={pending}
+                          onClick={() => setDecision({ action: 'approve', ticket: run.ticket })}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={pending}
+                          onClick={() => setDecision({ action: 'reject', ticket: run.ticket })}
+                        >
+                          Reject
+                        </Button>
+                      </>
+                    ) : run.status === 'paused' ? (
                       <Button size="sm" disabled={pending} onClick={() => control('resume')}>
                         <Play size={14} />
                         Resume
@@ -260,7 +313,7 @@ function RunView({ id, back, change }: { id: string; back: () => void; change: (
                       size="sm"
                       variant="outline"
                       disabled={pending}
-                      onClick={() => setConfirm('cancel')}
+                      onClick={() => setDecision({ action: 'cancel', ticket: run.ticket })}
                     >
                       <Square size={13} />
                       Cancel run
@@ -269,6 +322,19 @@ function RunView({ id, back, change }: { id: string; back: () => void; change: (
                 )}
               </div>
             ))}
+          {data.deliveries.length > 0 && (
+            <div className="stack ed-note">
+              <strong>Outbound messages</strong>
+              {data.deliveries.map((m) => (
+                <div key={m.id}>
+                  <span>
+                    {dateTime(m.created_at)} · {m.status}
+                  </span>
+                  {m.reason && <small>{m.reason}</small>}
+                </div>
+              ))}
+            </div>
+          )}
           <Variables data={run.vars} label="Current variables" />
           <strong>Execution trace · {data.steps.length}</strong>
           <div>
@@ -368,7 +434,11 @@ function RunList({ flow, open }: { flow: Flow; open: (id: string) => void }) {
               {dateTime(r.created_at)} · {r.id.slice(0, 8)}
             </small>
           </span>
-          <Status status={r.status} />
+          {r.pause_reason === 'approval' ? (
+            <Badge tone="amber">Approval needed</Badge>
+          ) : (
+            <Status status={r.status} />
+          )}
         </button>
       ))}
     </div>

@@ -30,7 +30,7 @@ const revision = z.number().int().positive()
 const live = ` from flow_versions v
   join flows f on f.workspace_id=v.workspace_id and f.id=v.flow_id and f.version=v.version
   where f.workspace_id=$1 and f.status='live'`
-const active = 'select v.flow_id,v.version,v.graph,v.bindings' + live
+const active = 'select v.flow_id,v.version,v.graph,v.bindings,f.policy' + live
 
 async function recipient(c: Ctx, e: FlowEvent) {
   const [contact] = await c.q('select * from contacts where workspace_id=$1 and id=$2', [c.wid, e.contactId])
@@ -61,7 +61,9 @@ async function recipient(c: Ctx, e: FlowEvent) {
 
 const flowPolicySchema = z
   .strictObject({
-    collisionPolicy: z.enum(['allow_parallel', 'skip_if_active', 'cancel_previous']).default('allow_parallel'),
+    collisionPolicy: z
+      .enum(['allow_parallel', 'skip_if_active', 'cancel_previous'])
+      .default('allow_parallel'),
     maxRunsPerContactHour: z.number().int().min(1).max(1000).default(200),
     maxActiveRunsPerContact: z.number().int().min(1).max(100).default(25),
     cooldownSeconds: z.number().int().min(0).max(86400).default(0),
@@ -70,6 +72,13 @@ const flowPolicySchema = z
 
 type FlowPolicy = z.infer<typeof flowPolicySchema>
 
+// Locking existing runs alone leaves the first two concurrent events free
+// to start together. Serialize admission per contact, including empty sets.
+// Use a separate statement before counting so READ COMMITTED gets a fresh
+// snapshot after any wait. Lock before consume() and its row locks.
+async function lockAdmission(c: Ctx, contactId: string) {
+  await c.q('select pg_advisory_xact_lock(hashtextextended($1,2))', [c.wid + ':' + contactId])
+}
 async function checkExecutionPolicy(
   c: Ctx,
   flowId: string,
@@ -103,13 +112,17 @@ async function checkExecutionPolicy(
     return false
   }
 
-  const activeRuns = await c.q<{ id: string }>(
-    `select id from flow_runs where workspace_id=$1 and flow_id=$2 and contact_id=$3
-     and status in ('running','waiting','sleeping') for update`,
+  const activeRuns = await c.q<{ status: string }>(
+    `select status from flow_runs where workspace_id=$1 and flow_id=$2 and contact_id=$3
+     and status in ('running','waiting','sleeping','paused') order by id for update`,
     [c.wid, flowId, contactId]
   )
   if (activeRuns.length > 0) {
-    if (collision === 'skip_if_active') {
+    // Do not cancel outstanding approval decisions or an operator pause.
+    if (
+      collision === 'skip_if_active' ||
+      (collision === 'cancel_previous' && activeRuns.some((r) => r.status === 'paused'))
+    ) {
       await c.emit('flow.collision', { flowId, contactId, reason: 'active_run' })
       return false
     }
@@ -127,18 +140,21 @@ async function checkExecutionPolicy(
   return true
 }
 
-export async function trigger(c: Ctx, input: FlowEvent): Promise<void> {
+// A guided rule may own new starts while an existing workflow is waiting
+// for the same identity. Return true when delivery to a separate rule must
+// be suppressed (a duplicate, a restriction or a consumed reply).
+export async function trigger(c: Ctx, input: FlowEvent, skipNew = false): Promise<boolean> {
   if (['schedule', 'subflow'].includes(input.type)) fail('This trigger is internal')
   const e = { ...input }
   const { contact, blocked } = await recipient(c, e)
-  if (blocked) return
+  if (blocked) return true
   const correlation = hash(JSON.stringify([c.wid, e.type, e.contactId, e.identityId, e.eventId]))
   const [receipt] = await c.q(
     `insert into flow_receipts(contact_id,fingerprint) values($1,$2)
     on conflict(workspace_id,fingerprint) do nothing returning id`,
     [e.contactId, correlation]
   )
-  if (!receipt) return
+  if (!receipt) return true
   // Lock definitions before waits, in the same order as pause and resume.
   // Large canvas payloads stay in Postgres until a matching job executes.
   const versions = await c.q<{ flow_id: string; version: number; entry: Block; policy: FlowPolicy }>(
@@ -147,7 +163,9 @@ export async function trigger(c: Ctx, input: FlowEvent): Promise<void> {
      ${live} order by f.id for share of f`,
     [c.wid]
   )
+  await lockAdmission(c, contact.id)
   const handled = await consume(c, e)
+  if (skipNew) return handled.size > 0
   for (const v of versions) {
     if (!handled.has(v.flow_id) && matches(v.entry.data, e)) {
       if (await checkExecutionPolicy(c, v.flow_id, contact.id, v.policy || {})) {
@@ -155,6 +173,7 @@ export async function trigger(c: Ctx, input: FlowEvent): Promise<void> {
       }
     }
   }
+  return handled.size > 0
 }
 
 const byId = `select f.id,f.name,f.revision,f.version,f.status,f.draft,f.policy,f.updated_at,
@@ -223,7 +242,7 @@ async function bind(c: Ctx, f: Flow) {
   async function visit(graph: Graph, trail: string[], pinned?: Record<string, number>) {
     if (trail.length > 9) fail('Use at most eight nested workflow levels')
     for (const n of graph.nodes) {
-      budget -= n.type === 'wait' || n.type === 'delay' ? 2 : 1
+      budget -= ['wait', 'delay', 'approval'].includes(n.type) ? 2 : 1
       if (budget < 0) fail('Combined workflow exceeds 500 transitions')
       const d = n.data
       if (['form', 'contact'].includes(rootEvent) && ['assign', 'message', 'notify', 'wait'].includes(n.type))
@@ -298,11 +317,10 @@ async function scheduled(
   c: Ctx,
   b: { flowId: string; version: number; cursor?: string; occurrence?: string }
 ) {
-  const [v] = await c.q<Version>(active + ' and f.id=$2 and f.version=$3 for share of f', [
-    c.wid,
-    b.flowId,
-    b.version,
-  ])
+  const [v] = await c.q<Version & { policy: FlowPolicy }>(
+    active + ' and f.id=$2 and f.version=$3 for share of f',
+    [c.wid, b.flowId, b.version]
+  )
   if (!v) return
   const d = triggerData(v.graph)
   if (d.event !== 'schedule') return
@@ -322,7 +340,7 @@ async function scheduled(
     left join lateral (
       select i.id identity_id,i.channel,v.id conversation_id,v.human from identities i
       left join conversations v on v.workspace_id=i.workspace_id and v.identity_id=i.id
-      where i.workspace_id=p.workspace_id and i.contact_id=p.id and i.consent='granted' and i.channel=$3
+      where i.workspace_id=p.workspace_id and i.contact_id=p.id and i.consent='granted' and coalesce(i.purposes->>'marketing',i.consent)='granted' and i.channel=$3
       order by i.last_inbound desc nulls last,i.id limit 1
     ) a on true
     where p.workspace_id=$1 and p.tags @> array[$2::text] and ($4::uuid is null or p.id>$4)
@@ -340,7 +358,15 @@ async function scheduled(
       channel: p.channel || undefined,
       conversationId: p.conversation_id || undefined,
     }
-    await start(c, v, event, p, hash(eventId + ':' + p.id))
+    const correlation = hash(eventId + ':' + p.id)
+    await lockAdmission(c, p.id)
+    // A duplicate page must never cancel the run that page already admitted.
+    const [prior] = await c.q(
+      'select id from flow_runs where workspace_id=$1 and flow_id=$2 and correlation=$3',
+      [c.wid, v.flow_id, correlation]
+    )
+    if (!prior && (await checkExecutionPolicy(c, v.flow_id, p.id, v.policy)))
+      await start(c, v, event, p, correlation)
   }
   if (people.length === 100) await schedule(c, v, people.at(-1).id, runAt.toISOString())
   else {
@@ -388,7 +414,7 @@ async function restart(c: Ctx, flowId: string) {
     `with resumed as (
     update flow_runs set status=prior_status,prior_status=null,pause_reason=null,ticket=ticket+1,updated_at=clock_timestamp()
     where workspace_id=$1 and flow_id=$2 and status='paused' and pause_reason='flow'
-    returning id,ticket,due_at
+    returning id,ticket,case when event ? 'pendingMessageId' then clock_timestamp() else due_at end due_at
   ) insert into jobs(kind,payload,key,due_at)
     select 'flow.step',jsonb_build_object('id',id,'ticket',ticket),
       concat('flow:',id,':',ticket),coalesce(due_at,clock_timestamp())
@@ -487,6 +513,32 @@ async function runs(c: Ctx, input: unknown) {
     [c.wid, p.id, p.status === 'all' ? '' : p.status || '', query]
   )
 }
+// A replay creates fresh effect IDs. Never use it as an implicit retry of
+// an acknowledged write, an unresolved reservation or a replay already made.
+async function replayReview(c: Ctx, runId: string) {
+  const [row] = await c.q(
+    `select
+       exists(select from flow_runs where workspace_id=$1 and replay_of=$2) as replayed,
+       exists(select from flow_dispatches where workspace_id=$1 and run_id=$2
+              and outcome is null and status in ('sending','uncertain')) as uncertain,
+       exists(select from flow_dispatches where workspace_id=$1 and run_id=$2
+              and coalesce(outcome,'applied')='applied') as applied,
+       exists(select from messages where workspace_id=$1 and run_id=$2 and direction='out'
+              and status in ('queued','sending','uncertain')) as pending,
+       exists(select from messages where workspace_id=$1 and run_id=$2 and direction='out'
+              and (provider_id is not null or status not in ('failed','blocked','demo'))) as sent,
+       (select count(*) from flow_steps where workspace_id=$1 and run_id=$2 and kind='message' and port<>'error') >
+       (select count(*) from messages where workspace_id=$1 and run_id=$2 and direction='out') as missing`,
+    [c.wid, runId]
+  )
+  if (row.replayed) return 'This run already has a replay. Review the newer run.'
+  if (row.pending || row.uncertain)
+    return 'An external action is pending or uncertain. Wait for delivery or review it in Settings → Delivery & jobs.'
+  if (row.applied || row.sent || row.missing)
+    return 'Replay blocked to avoid repeating a message or external action that may already have succeeded.'
+  return null
+}
+
 async function details(c: Ctx, input: unknown) {
   const { id } = identity.parse(input)
   const [run] = await c.q(`select r.*,p.name contact_name ${history} and r.id=$2`, [c.wid, id])
@@ -496,22 +548,35 @@ async function details(c: Ctx, input: unknown) {
     [c.wid, id]
   )
   const v = await versionOf(c, run.flow_id, run.version)
-  return { run, steps, graph: v.graph }
+  const deliveries = await c.q(
+    `select id,status,meta->>'reason' reason,created_at from messages
+      where workspace_id=$1 and run_id=$2 and direction='out' order by created_at,id`,
+    [c.wid, id]
+  )
+  const replayBlocked = ['completed', 'cancelled', 'failed'].includes(run.status)
+    ? await replayReview(c, id)
+    : null
+  return { run, steps, graph: v.graph, deliveries, replayBlocked }
 }
 
 async function changeRun(c: Ctx, input: unknown) {
   const p = identity
-    .extend({ action: z.enum(['pause', 'resume', 'cancel', 'replay', 'approve', 'reject']) })
+    .extend({
+      action: z.enum(['pause', 'resume', 'cancel', 'replay', 'approve', 'reject']),
+      ticket: z.int().nonnegative().optional(),
+    })
     .parse(input)
   // Use the same lock order as whole-workflow pause and resume.
   const [flow] = await c.q(
-    `select f.status from flows f join flow_runs r on r.workspace_id=f.workspace_id and r.flow_id=f.id
+    `select f.status,f.policy from flows f join flow_runs r on r.workspace_id=f.workspace_id and r.flow_id=f.id
      where r.workspace_id=$1 and r.id=$2 for share of f`,
     [c.wid, p.id]
   )
   if (!flow) fail('Execution not found', 404)
   const r = await lockRun(c, p.id)
   if (!r) fail('Execution not found', 404)
+  if (p.ticket !== undefined && p.ticket !== r.ticket)
+    fail('This execution changed. Review the latest step before continuing.', 409)
   if (['resume', 'replay', 'approve', 'reject'].includes(p.action) && flow.status !== 'live')
     fail('Activate this automation first', 409)
   if (p.action === 'replay') {
@@ -525,8 +590,13 @@ async function changeRun(c: Ctx, input: unknown) {
     if (event.type === 'sample') fail('Sample history has no original input to replay', 409)
     if (r.error.code === 'input') fail('Submit a smaller input to start a new execution', 409)
     if (event.contactId !== r.contact_id) fail('A merged contact cannot receive a replay', 409)
+    const reason = await replayReview(c, r.id)
+    if (reason) fail(reason, 409)
+    await lockAdmission(c, r.contact_id)
     const { contact, blocked } = await recipient(c, event)
     if (blocked) fail('Resolve the handoff or contact restriction first', 409)
+    if (!(await checkExecutionPolicy(c, r.flow_id, r.contact_id, flow.policy)))
+      fail('Replay blocked by this automation’s contact limits or collision policy.', 409)
     const v = await versionOf(c, r.flow_id, r.version)
     return { id: await start(c, v, event, contact, id(), r.id) }
   }

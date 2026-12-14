@@ -6,6 +6,7 @@ import { type Ctx, id, tenant, pool } from '../src/server/core'
 import { actions, trigger, handleJob, pauseConversation, dead, retire } from '../src/server/engine'
 import { tick as runStep } from '../src/server/engine-runtime'
 import { tick as worker } from '../src/server/worker'
+import { actions as operations } from '../src/server/metrics'
 import { actions as ai } from '../src/server/ai'
 import { inbound } from '../src/server/inbox'
 import type { Graph, Data, Kind } from '../src/shared/graph'
@@ -455,6 +456,30 @@ test('HTTP receives a rendered request and crash after POST reservation never re
     assert.equal(posts, 1)
     assert.equal((await call('run', { id: r.id })).run.error.code, 'uncertain')
     assert.equal((await q('select status from flow_dispatches'))[0].status, 'uncertain')
+    await assert.rejects(call('control', { id: r.id, action: 'replay' }), /pending or uncertain/)
+    const ops = (name: string, body = {}) => tx((c) => operations['ops/' + name].run(c, body))
+    const {
+      requests: [review],
+    } = await ops('list')
+    assert.equal(review.run_id, r.id)
+    assert.equal(review.key.length, 64)
+    const decision = { id: review.id, status: 'not_applied', reference: 'local fixture check' }
+    await fixture(async (other, otherUser) => {
+      await tenant(other, async (c) => {
+        c.uid = otherUser
+        assert.deepEqual((await operations['ops/list'].run(c, {})).requests, [])
+        await assert.rejects(operations['ops/reconcile-http'].run(c, decision), /unavailable/)
+      })
+    })
+    await ops('reconcile-http', decision)
+    await assert.rejects(ops('reconcile-http', decision), /already reviewed/)
+    assert.deepEqual((await ops('list')).requests, [])
+    assert.equal(posts, 1)
+    const replays = await Promise.allSettled(
+      [1, 2].map(() => call('control', { id: r.id, action: 'replay' }))
+    )
+    assert.equal(replays.filter((x) => x.status === 'fulfilled').length, 1)
+    assert.equal((await q('select * from flow_runs where replay_of=$1', [r.id])).length, 1)
   }))
 
 test('a delayed send acknowledgement fences further effects and handoff without delaying reply capture', () =>
@@ -594,4 +619,92 @@ test('retention removes expired inputs and stored values while preserving active
     await assert.rejects(call('control', { id: old.id, action: 'replay' }), /Retention/)
     const [running] = await call('runs', { id: delayed.id, status: 'sleeping' })
     assert.equal((await call('run', { id: running.id })).run.vars.text, 'active input')
+  }))
+
+test('simultaneous distinct events obey a first-start limit, including replay and scheduled retries', () =>
+  fixture(async (wid, uid) => {
+    const { q, call, send, publish, drain } = await world(wid, uid)
+    const delay = path({ event: 'message' }, ['delay', { seconds: 600 }], ['end', {}])
+    const a = await publish(delay)
+    const b = await publish(delay)
+    await q('update flows set policy=$2 where id=$1', [a.id, { collisionPolicy: 'skip_if_active' }])
+    await q('update flows set policy=$2 where id=$1', [b.id, { maxRunsPerContactHour: 2 }])
+    await Promise.all(Array.from({ length: 12 }, () => send({ eventId: id() })))
+    await drain()
+    assert.equal((await call('runs', { id: a.id })).length, 1)
+    const limited = await call('runs', { id: b.id })
+    assert.equal(limited.length, 2)
+    await call('control', { id: limited[0].id, action: 'cancel' })
+    await assert.rejects(call('control', { id: limited[0].id, action: 'replay' }), /contact limits/)
+    const scheduled = await publish(
+      path({ event: 'schedule', tag: 'gold', at: new Date(Date.now() + 60000).toISOString() }, ['end', {}])
+    )
+    await q('update flows set policy=$2 where id=$1', [scheduled.id, { collisionPolicy: 'cancel_previous' }])
+    const page = { flowId: scheduled.id, version: 1, occurrence: new Date().toISOString() }
+    await Promise.all([1, 2].map(() => tenant(wid, (c) => handleJob(c, 'flow.schedule', page))))
+    const rows = await call('runs', { id: scheduled.id })
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].status, 'running')
+  }))
+
+test('message before approval dispatches once and stale or out-of-team decisions cannot advance the run', () =>
+  fixture(async (wid, uid) => {
+    const { q, tx, call, send, publish, drain } = await world(wid, uid)
+    const g = path(
+      { event: 'message' },
+      ['message', { text: 'We will review your request.' }],
+      ['approval', { team: 'Sales', prompt: 'Review {{text}}' }],
+      ['score', { amount: 2 }]
+    )
+    g.nodes.push({ id: 'decline', type: 'end', data: {}, position: { x: 10, y: 10 } })
+    g.edges[2].sourceHandle = 'approved'
+    g.edges.push({ id: 'declined', source: 'n2', sourceHandle: 'rejected', target: 'decline' })
+    const f = await publish(g)
+    await send()
+    await drain()
+    const [r] = await call('runs', { id: f.id })
+    const detail = await call('run', { id: r.id })
+    assert.equal(detail.run.pause_reason, 'approval')
+    assert.equal(detail.steps.at(-1).detail, 'Review hello')
+    assert.deepEqual(
+      detail.deliveries.map((x: any) => x.status),
+      ['sent']
+    )
+    const input = { id: r.id, action: 'approve', ticket: detail.run.ticket }
+    await assert.rejects(call('control', { ...input, ticket: 0 }), /execution changed/)
+    await q("update members set role='editor',team='Support'")
+    const decide = () =>
+      tx((c) => {
+        c.role = 'editor'
+        return actions['flows/control'].run(c, input)
+      })
+    await assert.rejects(decide(), /approving team/)
+    await q("update members set team='sales'")
+    await q('update conversations set human=true')
+    await assert.rejects(decide(), /human takeover/)
+    await q('update conversations set human=false')
+    await decide()
+    await drain()
+    assert.equal((await q('select score from contacts'))[0].score, 2)
+    assert.equal((await q("select * from events where topic='audit.flow.approval'")).length, 1)
+    await assert.rejects(call('control', { id: r.id, action: 'replay' }), /repeating a message/)
+  }))
+
+test('guided rules yield to pending reply waits and do not open competing runs for the reply', () =>
+  fixture(async (wid, uid) => {
+    const { event, call, send, publish, tx, drain } = await world(wid, uid)
+    const f = await publish(
+      path({ event: 'message' }, ['wait', { seconds: 60, variable: 'answer' }], ['tag', { tag: 'Captured' }])
+    )
+    await send()
+    await drain()
+    const reply = { ...event, eventId: id(), text: 'Yes' }
+    assert.equal(await tx((c) => trigger(c, reply, true)), true)
+    assert.equal(await tx((c) => trigger(c, reply, true)), true)
+    await drain()
+    const runs = await call('runs', { id: f.id })
+    assert.equal(runs.length, 1)
+    assert.equal((await call('run', { id: runs[0].id })).run.vars.answer, 'Yes')
+    assert.equal(await tx((c) => trigger(c, { ...reply, eventId: id() }, true)), false)
+    assert.equal((await call('runs', { id: f.id })).length, 1)
   }))
