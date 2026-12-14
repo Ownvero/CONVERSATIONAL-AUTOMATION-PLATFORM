@@ -1,6 +1,7 @@
 import { type Ctx, fail, tenant, hash } from './core'
 import * as instagram from './instagram'
 import { allowed } from '../shared/policy'
+import { inQuietHours, nextQuietHoursEnd } from '../shared/crm'
 import { freshMedia } from './inbox-files'
 type Outgoing = {
   identityId: string
@@ -57,13 +58,23 @@ async function settle(c: Ctx, m: any, status: string, reason: string = '', provi
   }
   await c.emit('message.' + status, { messageId: m.id, conversationId: m.conversation_id })
 }
+// Serialize with consent changes, handoff, account disconnect, permission
+// removal and cancellation. Lock optional rows inside LATERAL subqueries so
+// missing rows still reach deny(). A lost reservation never authorizes a send.
 async function load(c: Ctx, id: string) {
   return (
     await c.q(
-      `select to_jsonb(m) m,to_jsonb(i) i,to_jsonb(n) n,v.human,(p.suppressed or exists(select from crm_suppressions where fingerprint=crm_fingerprint(i.workspace_id,i.channel,i.address))) suppressed,ca.rate,ca.status campaign,r.status run,f.status flow
- from messages m join conversations v on v.id=m.conversation_id join identities i on i.id=v.identity_id join contacts p on p.id=i.contact_id
- left join connections n on n.id=i.connection_id and n.channel=i.channel left join campaigns ca on ca.id=m.campaign_id
- left join flow_runs r on r.id=m.run_id left join flows f on f.id=r.flow_id where m.id=$1 and m.workspace_id=$2 for update of m`,
+      `select to_jsonb(m) m,to_jsonb(i) i,to_jsonb(n) n,v.human,actor.role,
+       (p.suppressed or exists(select from crm_suppressions where fingerprint=crm_fingerprint(i.workspace_id,i.channel,i.address))) suppressed,
+       ca.rate,ca.status campaign,ca.quiet_hours,r.status run,r.flow
+       from messages m join conversations v on v.id=m.conversation_id
+       join identities i on i.id=v.identity_id join contacts p on p.id=i.contact_id
+       left join lateral (select * from connections where id=i.connection_id and channel=i.channel for share) n on true
+       left join lateral (select rate,status,quiet_hours from campaigns where id=m.campaign_id for share) ca on true
+       left join lateral (select role from members where user_id=m.user_id and workspace_id=m.workspace_id for share) actor on true
+       left join lateral (select a.status,f.status flow from flow_runs a join flows f on f.id=a.flow_id
+                          where a.id=m.run_id for share of f,a) r on true
+       where m.id=$1 and m.workspace_id=$2 for update of m for share of p,i for no key update of v`,
       [id, c.wid]
     )
   )[0]
@@ -71,7 +82,11 @@ async function load(c: Ctx, id: string) {
 function deny(row: any) {
   const { m, i, n } = row
   if (n?.status !== 'connected') return 'Channel is offline.'
-  if (m.campaign_id && (!row.campaign || row.campaign === 'cancelled')) return 'Campaign cancelled.'
+  if (n.config?.expiresAt && !(Date.parse(n.config.expiresAt) > Date.now())) return 'Credentials expired.'
+  if (m.user_id && (!row.role || row.role === 'viewer')) return 'Sender no longer has inbox access.'
+  if (m.campaign_id && row.campaign !== 'running') return 'Campaign stopped.'
+  if ((m.campaign_id || m.meta.marketing) && i.purposes?.marketing && i.purposes.marketing !== 'granted')
+    return 'Marketing permission was withdrawn.'
   if (m.run_id && (!row.run || ['cancelled', 'failed'].includes(row.run))) return 'Automation stopped.'
   return allowed({
     channel: i.channel,
@@ -169,6 +184,7 @@ export async function dispatch(
     if (reason) return block(c, row, 'blocked', reason)
     if (row.run === 'paused' || row.flow === 'paused') return new Date(Date.now() + 30000)
     if (m.campaign_id) {
+      if (inQuietHours(row.quiet_hours)) return nextQuietHoursEnd(row.quiet_hours)
       const defer = await slot(c, 'campaign:' + m.campaign_id, Math.ceil(60000 / row.rate))
       if (defer) return defer
     }
@@ -199,11 +215,11 @@ export async function dispatch(
       const valid =
         tpl &&
         (expectedVars === 0
-          ? tpl.usable && (!m.campaign_id || tpl.body === m.body)
-          : params.length === expectedVars)
-      if (!valid)
-        return settle(c, m, 'blocked', 'WhatsApp template is unavailable.')
-      if (expectedVars === 0) await c.q('update messages set body=$2 where id=$1', [mid, tpl.body])
+          ? tpl.usable && tpl.body === m.body && params.length === 0
+          : params.length === expectedVars &&
+            params.every((x: unknown) => typeof x === 'string' && !!x.trim()) &&
+            tpl.body.replace(/\{\{(\d+)\}\}/g, (_: string, i: string) => params[Number(i) - 1]) === m.body)
+      if (!valid) return settle(c, m, 'blocked', 'WhatsApp template is unavailable or has changed.')
     }
     if (c.demo || i.channel === 'webchat') return settle(c, m, c.demo ? 'demo' : 'sent')
     if (isUnified(row)) await instagram.activity(c, n.id, m, kindOf(m), 'sending')
@@ -216,9 +232,11 @@ export async function dispatch(
     if (!row || row.m.status !== 'sending') return
     const { m, i, n } = row
     const reason = deny(row) || (isUnified(row) && (await instagram.guard(c, n, m)))
-    if (reason || row.run === 'paused' || row.flow === 'paused') {
-      await block(c, row, 'blocked', reason || 'Paused')
-      return
+    if (reason) return block(c, row, 'blocked', reason)
+    if (row.run === 'paused' || row.flow === 'paused' || inQuietHours(row.quiet_hours)) {
+      // Still before transport, so a newly paused send is safe to defer.
+      await c.q("update messages set status='queued' where id=$1", [mid])
+      return inQuietHours(row.quiet_hours) ? nextQuietHoursEnd(row.quiet_hours) : new Date(Date.now() + 30000)
     }
     try {
       m.media = await freshMedia(c, m.media)

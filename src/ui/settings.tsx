@@ -519,16 +519,46 @@ function Operations() {
         )}
       </Block>
       <Block
+        title="Interrupted workflow requests"
+        desc="Use the idempotency key to check the receiving system. Record a confirmed result before replaying. This review sends no request."
+      >
+        {data.requests.length ? (
+          data.requests.map((r: any) => (
+            <div className="ov-rule" key={r.id}>
+              <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                <strong>{r.name}</strong>
+                <p className="muted">
+                  {new Date(r.created_at).toLocaleString()} · Run {r.run_id}
+                </p>
+                <small>Idempotency key · {r.key}</small>
+              </div>
+              <Button size="sm" onClick={() => set({ ...r, http: true })}>
+                Review
+              </Button>
+            </div>
+          ))
+        ) : (
+          <p className="muted">No unresolved workflow requests.</p>
+        )}
+      </Block>
+      <Block
         title="Background jobs"
         desc="Jobs stop after five failed attempts. Review a failed automation in its execution history before replaying it."
       >
         <div className="row">
+          <Button size="sm" variant="outline" onClick={reload}>
+            <RefreshCw size={14} /> Refresh
+          </Button>
           {data.counts.map((x: any) => (
             <Badge tone={x.status === 'dead' ? 'red' : 'gray'} key={x.status}>
               {x.count} {x.status}
             </Badge>
           ))}
         </div>
+        <p className="muted">
+          Ready now · {data.pressure.ready} · Expired leases · {data.pressure.expired} · Oldest overdue job ·{' '}
+          {data.pressure.lag}s
+        </p>
         {data.failed.map((r: any) => (
           <div className="ov-rule" key={r.id}>
             <div>
@@ -537,7 +567,7 @@ function Operations() {
                 {r.id} · {r.last_error}
               </p>
             </div>
-            {!['send', 'flow.step', 'flow.http'].includes(r.kind) && (
+            {!['send', 'instagram.public', 'flow.step', 'flow.http'].includes(r.kind) && (
               <Button size="sm" variant="outline" onClick={() => submit('ops/retry', { id: r.id }, reload)}>
                 <RefreshCw size={14} />
                 Retry
@@ -551,22 +581,39 @@ function Operations() {
           <form
             className="stack"
             onSubmit={(e) =>
-              submit('ops/reconcile', { id: row.id, ...fields(e) }, () => {
+              submit(row.http ? 'ops/reconcile-http' : 'ops/reconcile', { id: row.id, ...fields(e) }, () => {
                 set(null)
                 reload()
               })
             }
           >
+            {row.http && (
+              <small style={{ overflowWrap: 'anywhere' }}>
+                {row.name} · {row.key}
+              </small>
+            )}
             <label className="field">
-              Status
-              <select name="status">
-                <option value="sent">Sent</option>
-                <option value="failed">Failed</option>
+              Confirmed result
+              <select name="status" required defaultValue="">
+                <option value="" disabled>
+                  Choose a result
+                </option>
+                {row.http ? (
+                  <>
+                    <option value="applied">Applied at destination</option>
+                    <option value="not_applied">Confirmed no effect</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="sent">Sent</option>
+                    <option value="failed">Failed</option>
+                  </>
+                )}
               </select>
             </label>
             <label className="field">
               Provider reference
-              <input name="reference" required />
+              <input name="reference" required maxLength={300} />
             </label>
             <Button type="submit" disabled={busy}>
               Confirm

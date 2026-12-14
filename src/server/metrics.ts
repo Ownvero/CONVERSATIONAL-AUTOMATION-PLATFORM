@@ -1,7 +1,7 @@
 import { instagramOverview } from './overview'
 import { searchAction } from './search'
 import { z } from 'zod'
-import { type Action, fail } from './core'
+import { type Action, fail, hash } from './core'
 export const actions: Record<string, Action> = {
   'dashboard/overview': {
     role: 'viewer',
@@ -79,6 +79,26 @@ export const actions: Record<string, Action> = {
     read: true,
     run: async (c) => ({
       counts: await c.q(`select status,count(*)::int count from jobs group by status`),
+      pressure: (
+        await c.q(
+          `select count(*) filter(where status='pending')::int ready,
+          count(*) filter(where status='working')::int expired,
+          coalesce(floor(extract(epoch from now()-min(due_at))),0)::int lag
+          from jobs where workspace_id=$1 and status in ('pending','working') and due_at<=now()`,
+          [c.wid]
+        )
+      )[0],
+      requests: (
+        await c.q(
+          `select d.id,d.created_at,d.run_id,d.seq,f.name from flow_dispatches d
+          join flow_runs r on r.id=d.run_id and r.workspace_id=d.workspace_id
+          join flows f on f.id=r.flow_id and f.workspace_id=r.workspace_id
+          where d.workspace_id=$1 and d.status in ('uncertain','sending') and d.outcome is null
+            and r.status in ('failed','cancelled','completed')
+          order by d.created_at,d.id limit 50`,
+          [c.wid]
+        )
+      ).map((row) => ({ ...row, key: hash(row.run_id + ':' + row.seq) })),
       failed: await c.q(
         "select id,kind,attempts,created_at,last_error from jobs where status='dead' order by created_at desc limit 50"
       ),
@@ -86,6 +106,29 @@ export const actions: Record<string, Action> = {
         "select id,created_at,conversation_id from messages where status='uncertain' order by created_at desc limit 50"
       ),
     }),
+  },
+  'ops/reconcile-http': {
+    role: 'admin',
+    run: async (c, b) => {
+      const input = z
+        .strictObject({
+          id: z.uuid(),
+          status: z.enum(['applied', 'not_applied']),
+          reference: z.string().trim().min(1).max(300),
+        })
+        .parse(b)
+      const [row] = await c.q(
+        `update flow_dispatches d set reviewed_at=clock_timestamp(),reviewed_by=$2,
+          review_reference=$3,outcome=$4
+          from flow_runs r where d.id=$1 and d.workspace_id=$5 and d.status in ('sending','uncertain')
+          and d.outcome is null and d.run_id=r.id and r.workspace_id=d.workspace_id
+          and r.status in ('failed','cancelled','completed') returning d.id,d.run_id`,
+        [input.id, c.uid, input.reference, input.status, c.wid]
+      )
+      if (!row) fail('Request unavailable, still active or already reviewed.', 409)
+      await c.emit('audit.flow.reconciled', { id: row.id, runId: row.run_id, outcome: input.status })
+      return row
+    },
   },
   'ops/reconcile': {
     role: 'admin',
@@ -116,7 +159,7 @@ export const actions: Record<string, Action> = {
     role: 'admin',
     run: async (c, b) => {
       const [row] = await c.q(
-        `update jobs set attempts=0,status='pending',due_at=now() where id=$1 and status='dead' and kind not in ('send','flow.step','flow.http') returning id`,
+        `update jobs set attempts=0,status='pending',due_at=now() where id=$1 and status='dead' and kind not in ('send','instagram.public','flow.step','flow.http') returning id`,
         [z.uuid().parse(b.id)]
       )
       if (!row) fail('Use the conversation or automation history to review this action.')

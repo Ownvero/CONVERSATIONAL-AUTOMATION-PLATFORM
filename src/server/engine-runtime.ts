@@ -233,23 +233,27 @@ async function advance(c: Ctx, r: Run, v: Version, n: Block, port: string, detai
       }
       r.due_at = due
       await record(c, r, target, r.status, 'Until ' + r.due_at.toISOString())
-    } else if (target.type === 'approval') {
-      r.status = 'paused'
-      r.prior_status = 'running'
-      r.pause_reason = 'approval'
-      r.due_at = null
-      const prompt = interpolate(target.data.prompt || 'Approval required', r.vars)
-      await record(c, r, target, 'waiting_approval', prompt)
-      await c.emit('flow.approval_requested', {
-        runId: r.id,
-        flowId: r.flow_id,
-        nodeId: target.id,
-        prompt,
-        team: target.data.team || '',
-      })
+    } else if (target.type === 'approval' && !r.event.pendingMessageId) {
+      await requestApproval(c, r, target)
     }
   }
   await store(c, r)
+}
+
+async function requestApproval(c: Ctx, r: Run, target: Block) {
+  r.status = 'paused'
+  r.prior_status = 'running'
+  r.pause_reason = 'approval'
+  r.due_at = null
+  const prompt = interpolate(target.data.prompt || 'Approval required', r.vars)
+  await record(c, r, target, 'waiting_approval', prompt)
+  // Prompts can contain contact data. Subscribers only need routing metadata.
+  await c.emit('flow.approval_requested', {
+    runId: r.id,
+    flowId: r.flow_id,
+    nodeId: target.id,
+    team: target.data.team || '',
+  })
 }
 
 export async function consume(c: Ctx, e: FlowEvent) {
@@ -309,6 +313,25 @@ export async function control(
       fail('This execution is not awaiting approval', 409)
     const v = await currentVersion(c, r)
     const node = v.graph.nodes.find((n) => n.id === r.node_id)!
+    if (node.type !== 'approval') fail('Approval step unavailable', 409)
+    if (node.data.team && !['owner', 'admin'].includes(c.role)) {
+      const [member] = await c.q(
+        `select 1 from members where workspace_id=$1 and user_id=$2 and role='editor'
+         and lower(trim(team))=lower(trim($3::text)) for share`,
+        [c.wid, c.uid, node.data.team]
+      )
+      if (!member) fail('A member of the approving team or an administrator must review this step.', 403)
+    }
+    if (
+      (
+        await c.q('select 1 from conversations where workspace_id=$1 and identity_id=$2 and human', [
+          c.wid,
+          r.identity_id,
+        ])
+      ).length
+    )
+      fail('End human takeover in the inbox before deciding this step', 409)
+    await c.emit('audit.flow.approval', { runId: r.id, nodeId: node.id, action, ticket: r.ticket })
     r.prior_status = null
     r.pause_reason = null
     await advance(
@@ -525,13 +548,17 @@ async function reserve(wid: string, b: Ticket) {
     return !!rows.length
   })
 }
-async function settle(c: Ctx, r: Run, status: 'settled' | 'uncertain') {
-  await c.q(`update flow_dispatches set status=$4 where workspace_id=$1 and run_id=$2 and seq=$3`, [
-    c.wid,
-    r.id,
-    r.step_count,
-    status,
-  ])
+async function settle(c: Ctx, r: Run, result: 'applied' | 'not_applied' | 'uncertain') {
+  await c.q(
+    `update flow_dispatches set status=$4,outcome=$5 where workspace_id=$1 and run_id=$2 and seq=$3`,
+    [
+      c.wid,
+      r.id,
+      r.step_count,
+      result === 'uncertain' ? 'uncertain' : 'settled',
+      result === 'uncertain' ? null : result,
+    ]
+  )
 }
 
 async function request(c: Ctx, r: Run, d: Data, fresh: boolean, fetch: typeof safeFetch) {
@@ -556,7 +583,7 @@ async function request(c: Ctx, r: Run, d: Data, fresh: boolean, fetch: typeof sa
     })
   } catch (err) {
     if (err instanceof PublicError) {
-      if (post) await settle(c, r, 'settled')
+      if (post) await settle(c, r, 'not_applied')
       throw new Fault('destination', 'Destination blocked by outbound policy')
     }
     if (post) {
@@ -566,15 +593,15 @@ async function request(c: Ctx, r: Run, d: Data, fresh: boolean, fetch: typeof sa
     throw new Error('Workflow GET failed')
   }
   const { status, body } = result
-  if (status === 408 || status >= 500) {
-    if (post) {
-      await settle(c, r, 'uncertain')
-      throw uncertain
-    }
-    throw new Error('Workflow GET unavailable')
+  // A generic receiver may write before returning an error, or use 409
+  // to acknowledge a duplicate. Never infer a safe retry from status alone.
+  if (post && (status < 200 || status >= 300)) {
+    await settle(c, r, 'uncertain')
+    throw new Fault('uncertain', 'POST returned HTTP ' + status + '. Confirm the outcome at the destination.')
   }
-  if (!post && status === 429) throw new Error('Workflow GET rate limited')
-  if (post) await settle(c, r, 'settled')
+  if (status === 408 || status >= 500) throw new Error('Workflow GET unavailable')
+  if (status === 429) throw new Error('Workflow GET rate limited')
+  if (post) await settle(c, r, 'applied')
   if (status < 200 || status >= 300) throw new Fault('http', 'Destination returned HTTP ' + status)
   r.vars[d.variable] = body.replaceAll('\u0000', '')
   return 'HTTP ' + status
@@ -717,6 +744,12 @@ export async function tick(c: Ctx, kind: string, b: Ticket, fetch: typeof safeFe
     }
     delete r.event.pendingMessageId
     if (r.due_at && r.due_at.getTime() > Date.now()) return store(c, r)
+  }
+  // A message leading straight to a gate must dispatch first. Pausing
+  // the run earlier would also pause that message and deadlock approval.
+  if (n.type === 'approval') {
+    await requestApproval(c, r, n)
+    return store(c, r)
   }
   if (n.type === 'http') {
     if (c.demo) return stop(c, r, n, new Fault('demo', 'External requests are disabled in demo workspaces'))
