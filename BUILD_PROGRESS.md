@@ -14,6 +14,9 @@
 - Scale runs used 10k, 100k and one million contacts. See PERFORMANCE-REPORT.md for the measurements and limits. Browser testing exposed a 15-login burst limit and a momentary loss of contrast when a button becomes enabled. The test launcher spaces sessions and the theme changes opacity immediately.
 - First Compose health, authenticated backup, bad-key rejection and separate restore passed. Removed unneeded runtime package managers and added an optional non-root PostgreSQL build. Use the local-only preview for evaluations without signing in. The production profile remains sign-in protected.
 
+- Runtime source checkpoint `8abe153`. Packaged Linux AMD64 application and non-root PostgreSQL 17 images. The Docker internal bridge did not publish a host port on its own. Added a separate frontend bridge, verified the 127.0.0.1 binding, reached the demo from Chromium and confirmed the worker and database health response. The API and worker remain on the private network.
+- The signed-out sample screen captures are in the handover directory. The isolated WebKit accessibility rerun passed. The documents linked above have current scope and acceptance boundaries.
+
 ---
 
 # Ownvero V1 Completion Progress Register

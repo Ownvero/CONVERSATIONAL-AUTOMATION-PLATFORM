@@ -1,8 +1,13 @@
 # Local-only sample stack. The separate database, fixed demo setting and
 # internal network apply even if a production .env exists in the same folder.
 services:
+  # Docker does not publish ports on an internal-only bridge. Give only
+  # the Next frontend a second bridge for the loopback port binding.
+  web:
+    networks: [default, frontend]
   migrate:
     command: ["sh","-ec","node --import tsx scripts/migrate.ts && node --import tsx scripts/setup.ts && node --import tsx scripts/demo-workspaces.ts"]
 networks:
+  frontend: {}
   default:
     internal: true

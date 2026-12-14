@@ -29,6 +29,10 @@ case "${1:-start}" in
     demo_compose build migrate ;;
   start)
     demo_compose up -d --wait --wait-timeout 240 --no-build --pull never
+    if [ "$(demo_compose port web 3000)" != '127.0.0.1:3080' ]; then
+      echo 'Missing private browser port. Inspect docker compose and Docker network settings.' >&2
+      exit 1
+    fi
     echo 'Open http://localhost:3080 on this computer. Only use sample data.' ;;
   stop) demo_compose down ;;
   status) demo_compose ps -a ;;
