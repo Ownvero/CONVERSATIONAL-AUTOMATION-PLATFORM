@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { type Action, type Ctx, fail, id } from './core'
+import { type Action, type Ctx, fail, hash, id } from './core'
 import {
   consentPurposes,
   profile,
   filters,
-  parseCsv,
+  parseCsvRows,
   exportCsv,
   type ConsentPurpose,
   type Filters,
@@ -161,7 +161,7 @@ async function detail(c: Ctx, personId: string, portable = false) {
   const duplicates = portable
     ? []
     : await c.q(
-        `select id,name,email,phone from contacts where workspace_id=$1 and id<>$2 and (($3<>'' and lower(email)=lower($3)) or ($4<>'' and phone=$4)) limit 10`,
+        `select id,name,email,phone,updated_at from contacts where workspace_id=$1 and id<>$2 and (($3<>'' and lower(email)=lower($3)) or ($4<>'' and phone=$4)) limit 10`,
         [...args, person.email, person.phone]
       )
   const sales = portable
@@ -373,6 +373,11 @@ export const contacts: Record<string, Action> = {
       if (rows.length !== 2) fail('Both contacts must be in this workspace')
       const a = rows.find((x) => x.id === keep),
         d = rows.find((x) => x.id === other)
+      if (
+        (b.updatedAt !== undefined && b.updatedAt !== a.updated_at.toISOString()) ||
+        (b.fromUpdatedAt !== undefined && b.fromUpdatedAt !== d.updated_at.toISOString())
+      )
+        fail('A contact changed. Reopen both profiles before merging.', 409)
       if (b.confirm !== d.name) fail('Type the exact name of the second contact')
       // Both contacts are locked, so another booking cannot race the merge.
       // Preserve the calendar's no-overlap invariant after identity deduplication.
@@ -387,6 +392,15 @@ export const contacts: Record<string, Action> = {
         [c.wid, keep, other]
       )
       if (overlap) fail('Review overlapping appointments before merging these contacts.', 409)
+      // Both snapshots changed. Retain remote receipts and quarantine
+      // ambiguous effects on the surviving profile without resending them.
+      await c.q(
+        `update integration_handoffs set contact_id=$2,
+           ciphertext=case when status='queued' then '' else ciphertext end,
+           status=case when status='queued' then 'cancelled' else status end
+         where workspace_id=$1 and (contact_id=$3 or (contact_id=$2 and status='queued'))`,
+        [c.wid, keep, other]
+      )
       await mergeRuns(c, other, keep)
       for (const table of [
         'identities',
@@ -448,6 +462,7 @@ export const contacts: Record<string, Action> = {
  and not exists(select from sales_orders o where o.workspace_id=$1 and o.contact_id=p.id and o.status not in ('paid','expired','failed'))
  and not exists(select from crm_activity a where a.workspace_id=$1 and a.contact_id=p.id and a.created_at>=now()-make_interval(days=>$2))
  and not exists(select from consents s where s.workspace_id=$1 and s.contact_id=p.id and s.created_at>=now()-make_interval(days=>$2))
+ and not exists(select from integration_handoffs h where h.workspace_id=$1 and h.contact_id=p.id and h.status in ('queued','uncertain'))
  order by p.updated_at,p.id limit 500 for update`,
         [c.wid, days]
       )
@@ -491,38 +506,70 @@ export const contacts: Record<string, Action> = {
     run: async (c, b) => {
       const mapping = z.record(z.string().max(80), z.string().max(80)).optional().parse(b.mapping)
       const dedupe = z.enum(['skip', 'update']).default('skip').parse(b.dedupe)
-      let profiles
+      let rows
       try {
-        profiles = parseCsv(z.string().min(1).max(5000000).parse(b.csv), mapping)
+        rows = parseCsvRows(z.string().min(1).max(5000000).parse(b.csv), mapping)
       } catch (e) {
         return fail((e as Error).message)
       }
       if (b.confirm === true) await c.q('select pg_advisory_xact_lock(hashtextextended($1, 7))', [c.wid])
+      const profiles = rows.map((r) => r.profile)
       const existing = await c.q(
-        `select id,lower(email) email,phone,tags,fields from contacts where workspace_id=$1 and (lower(email)=any($2::text[]) or phone=any($3::text[]))`,
+        `select id,lower(email) email,phone,tags,fields,updated_at::text revision from contacts where workspace_id=$1 and (lower(email)=any($2::text[]) or phone=any($3::text[])) order by id` +
+          (b.confirm === true && dedupe === 'update' ? ' for update' : ''),
         [c.wid, profiles.map((p) => p.email).filter(Boolean), profiles.map((p) => p.phone).filter(Boolean)]
       )
+      const previewHash = hash(
+        JSON.stringify([c.wid, dedupe, rows, existing.map((x) => [x.id, x.revision])])
+      )
+      if (b.confirm === true && b.previewHash !== undefined && b.previewHash !== previewHash)
+        fail('A matching contact changed. Preview the import again.', 409)
       const byEmail = new Map<string, any>()
       const byPhone = new Map<string, any>()
       for (const e of existing) {
-        if (e.email) byEmail.set(e.email, e)
-        if (e.phone) byPhone.set(e.phone, e)
+        if (e.email) byEmail.set(e.email, byEmail.has(e.email) ? null : e)
+        if (e.phone) byPhone.set(e.phone, byPhone.has(e.phone) ? null : e)
       }
       const seenEmails = new Set<string>(),
         seenPhones = new Set<string>()
       const fresh: Profile[] = []
       const updates: { id: string; p: Profile; prev: any }[] = []
-      let skipped = 0
-      for (const p of profiles) {
+      let skipped = 0,
+        ambiguous = 0
+      const matched = new Set<string>()
+      for (const { profile: p, hasStage, hasName } of rows) {
         if ((p.email && seenEmails.has(p.email)) || (p.phone && seenPhones.has(p.phone))) {
           skipped++
           continue
         }
         if (p.email) seenEmails.add(p.email)
         if (p.phone) seenPhones.add(p.phone)
-        const match = (p.email && byEmail.get(p.email)) || (p.phone && byPhone.get(p.phone))
+        const email = byEmail.get(p.email),
+          phone = byPhone.get(p.phone)
+        const match = email || phone
+        // Never guess which person owns a shared address or apply two
+        // independently reviewed rows to one existing record.
+        if (
+          email === null ||
+          phone === null ||
+          (email && phone && email.id !== phone.id) ||
+          (match &&
+            (matched.has(match.id) ||
+              (p.email && match.email && p.email !== match.email) ||
+              (p.phone && match.phone && p.phone !== match.phone)))
+        ) {
+          skipped++
+          ambiguous++
+          continue
+        }
         if (match) {
-          if (dedupe === 'update') updates.push({ id: match.id, p, prev: match })
+          matched.add(match.id)
+          if (dedupe === 'update')
+            updates.push({
+              id: match.id,
+              p: { ...p, name: hasName ? p.name : '', stage: hasStage ? p.stage : '' },
+              prev: match,
+            })
           else skipped++
         } else {
           fresh.push(p)
@@ -547,9 +594,11 @@ export const contacts: Record<string, Action> = {
         await c.emit('contacts.imported', { count: fresh.length, updated: updates.length })
       }
       return {
+        previewHash,
         count: fresh.length,
         updated: updates.length,
         skipped,
+        ambiguous,
         sample: fresh.slice(0, 3),
       }
     },

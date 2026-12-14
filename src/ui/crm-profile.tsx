@@ -183,7 +183,8 @@ function Merge({
       <div className="crm-note">
         Keep {person.name} as the primary contact. This moves identities, conversations and history, combines
         tags and fills missing details. The primary profile wins conflicts. Active workflows on the second
-        contact will stop. Suppression on either profile applies to both.
+        contact will stop. Queued handoffs on both contacts will be cancelled. Suppression on either profile
+        applies to both.
       </div>
       <label className="field">
         Find a second contact
@@ -235,7 +236,13 @@ function Merge({
           disabled={busy || !other || confirm !== other.name}
           onClick={() =>
             run(async () => {
-              await api('contacts/merge', { id: person.id, from: other.id, confirm })
+              await api('contacts/merge', {
+                id: person.id,
+                from: other.id,
+                confirm,
+                updatedAt: person.updated_at,
+                fromUpdatedAt: other.updated_at,
+              })
               toast.success('Contacts merged')
               saved()
             })

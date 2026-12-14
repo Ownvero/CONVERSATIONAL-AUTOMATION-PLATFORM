@@ -176,6 +176,7 @@ function FilterDialog({
 function CsvImport({ close, saved }: { close: () => void; saved: () => void }) {
   const { busy, run } = useTask()
   const [csv, set] = useState('')
+  const [dedupe, setDedupe] = useState('skip')
   const [v, preview] = useState<any>()
   return (
     <Modal
@@ -213,17 +214,41 @@ function CsvImport({ close, saved }: { close: () => void; saved: () => void }) {
                   if (file.size > 5000000) throw Error('Choose a file under 5 MB')
                   const raw = await file.text()
                   set(raw)
-                  preview(await api('contacts/import', { csv: raw }))
+                  preview(await api('contacts/import', { csv: raw, dedupe }))
                 })
             }}
           />
         </label>
+        {csv && (
+          <label className="field">
+            Existing contacts
+            <select
+              value={dedupe}
+              disabled={busy}
+              onChange={(e) => {
+                const mode = e.target.value
+                setDedupe(mode)
+                preview(null)
+                run(async () => preview(await api('contacts/import', { csv, dedupe: mode })))
+              }}
+            >
+              <option value="skip">Skip existing contacts</option>
+              <option value="update">Update unique matches</option>
+            </select>
+          </label>
+        )}
         {busy && <Loading />}
         {v && (
           <div className="crm-box stack">
             <strong>
-              {v.count} new contacts · {v.skipped} duplicates skipped
+              {v.count} new contacts · {v.updated} updates · {v.skipped} skipped
             </strong>
+            {!!v.ambiguous && (
+              <p>
+                {v.ambiguous} ambiguous matches skipped. Review duplicate profiles before importing these
+                rows.
+              </p>
+            )}
             {v.sample.map((p: any, i: number) => (
               <div key={i}>
                 {p.name} <span className="muted">{p.email || p.phone}</span>
@@ -232,19 +257,25 @@ function CsvImport({ close, saved }: { close: () => void; saved: () => void }) {
           </div>
         )}
         <p className="crm-note">
-          Import creates profiles only. Marketing permission, channel identities and predicted addresses are
-          never activated. Contacts with an existing email or phone are skipped.
+          Imports never grant messaging permission or create channel identities.
+          {dedupe === 'update' &&
+            ' Updates replace supplied names and stages, combine tags and overwrite matching custom fields.'}
         </p>
         <div className="crm-footer">
           <Button variant="ghost" onClick={close}>
             Cancel
           </Button>
           <Button
-            disabled={!v?.count || busy}
+            disabled={(!v?.count && !v?.updated) || busy}
             onClick={() =>
               run(async () => {
-                const res = await api('contacts/import', { csv, confirm: true })
-                toast.success('Imported ' + res.count + ' contacts')
+                const res = await api('contacts/import', {
+                  csv,
+                  dedupe,
+                  previewHash: v.previewHash,
+                  confirm: true,
+                })
+                toast.success(res.count + ' imported · ' + res.updated + ' updated')
                 saved()
               })
             }
