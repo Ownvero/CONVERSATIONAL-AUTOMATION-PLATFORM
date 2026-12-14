@@ -273,7 +273,7 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
   if (!a) return
   if (a.approved_at) {
     const [reviewer] = await c.q(
-      "select id from members where user_id=$1 and role in ('owner','admin') for share",
+      "select id from members where user_id=$1 and role in ('owner','admin') for share nowait",
       [a.approved_by]
     )
     if (!reviewer) {

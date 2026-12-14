@@ -203,7 +203,7 @@ export async function dispatchHandoff(c: Ctx, id: string, send = safeFetch) {
   const input = requestSchema.parse(approved.input)
   const p = await contact(c, row.contact_id)
   const [admin] = await c.q(
-    "select user_id from members where user_id=$1 and role in ('owner','admin') for share",
+    "select user_id from members where user_id=$1 and role in ('owner','admin') for share nowait",
     [row.approved_by]
   )
   if (
