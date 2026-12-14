@@ -345,7 +345,6 @@ export const templates: AutomationTemplate[] = [
       ['handoff', 'assign', { team: 'Returns', human: true }, 4, 0]
     ),
   },
-  // --- 23 Additional V1 Templates (Total: 32 distinct, cross-channel workflows) ---
   {
     id: 'ig-reel-lead-magnet',
     name: 'Reel checklist delivery',
@@ -367,7 +366,7 @@ export const templates: AutomationTemplate[] = [
     id: 'ig-mention-thankyou',
     name: 'Story mention VIP thank-you',
     category: 'Creators',
-    description: 'Thank followers who mention you in an Instagram Story, tag them as advocates and offer a perk.',
+    description: 'Thank followers who mention you in an Instagram Story, tag them as advocates and offer a tip.',
     graph: build(
       ['start', 'trigger', { event: 'mention', channel: 'instagram' }, 0, 0, 'tag'],
       ['tag', 'tag', { tag: 'Story advocate' }, 1, 0, 'score'],
@@ -375,7 +374,7 @@ export const templates: AutomationTemplate[] = [
       ['thanks', 'message', { text: 'Thank you so much for sharing our story! Reply PERK if you would like a community bonus.' }, 3, 0, 'wait'],
       ['wait', 'wait', { variable: 'perk_reply', seconds: 43200 }, 4, 0, { reply: 'check' }],
       ['check', 'condition', { field: 'perk_reply', op: 'contains', value: 'perk' }, 5, 0, { yes: 'send_perk', no: 'done' }],
-      ['send_perk', 'message', { text: 'Use code STORYVIP on your next order as a thank-you!' }, 6, -0.5],
+      ['send_perk', 'message', { text: 'Here’s a story tip. Pair a behind-the-scenes clip with one short question that invites a reply.' }, 6, -0.5],
       ['done', 'end', {}, 6, 0.5]
     ),
   },
@@ -425,16 +424,17 @@ export const templates: AutomationTemplate[] = [
   },
   {
     id: 'fb-replay-dm',
-    name: 'Facebook workshop replay DM',
+    name: 'Facebook workshop replay request',
     category: 'Creators',
-    description: 'Deliver a workshop replay in Messenger when someone comments REPLAY on your Facebook Page post.',
+    description: 'Route workshop replay requests to the event team in Messenger when someone comments REPLAY on your Facebook Page post.',
     graph: build(
       ['start', 'trigger', { event: 'comment', channel: 'messenger', keyword: 'REPLAY', match: 'contains' }, 0, 0, 'priv'],
-      ['priv', 'message', { text: 'Here is the workshop replay request — reply YES to unlock the summary notes too.' }, 1, 0, 'wait'],
-      ['wait', 'wait', { variable: 'want_notes', seconds: 43200 }, 2, 0, { reply: 'tag', timeout: 'stop' }],
-      ['stop', 'end', {}, 3, 0.5],
-      ['tag', 'tag', { tag: 'Workshop replay' }, 3, -0.5, 'send'],
-      ['send', 'message', { text: 'Thanks! Here are the key takeaways and workbook link for your review.' }, 4, -0.5]
+      ['priv', 'message', { text: 'Would you like our team to send you the workshop replay and notes? Reply YES to request them here.' }, 1, 0, 'wait'],
+      ['wait', 'wait', { variable: 'want_notes', seconds: 43200 }, 2, 0, { reply: 'confirm', timeout: 'stop' }],
+      ['confirm', 'condition', { field: 'want_notes', op: 'eq', value: 'yes' }, 3, -0.5, { yes: 'tag', no: 'stop' }],
+      ['stop', 'end', {}, 4, 0.5],
+      ['tag', 'tag', { tag: 'Workshop replay' }, 4, -0.5, 'route'],
+      ['route', 'assign', { team: 'Events', human: true }, 5, -0.5]
     ),
   },
   {
@@ -496,16 +496,17 @@ export const templates: AutomationTemplate[] = [
   },
   {
     id: 'messenger-ad-discount',
-    name: 'Click-to-Messenger Ad offer',
+    name: 'Messenger ad shopping preferences',
     category: 'Ecommerce',
-    description: 'Welcome shoppers from a Facebook Ad referral, ask their category and deliver a first-order code.',
+    description: 'Welcome shoppers from a Facebook Ad referral, ask their category and route offer questions to the shop team.',
     graph: build(
       ['start', 'trigger', { event: 'referral', channel: 'messenger' }, 0, 0, 'greet'],
       ['greet', 'message', { text: 'Thanks for tapping our offer! What are you shopping for today?', quickReplies: ['Skincare', 'Bundles', 'Gifts'] }, 1, 0, 'wait'],
       ['wait', 'wait', { variable: 'cat', seconds: 10800 }, 2, 0, { reply: 'save' }],
       ['save', 'update', { field: 'fields.shop_category', value: '{{cat}}' }, 3, 0, 'tag'],
       ['tag', 'tag', { tag: 'Messenger Ad' }, 4, 0, 'code'],
-      ['code', 'message', { text: 'Enjoy 10% off {{cat}} with code WELCOME10 at checkout.' }, 5, 0]
+      ['code', 'message', { text: 'Thanks! What would you like to know about {{cat}}?' }, 5, 0, 'route'],
+      ['route', 'assign', { team: 'Retail', human: true }, 6, 0]
     ),
   },
   {
@@ -553,7 +554,7 @@ export const templates: AutomationTemplate[] = [
     id: 'telegram-onboarding',
     name: 'Telegram client onboarding',
     category: 'Agencies',
-    description: 'Onboard agency clients via Telegram /start with inline buttons, company capture and account assignment.',
+    description: 'Onboard agency clients via Telegram /onboard with inline buttons, service capture and account assignment.',
     graph: build(
       ['start', 'trigger', { event: 'keyword', channel: 'telegram', keyword: '/onboard', match: 'starts' }, 0, 0, 'ask'],
       ['ask', 'message', { text: 'Welcome! Which service are we launching together?', buttons: ['Paid Social', 'Automation', 'Full Retainer'] }, 1, 0, 'wait'],
@@ -622,13 +623,13 @@ export const templates: AutomationTemplate[] = [
     id: 'webchat-demo-qualifier',
     name: 'Web chat SaaS demo qualifier',
     category: 'Services',
-    description: 'Qualify website visitors asking for a demo, check business hours and route enterprise buyers.',
+    description: 'Qualify website visitors asking for a demo, save their team size and route enterprise buyers.',
     graph: build(
       ['start', 'trigger', { event: 'keyword', channel: 'webchat', keyword: 'demo,trial,walkthrough', match: 'contains' }, 0, 0, 'ask'],
       ['ask', 'message', { text: 'How many teammates will use the platform? Reply with 1-10, 11-50, or 50+.' }, 1, 0, 'wait'],
       ['wait', 'wait', { variable: 'seats', seconds: 3600 }, 2, 0, { reply: 'save' }],
       ['save', 'update', { field: 'fields.team_seats', value: '{{seats}}' }, 3, 0, 'check'],
-      ['check', 'condition', { field: 'seats', op: 'contains', value: '50' }, 4, 0, { yes: 'ent', no: 'self' }],
+      ['check', 'condition', { field: 'seats', op: 'eq', value: '50+' }, 4, 0, { yes: 'ent', no: 'self' }],
       ['ent', 'assign', { team: 'Enterprise Sales', human: true }, 5, -0.5],
       ['self', 'message', { text: 'You can start a self-serve walkthrough right away, or reply here with any questions.' }, 5, 0.5]
     ),
@@ -637,20 +638,20 @@ export const templates: AutomationTemplate[] = [
     id: 'sms-appointment-confirm',
     name: 'SMS appointment confirmation',
     category: 'Services',
-    description: 'Process CONFIRM or RESCHEDULE SMS replies, tag confirmed bookings and route reschedules.',
+    description: 'Record CONFIRM or RESCHEDULE replies for the booking team to verify against the calendar.',
     graph: build(
-      ['start', 'trigger', { event: 'keyword', channel: 'sms', keyword: 'confirm,reschedule', match: 'contains' }, 0, 0, 'branch'],
+      ['start', 'trigger', { event: 'keyword', channel: 'sms', keyword: 'confirm,reschedule', match: 'exact' }, 0, 0, 'branch'],
       ['branch', 'condition', { field: 'text', op: 'contains', value: 'confirm' }, 1, 0, { yes: 'tag_ok', no: 'assign_resched' }],
-      ['tag_ok', 'tag', { tag: 'Appointment Confirmed' }, 2, -0.5, 'ack'],
-      ['ack', 'message', { text: 'Your appointment is confirmed! We look forward to seeing you.' }, 3, -0.5],
-      ['assign_resched', 'assign', { team: 'Scheduling', human: true }, 2, 0.5]
+      ['tag_ok', 'tag', { tag: 'Confirmation requested' }, 2, -0.5, 'ack'],
+      ['ack', 'message', { text: 'We received your confirmation request. Our team will check the booking.' }, 3, -0.5, 'assign_resched'],
+      ['assign_resched', 'assign', { team: 'Scheduling', human: true }, 4, 0]
     ),
   },
   {
     id: 'line-salon-booking',
     name: 'LINE salon booking assistant',
     category: 'Services',
-    description: 'Collect service type and preferred time on LINE and hand off to front desk for confirmation.',
+    description: 'Collect service type on LINE and hand off to front desk for confirmation.',
     graph: build(
       ['start', 'trigger', { event: 'keyword', channel: 'line', keyword: 'book,salon,cut', match: 'contains' }, 0, 0, 'svc'],
       ['svc', 'message', { text: 'Which service would you like to book?', quickReplies: ['Haircut', 'Color', 'Treatment'] }, 1, 0, 'wait'],
@@ -687,5 +688,120 @@ export const templates: AutomationTemplate[] = [
       ['ack', 'message', { text: 'Thanks for emailing support! We received your request and will reply within one business day.' }, 2, 0.5]
     ),
   },
+  {
+    id: 'ig-brand-brief',
+    name: 'Brand partnership brief',
+    category: 'Creators',
+    description: 'Collect the campaign, deliverables and deadline in an Instagram DM, then route the brief for review.',
+    graph: build(
+      ['start', 'trigger', { event: 'keyword', channel: 'instagram', keyword: 'media kit, brand collaboration, paid partnership', match: 'intent' }, 0, 0, 'ask'],
+      ['ask', 'message', { text: 'Thanks for thinking of us. What brand, deliverables and launch date do you have in mind?' }, 1, 0, 'wait'],
+      ['wait', 'wait', { variable: 'brief', seconds: 86400 }, 2, 0, { reply: 'save' }],
+      ['save', 'update', { field: 'fields.brand_brief', value: '{{brief}}' }, 3, 0, 'tag'],
+      ['tag', 'tag', { tag: 'Brand enquiry' }, 4, 0, 'review'],
+      ['review', 'notify', { text: 'Check brand fit, rights and availability before quoting. Brief from the sender — {{brief}}' }, 5, 0, 'route'],
+      ['route', 'assign', { team: 'Partnerships', human: true }, 6, 0]
+    ),
+  },
+  {
+    id: 'ig-newsletter',
+    name: 'Newsletter sample by topic',
+    category: 'Creators',
+    description: 'Offer a sample tip by DM after a DIGEST comment and record the chosen topic without subscribing anyone.',
+    graph: build(
+      ['start', 'trigger', { event: 'comment', channel: 'instagram', keyword: 'DIGEST', match: 'exact' }, 0, 0, 'ask'],
+      ['ask', 'message', { text: 'For a sample from our newsletter, reply PHOTO or VIDEO. This only requests one tip.' }, 1, 0, 'wait'],
+      ['wait', 'wait', { variable: 'topic', seconds: 43200 }, 2, 0, { reply: 'photo' }],
+      ['photo', 'condition', { field: 'topic', op: 'eq', value: 'photo' }, 3, 0, { yes: 'crop', no: 'video' }],
+      ['video', 'condition', { field: 'topic', op: 'eq', value: 'video' }, 4, 0.5, { yes: 'cut', no: 'end' }],
+      ['end', 'end', {}, 5, 1],
+      ['crop', 'message', { text: 'Before taking a photo, check each corner of the frame. Move closer to remove distracting details.' }, 4, -0.5, 'save'],
+      ['cut', 'message', { text: 'Record the same action from two angles. Cut between them in the middle of the movement for a smooth transition.' }, 5, 0, 'save'],
+      ['save', 'update', { field: 'fields.digest_topic', value: '{{topic}}' }, 6, 0]
+    ),
+  },
+  {
+    id: 'ig-affiliate',
+    name: 'Affiliate application review',
+    category: 'Creators',
+    description: 'Invite a channel description, require team review and record only shortlisted applications.',
+    graph: build(
+      ['start', 'trigger', { event: 'story', channel: 'instagram', keyword: 'AFFILIATE', match: 'exact' }, 0, 0, 'ask'],
+      ['ask', 'message', { text: 'Where would you share our products, and who follows your work?' }, 1, 0, 'wait'],
+      ['wait', 'wait', { variable: 'audience', seconds: 21600 }, 2, 0, { reply: 'review' }],
+      ['review', 'approval', { prompt: 'Shortlist this application for a conversation? Applicant description — {{audience}}', team: 'Partnerships' }, 3, 0, { approved: 'shortlist', rejected: 'done' }],
+      ['shortlist', 'tag', { tag: 'Affiliate shortlist' }, 4, -0.5, 'route'],
+      ['done', 'end', {}, 4, 0.5],
+      ['route', 'assign', { team: 'Partnerships', human: true }, 5, -0.5]
+    ),
+  },
+  {
+    id: 'fb-stockist',
+    name: 'Local stockist enquiry',
+    category: 'Ecommerce',
+    description: 'Ask Page commenters for a town in private and pass the stockist enquiry to retail staff.',
+    graph: build(
+      ['start', 'trigger', { event: 'comment', channel: 'messenger', keyword: 'stockist, local store', match: 'contains' }, 0, 0, 'ask'],
+      ['ask', 'message', { text: 'Which town or city should we check for a nearby stockist? Please leave out your street address.' }, 1, 0, 'wait'],
+      ['wait', 'wait', { variable: 'town', seconds: 86400 }, 2, 0, { reply: 'note' }],
+      ['note', 'notify', { text: 'Check current retail partners near {{town}} and confirm stock directly.' }, 3, 0, 'route'],
+      ['route', 'assign', { team: 'Retail', human: true }, 4, 0]
+    ),
+  },
+  {
+    id: 'wa-fit',
+    name: 'Size and fit advice',
+    category: 'Ecommerce',
+    description: 'Help shoppers compare garment measurements or ask a stylist to check a particular item.',
+    graph: build(
+      ['start', 'trigger', { event: 'keyword', channel: 'whatsapp', keyword: 'size guide, sizing, fit advice', match: 'contains' }, 0, 0, 'ask'],
+      ['ask', 'message', { text: 'Would you like measuring tips or advice on a specific item?', quickReplies: ['Measuring tips', 'Ask a stylist'] }, 1, 0, 'wait'],
+      ['wait', 'wait', { variable: 'fit', seconds: 3600 }, 2, 0, { reply: 'tips' }],
+      ['tips', 'condition', { field: 'fit', op: 'eq', value: 'Measuring tips' }, 3, 0, { yes: 'measure', no: 'route' }],
+      ['measure', 'message', { text: 'Lay a favourite garment flat. Measure the width and length without stretching it, then compare with the item’s garment measurements.' }, 4, -0.5],
+      ['route', 'assign', { team: 'Styling', human: true }, 4, 0.5]
+    ),
+  },
+  {
+    id: 'webchat-renewal',
+    name: 'Renewal support',
+    category: 'Services',
+    description: 'Separate requests to stop a renewal from plan questions and flag them for manual review.',
+    graph: build(
+      ['start', 'trigger', { event: 'keyword', channel: 'webchat', keyword: 'renewal, renew my plan', match: 'contains' }, 0, 0, 'check'],
+      ['check', 'condition', { field: 'text', op: 'contains', value: 'cancel' }, 1, 0, { yes: 'note', no: 'ask' }],
+      ['note', 'notify', { text: 'Review the customer’s cancellation request. Verify account ownership before making changes.' }, 2, -0.5, 'route'],
+      ['ask', 'message', { text: 'What would you like to know about your next renewal? Please keep billing details private.' }, 2, 0.5, 'route'],
+      ['route', 'assign', { team: 'Subscriptions', human: true }, 3, 0]
+    ),
+  },
+  {
+    id: 'webchat-access',
+    name: 'Accessible service request',
+    category: 'Services',
+    description: 'Let visitors request an alternative format and route the conversation without adding sensitive profile tags.',
+    graph: build(
+      ['start', 'trigger', { event: 'keyword', channel: 'webchat', keyword: 'alternative format, large print, accessibility', match: 'contains' }, 0, 0, 'ask'],
+      ['ask', 'message', { text: 'Which resource and format would help? You can skip this question. We do not need personal or medical details.' }, 1, 0, 'wait'],
+      ['wait', 'wait', { variable: 'format_request', seconds: 180 }, 2, 0, { reply: 'note', timeout: 'route' }],
+      ['note', 'notify', { text: 'Check availability of the requested format — {{format_request}}' }, 3, -0.5, 'route'],
+      ['route', 'assign', { team: 'Customer Care', human: true }, 4, 0]
+    ),
+  },
+  {
+    id: 'tg-review',
+    name: 'Creative review queue',
+    category: 'Agencies',
+    description: 'Gather client feedback by Telegram and distinguish copy revisions from design requests.',
+    graph: build(
+      ['start', 'trigger', { event: 'keyword', channel: 'telegram', keyword: '/review', match: 'starts' }, 0, 0, 'ask'],
+      ['ask', 'message', { text: 'Which draft needs work? Include COPY for text edits or DESIGN for visual changes, then describe the revision.' }, 1, 0, 'wait'],
+      ['wait', 'wait', { variable: 'feedback', seconds: 43200 }, 2, 0, { reply: 'check' }],
+      ['check', 'condition', { field: 'feedback', op: 'contains', value: 'COPY' }, 3, 0, { yes: 'copy', no: 'design' }],
+      ['copy', 'assign', { team: 'Editorial', human: true }, 4, -0.5],
+      ['design', 'condition', { field: 'feedback', op: 'contains', value: 'DESIGN' }, 4, 0.5, { yes: 'visual', no: 'account' }],
+      ['visual', 'assign', { team: 'Design', human: true }, 5, 0],
+      ['account', 'assign', { team: 'Account Managers', human: true }, 5, 1]
+    ),
+  },
 ]
-

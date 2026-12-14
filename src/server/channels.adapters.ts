@@ -1,3 +1,5 @@
+import { extractTemplateVariables } from '../shared/whatsapp'
+export { extractTemplateVariables }
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { Provider } from '../shared/channels'
@@ -441,17 +443,6 @@ export function deliveryId(channel: Provider, result: any) {
   if (!value || !['string', 'number'].includes(typeof value))
     throw new Error('Provider did not return a delivery identifier')
   return String(value)
-}
-
-export function extractTemplateVariables(body: string): { valid: boolean; count: number } {
-  const matches = [...body.matchAll(/\{\{(\d+)\}\}/g)]
-  const stripped = body.replace(/\{\{\d+\}\}/g, '')
-  if (/[{}]/.test(stripped)) return { valid: false, count: 0 }
-  if (!matches.length) return { valid: true, count: 0 }
-  const nums = matches.map((m) => Number(m[1]))
-  const unique = [...new Set(nums)].sort((a, b) => a - b)
-  const sequential = unique.every((n, i) => n === i + 1)
-  return { valid: sequential && unique.length <= 20, count: sequential ? unique.length : 0 }
 }
 
 export function templateRow(item: any) {
