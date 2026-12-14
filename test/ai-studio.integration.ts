@@ -193,3 +193,30 @@ test('knowledge gaps read recent inbound questions only and reflect review and d
     })
   )
 })
+
+test('conversation insights separate quoted evidence from inference and exclude private notes and unsuccessful sends', async () => {
+  await fixture(async (wid) =>
+    fixture(async (other) => {
+      const input = await tenant(wid, async (c) => {
+        const { conversationId } = await thread(c)
+        await c.q(
+          `insert into messages(conversation_id,direction,body,status,created_at) values
+       ($1,'note','I will send private material','received',now()+interval '3 seconds'),
+       ($1,'out','I will send the failed reply','failed',now()+interval '3 seconds'),
+       ($1,'out','I will send a copy tomorrow','sent',now()+interval '1 second'),
+       ($1,'in','I want to buy today but £400 is too expensive and I am unhappy.','received',now()+interval '2 seconds')`,
+          [conversationId]
+        )
+        const result = await call(c, 'insights', { conversationId })
+        assert.equal(result.checked, 3)
+        assert.equal(result.insights.length, 6)
+        assert.ok(result.insights.every((item: any) => item.messageId && item.evidence && item.at))
+        assert.match(result.recommendation, /promise/)
+        assert.doesNotMatch(JSON.stringify(result), /private|failed/)
+        assert.equal((await call(c, 'list')).used, 0)
+        return { conversationId }
+      })
+      await tenant(other, async (c) => assert.rejects(call(c, 'insights', input), { status: 404 }))
+    })
+  )
+})

@@ -160,3 +160,18 @@ export type GapReport = {
   sampled: number
   gaps: { question: string; channel: string; unanswered: boolean; count: number }[]
 }
+
+export type ThreadInsight = {
+  label: 'Intent' | 'Urgency' | 'Objection' | 'Qualification' | 'Sentiment' | 'Commitment'
+  value: string
+  messageId: string
+  evidence: string
+  at: string
+  speaker: 'Customer' | 'Team'
+}
+export type ThreadReview = {
+  checked: number
+  handoff: boolean
+  recommendation: string
+  insights: ThreadInsight[]
+}

@@ -23,6 +23,7 @@ import {
   maxSource,
 } from './ai-knowledge'
 import { checkedResult, escalation, promptFor, ruleResult, unsafeContent } from './ai-rules'
+import { threadInsights } from './ai-insights'
 import { gapReport } from './ai-gaps'
 import { generate } from './ai-graph'
 
@@ -413,6 +414,7 @@ async function evaluate(c: Ctx, input: unknown) {
 }
 
 export const actions: Record<string, Action> = {
+  'ai/insights': { role: 'agent', read: true, run: threadInsights },
   'ai/preview': {
     role: 'agent',
     read: true,
