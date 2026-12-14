@@ -164,7 +164,41 @@ async function detail(c: Ctx, personId: string, portable = false) {
         `select id,name,email,phone from contacts where workspace_id=$1 and id<>$2 and (($3<>'' and lower(email)=lower($3)) or ($4<>'' and phone=$4)) limit 10`,
         [...args, person.email, person.phone]
       )
-  return { person, identities, consents, history, conversions, forms, conversations, messages, duplicates }
+  const sales = portable
+    ? {
+        appointments: await c.q(
+          `select b.id,b.cancelled,b.created_at,i.name,s.resource,s.starts_at,s.ends_at
+      from sales_bookings b join sales_slots s on s.workspace_id=b.workspace_id and s.id=b.slot_id
+      join sales_catalog i on i.workspace_id=s.workspace_id and i.id=s.item_id where b.workspace_id=$1 and b.contact_id=$2`,
+          args
+        ),
+        orders: await c.q(
+          'select id,name,currency,price,status,live,created_at,settled_at from sales_orders where workspace_id=$1 and contact_id=$2',
+          args
+        ),
+      }
+    : {}
+  return {
+    person,
+    identities,
+    consents,
+    history,
+    conversions,
+    forms,
+    conversations,
+    messages,
+    duplicates,
+    ...sales,
+  }
+}
+
+export async function lastCampaign(c: Ctx, contactId: string) {
+  const [touch] = await c.q(
+    `select t.campaign_id,t.variant from campaign_targets t join campaigns a on a.workspace_id=t.workspace_id and a.id=t.campaign_id join messages m on m.workspace_id=t.workspace_id and m.id=t.message_id where t.workspace_id=$1 and t.contact_id=$2 and not a.test and m.created_at>now()-interval '30 days' and m.status in ('sent','delivered','read','demo') order by m.created_at desc,t.id desc limit 1`,
+    [c.wid, contactId]
+  )
+
+  return touch
 }
 
 const reader = { role: 'viewer', read: true } as const
@@ -341,6 +375,8 @@ export const contacts: Record<string, Action> = {
         'consents',
         'crm_activity',
         'conversions',
+        'sales_bookings',
+        'sales_orders',
         'crm_entries',
         'campaign_targets',
       ]) {
@@ -387,6 +423,8 @@ export const contacts: Record<string, Action> = {
  and not exists(select from conversations x where x.workspace_id=$1 and x.contact_id=p.id and (x.status='open' or x.updated_at>=now()-make_interval(days=>$2)))
  and not exists(select from campaign_targets t join campaigns a on a.id=t.campaign_id and a.workspace_id=t.workspace_id where t.workspace_id=$1 and t.contact_id=p.id and a.status in ('scheduled','running'))
  and not exists(select from flow_runs r where r.workspace_id=$1 and r.contact_id=p.id and r.status in ('running','sleeping','waiting','paused'))
+ and not exists(select from sales_bookings b join sales_slots s on s.id=b.slot_id and s.workspace_id=b.workspace_id where b.workspace_id=$1 and b.contact_id=p.id and not b.cancelled and s.ends_at>now())
+ and not exists(select from sales_orders o where o.workspace_id=$1 and o.contact_id=p.id and o.status not in ('paid','expired','failed'))
  and not exists(select from crm_activity a where a.workspace_id=$1 and a.contact_id=p.id and a.created_at>=now()-make_interval(days=>$2))
  and not exists(select from consents s where s.workspace_id=$1 and s.contact_id=p.id and s.created_at>=now()-make_interval(days=>$2))
  order by p.updated_at,p.id limit 500 for update`,
@@ -416,12 +454,7 @@ export const contacts: Record<string, Action> = {
           attribute: z.boolean().default(true),
         })
         .parse(b)
-      const [touch] = v.attribute
-        ? await c.q(
-            `select t.campaign_id,t.variant from campaign_targets t join campaigns a on a.workspace_id=t.workspace_id and a.id=t.campaign_id join messages m on m.workspace_id=t.workspace_id and m.id=t.message_id where t.workspace_id=$1 and t.contact_id=$2 and not a.test and m.created_at>now()-interval '30 days' and m.status in ('sent','delivered','read','demo') order by m.created_at desc,t.id desc limit 1`,
-            [c.wid, p.id]
-          )
-        : []
+      const touch = v.attribute ? await lastCampaign(c, p.id) : undefined
       const [r] = await c.q(
         'insert into conversions(contact_id,campaign_id,variant,name,value,currency,source,external_id) values($1,$2,$3,$4,$5,$6,$7,$8) on conflict do nothing returning *',
         [p.id, touch?.campaign_id, touch?.variant, v.name, v.value, v.currency, p.source, v.externalId]
