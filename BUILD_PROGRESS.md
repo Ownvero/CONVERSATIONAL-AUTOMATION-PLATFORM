@@ -1,3 +1,14 @@
+# Ownvero V1 candidate work
+
+## 14 December 2026 · dev/ownvero-v1
+
+- The fetched main tip was `e0272245bf43e38657f428c986986b9d62e0006b`. The six additional commits on `dev/v1-completion` end at `473206b47c7fd021fdc05e7de17d5c4d5053d5b0`. Both are preserved. The older register below describes that baseline only.
+- Reproduced on Node 24.22.3 and PostgreSQL 17.12 with a new cluster. Type checking passed, 88 unit tests and 75 PostgreSQL cases passed. Worktrees have separate databases. No hosted CI. The public repository contains no private staging configuration.
+- Instagram permissions are reported granted. No new provider sign-in per operator instruction. Use only already connected authorised accounts and consenting recipients. Do not enable live sending on the sample server. No live acceptance inferred from local tests.
+- To resume, fetch `origin dev/ownvero-v1`, switch to that branch, check `git status`, run `npm ci` and follow [development setup](docs/development.md) on an isolated cluster. Run `npm run migrate` before integration checks. For scale tests use one empty migrated database named `bench_10000`, `bench_100000` or `bench_1000000` per case and run `node --import tsx scripts/bench-scale.ts 10000` with the corresponding size and DATABASE_URL. Retire the disposable database after measurement.
+
+---
+
 # Ownvero V1 Completion Progress Register
 
 Branch: `dev/v1-completion`
