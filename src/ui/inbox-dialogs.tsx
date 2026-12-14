@@ -17,14 +17,24 @@ import { toast } from 'sonner'
 import { api, Badge, Button, Empty, ErrorBox, Loading, Modal, useApp, useData } from './kit'
 import { channels, channelNames, priorities, weekdays, type Branding, type TeamHours } from '../shared/inbox'
 
+export type SavedView = {
+  id: string
+  name: string
+  folder: string
+  filters: Filters & { queue?: string }
+  shared: boolean
+  user_id?: string | null
+}
 export type Preferences = {
   teams: string[]
   agents: { id: string; name: string; team: string; available: boolean }[]
   open: boolean
   config: TeamHours
   replies: { id: string; title: string; body: string }[]
+  views?: SavedView[]
+  folders?: string[]
 }
-export type Filters = { channel?: string; team?: string; priority?: string; label?: string }
+export type Filters = { channel?: string; team?: string; priority?: string; label?: string; folder?: string }
 export function channelTitle(name: string) {
   return channelNames[channels.indexOf(name)] || name
 }
@@ -58,9 +68,10 @@ function PriorityOptions() {
 export function FilterDialog({
   close,
   teams,
+  folders = [],
   filters,
   apply,
-}: Dialog & { teams: string[]; filters: Filters; apply: (f: Filters) => void }) {
+}: Dialog & { teams: string[]; folders?: string[]; filters: Filters; apply: (f: Filters) => void }) {
   const [draft, set] = useState(filters)
   return (
     <Modal open title="Filter conversations" onClose={close}>
@@ -68,7 +79,7 @@ export function FilterDialog({
         className="stack"
         onSubmit={(e) => {
           e.preventDefault()
-          apply({ ...draft, label: draft.label?.trim() })
+          apply({ ...draft, label: draft.label?.trim(), folder: draft.folder?.trim() })
           close()
         }}
       >
@@ -94,6 +105,21 @@ export function FilterDialog({
             <option value="">Any priority</option>
             <PriorityOptions />
           </select>
+        </label>
+        <label className="field">
+          Folder
+          <input
+            list="ib-filter-folders"
+            maxLength={64}
+            placeholder="All folders"
+            value={draft.folder || ''}
+            onChange={(e) => set({ ...draft, folder: e.target.value })}
+          />
+          <datalist id="ib-filter-folders">
+            {folders.map((f) => (
+              <option key={f}>{f}</option>
+            ))}
+          </datalist>
         </label>
         <label className="field">
           Label
@@ -282,6 +308,32 @@ export function RoutingDialog({ close, prefs, reload }: Dialog & { prefs: Prefer
         <p className="muted">
           Use the same opening and closing time for a full day. Overnight shifts start on the selected days.
         </p>
+        <strong>Response targets (minutes)</strong>
+        <div className="ib-hours">
+          {(['urgent', 'high', 'normal', 'low'] as const).map((tier) => (
+            <label key={tier} className="field">
+              {tier[0].toUpperCase() + tier.slice(1)}
+              <input
+                type="number"
+                min={1}
+                max={10080}
+                value={draft.slaMinutes?.[tier] ?? (tier === 'urgent' ? 15 : tier === 'high' ? 60 : tier === 'normal' ? 240 : 1440)}
+                onChange={(e) =>
+                  set({
+                    ...draft,
+                    slaMinutes: {
+                      urgent: draft.slaMinutes?.urgent ?? 15,
+                      high: draft.slaMinutes?.high ?? 60,
+                      normal: draft.slaMinutes?.normal ?? 240,
+                      low: draft.slaMinutes?.low ?? 1440,
+                      [tier]: Math.max(1, Number(e.target.value) || 1),
+                    },
+                  })
+                }
+              />
+            </label>
+          ))}
+        </div>
         <div className="row ib-between">
           <strong>Assignment rules</strong>
           <Button

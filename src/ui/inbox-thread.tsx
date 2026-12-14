@@ -62,10 +62,22 @@ type Conversation = {
   priority: string
   human: boolean
   team: string
+  folder?: string
+  sla_due_at?: string | null
+  sla_breached?: boolean
+  updated_at?: string
   assignee_id: string | null
   labels: string[]
   status: string
   unread: number
+}
+type RunTrace = {
+  id: string
+  flow_id: string
+  flow_name: string
+  status: string
+  pause_reason?: string | null
+  updated_at: string
 }
 type Message = {
   id: string
@@ -80,6 +92,7 @@ type Message = {
   read_at?: string
   event_type?: string
   comment_at?: string
+  mentions?: { id: string; name: string }[]
   private_eligible: boolean
   media?: { url?: string; name?: string; type?: string; providerId?: string }
   buttons?: string[]
@@ -89,6 +102,7 @@ type Message = {
 type Template = { id: string; name: string; language: string; body: string }
 type Thread = {
   detail: Conversation
+  runs?: RunTrace[]
   templates: Template[]
   messages: Message[]
   more: boolean
@@ -98,20 +112,30 @@ type Thread = {
 type Update = {
   assigneeId?: string | null
   team?: string
+  folder?: string
   status?: string
   labels?: string[]
   human?: boolean
   priority?: string
   read?: boolean
   seen?: string
+  expectedUpdatedAt?: string
 }
-type ContextProps = { v: Conversation; prefs: Preferences; write: boolean; change: (update: Update) => void }
-function Assignment({ v, prefs, write, change }: ContextProps) {
+type ContextProps = {
+  v: Conversation
+  runs?: RunTrace[]
+  prefs: Preferences
+  write: boolean
+  change: (update: Update) => void
+}
+function Assignment({ v, runs = [], prefs, write, change }: ContextProps) {
   const { go, user } = useApp()
   const [team, setTeam] = useState(v.team)
+  const [folder, setFolder] = useState(v.folder || '')
   const [label, setLabel] = useState('')
   const agent = prefs.agents.find((a) => a.id === v.assignee_id)
   useEffect(() => setTeam(v.team), [v.team])
+  useEffect(() => setFolder(v.folder || ''), [v.folder])
   return (
     <div className="ib-profile">
       <div className="ib-person">
@@ -121,6 +145,11 @@ function Assignment({ v, prefs, write, change }: ContextProps) {
           <Badge tone="purple">{v.stage}</Badge>
           <small className="muted">Score {v.score}</small>
         </div>
+        {v.sla_breached ? (
+          <Badge tone="red">Response SLA overdue</Badge>
+        ) : v.sla_due_at && v.status === 'open' ? (
+          <small className="muted">Target reply by {new Date(v.sla_due_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</small>
+        ) : null}
         <Button size="sm" variant="ghost" onClick={() => go('contacts', v.contact_id)}>
           View profile
           <ArrowUpRight size={14} />
@@ -178,6 +207,36 @@ function Assignment({ v, prefs, write, change }: ContextProps) {
           <datalist id="ib-teams">
             {prefs.teams.map((t) => (
               <option key={t}>{t}</option>
+            ))}
+          </datalist>
+        </form>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            change({ folder: folder.trim() })
+          }}
+        >
+          <label className="field">
+            Folder
+            <span className="row">
+              <input
+                list="ib-folders"
+                placeholder="No folder"
+                disabled={!write}
+                maxLength={64}
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+              />
+              {write && folder !== (v.folder || '') && (
+                <Button type="submit" size="icon" aria-label="Save folder">
+                  <Check size={15} />
+                </Button>
+              )}
+            </span>
+          </label>
+          <datalist id="ib-folders">
+            {(prefs.folders || []).map((f) => (
+              <option key={f}>{f}</option>
             ))}
           </datalist>
         </form>
@@ -241,6 +300,38 @@ function Assignment({ v, prefs, write, change }: ContextProps) {
           </form>
         )}
       </div>
+      {!!runs.length && (
+        <div className="ib-block">
+          <strong>Automation traces</strong>
+          <div className="stack">
+            {runs.slice(0, 5).map((r) => (
+              <div key={r.id} className="row ib-between">
+                <button
+                  type="button"
+                  className="muted"
+                  style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+                  onClick={() => go('automations', r.flow_id)}
+                >
+                  {r.flow_name}
+                </button>
+                <Badge
+                  tone={
+                    r.status === 'completed'
+                      ? 'green'
+                      : r.status === 'failed'
+                        ? 'red'
+                        : r.status === 'paused' || r.status === 'waiting'
+                          ? 'amber'
+                          : 'purple'
+                  }
+                >
+                  {r.pause_reason ? `${r.status} · ${r.pause_reason}` : r.status}
+                </Badge>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="ib-block">
         <strong>Contact details</strong>
         <dl>
@@ -635,6 +726,9 @@ function Bubble({ m, reply, write }: { m: Message; reply?: (m: Message) => void;
         {!incoming && m.direction === 'note' && (
           <strong>
             <LockKeyhole size={12} /> Internal note
+            {!!m.mentions?.length && (
+              <span className="muted"> · @{m.mentions.map((u) => u.name).join(', @')}</span>
+            )}
           </strong>
         )}
         {incoming && m.event_type && m.event_type !== 'message' && <strong>{m.event_type}</strong>}
@@ -805,7 +899,7 @@ export function InboxThread({ id, active, prefs, reloadPrefs, refreshList }: Thr
       setLoading(false)
     }
   }
-  const profile = <Assignment v={v} prefs={prefs} write={write} change={change} />
+  const profile = <Assignment v={v} runs={data.runs} prefs={prefs} write={write} change={change} />
   return (
     <>
       <section

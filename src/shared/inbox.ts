@@ -1,9 +1,16 @@
+export type SlaTargets = {
+  urgent?: number
+  high?: number
+  normal?: number
+  low?: number
+}
 export type TeamHours = {
   timezone: string
   days: number[]
   start: string
   end: string
   rules: { channel: string; team: string; assign: boolean; priority: string }[]
+  slaMinutes?: SlaTargets
 }
 export type Branding = {
   title: string
@@ -38,12 +45,19 @@ export const channelNames = [
 ]
 export const priorities = ['low', 'normal', 'high', 'urgent']
 export const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+export const defaultSlaMinutes: Required<SlaTargets> = {
+  urgent: 15,
+  high: 60,
+  normal: 240,
+  low: 1440,
+}
 export const defaultHours: TeamHours = {
   timezone: 'UTC',
   days: [1, 2, 3, 4, 5],
   start: '09:00',
   end: '17:00',
   rules: [],
+  slaMinutes: defaultSlaMinutes,
 }
 export function checkAttachment(channel: string, type: string, caption: string): string {
   if (['line', 'viber'].includes(channel)) return 'Use a text link for attachments on this channel.'

@@ -1,18 +1,21 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import {
+  Bookmark,
   ChartNoAxesCombined,
   ChevronLeft,
   ChevronRight,
   Clock3,
   Flag,
   Hand,
+  Keyboard,
   Search,
   SlidersHorizontal,
+  Trash2,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { api, Avatar, Button, ChannelIcon, Empty, ErrorBox, Loading, useApp, useData } from './kit'
+import { api, Avatar, Badge, Button, ChannelIcon, Empty, ErrorBox, Loading, Modal, useApp, useData } from './kit'
 import {
   channelTitle,
   errorText,
@@ -21,6 +24,7 @@ import {
   type Preferences,
   ReportDialog,
   RoutingDialog,
+  type SavedView,
 } from './inbox-dialogs'
 import { InboxThread } from './inbox-thread'
 import './inbox.css'
@@ -42,6 +46,9 @@ type Item = {
   channel: string
   priority: string
   team: string
+  folder?: string
+  sla_due_at?: string | null
+  sla_breached?: boolean
   human: boolean
   updated_at: string
   unread: number
@@ -74,6 +81,7 @@ function Preview({ item, selected, onClick }: { item: Item; selected: boolean; o
         <span>
           <strong>{item.name}</strong>
           {item.human && <Hand size={12} aria-label="Human takeover" />}
+          {item.sla_breached && <Clock3 size={12} className="ib-urgent" aria-label="SLA overdue" />}
           {['urgent', 'high'].includes(item.priority) && (
             <Flag size={12} className={'ib-' + item.priority} aria-label={item.priority} />
           )}
@@ -81,6 +89,7 @@ function Preview({ item, selected, onClick }: { item: Item; selected: boolean; o
         </span>
         <span>
           <span className="ib-snippet">
+            {item.folder ? `[${item.folder}] ` : ''}
             {message?.direction === 'note' ? 'Note · ' : message?.direction === 'out' ? 'Team · ' : ''}
             {message?.body || message?.kind || 'No text'}
           </span>
@@ -105,6 +114,9 @@ export function Inbox() {
   const [filters, filter] = useState<Filters>({})
   const [offset, page] = useState(0)
   const [dialog, open] = useState('')
+  const [viewName, setViewName] = useState('')
+  const [viewShared, setViewShared] = useState(false)
+  const [savingView, setSavingView] = useState(false)
   const [automatic, pick] = useState('')
   const [small, narrow] = useState(true)
   const { data: prefs, error: prefsError, reload: reloadPrefs } = useData<Preferences>('inbox/preferences')
@@ -116,6 +128,8 @@ export function Inbox() {
   })
   const me = prefs?.agents.find((a) => a.id === user.id)
   const admin = ['admin', 'owner'].includes(user.role)
+  const canShare = ['admin', 'owner', 'editor'].includes(user.role)
+  const write = user.role !== 'viewer'
   const defaultView = queue === 'open' && !search && !query && !offset && !Object.keys(filters).length
   const selected = selectedId || (!small && defaultView ? automatic : '')
   const total = data?.totals[queue] || 0
@@ -138,20 +152,67 @@ export function Inbox() {
     if (defaultView && first && !selectedId && !automatic && !small) pick(first)
   }, [first, small, selectedId, automatic, defaultView])
   useEffect(() => {
-    function focusSearch(e: KeyboardEvent) {
-      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented) return
+    function onKey(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented) return
       if (
         (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable]')) ||
-        document.querySelector('[role="dialog"]') ||
-        !field.current?.offsetWidth
+        document.querySelector('[role="dialog"]')
       )
         return
-      e.preventDefault()
-      field.current.select()
+      if (e.key === '/' && field.current?.offsetWidth) {
+        e.preventDefault()
+        field.current.select()
+        return
+      }
+      if (e.key === '?') {
+        e.preventDefault()
+        open('shortcuts')
+        return
+      }
+      if ((e.key === 'j' || e.key === 'k') && data?.conversations.length) {
+        e.preventDefault()
+        const list = data.conversations
+        const idx = list.findIndex((c) => c.id === selected)
+        const nextIdx =
+          idx < 0
+            ? 0
+            : e.key === 'j'
+              ? Math.min(list.length - 1, idx + 1)
+              : Math.max(0, idx - 1)
+        go('inbox', list[nextIdx].id)
+        return
+      }
+      if (e.key === 'r') {
+        const box = document.querySelector<HTMLTextAreaElement>('.ib-compose textarea')
+        if (box) {
+          e.preventDefault()
+          box.focus()
+        }
+        return
+      }
+      if (e.key === 't') {
+        const btn = document.querySelector<HTMLButtonElement>(
+          'button[aria-label="Take over"], button[aria-label="Allow automation"]'
+        )
+        if (btn) {
+          e.preventDefault()
+          btn.click()
+        }
+        return
+      }
+      if (e.key === 'e') {
+        const btn = document.querySelector<HTMLButtonElement>(
+          'button[aria-label="Resolve"], button[aria-label="Reopen"]'
+        )
+        if (btn) {
+          e.preventDefault()
+          btn.click()
+        }
+      }
     }
-    document.addEventListener('keydown', focusSearch)
-    return () => document.removeEventListener('keydown', focusSearch)
-  }, [])
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [data?.conversations, selected, go])
   useEffect(() => {
     if (routeId === 'unread') {
       selectQueue('unread')
@@ -182,7 +243,52 @@ export function Inbox() {
     filter(Object.fromEntries(Object.entries(values).filter(([, value]) => !!value)))
     page(0)
   }
+  function applySavedView(view: SavedView) {
+    resetSelection()
+    const nextQueue = (view.filters?.queue && view.filters.queue in queues ? view.filters.queue : 'open') as Queue
+    selectQueue(nextQueue)
+    const nextFilters: Filters = {
+      channel: view.filters?.channel,
+      team: view.filters?.team,
+      priority: view.filters?.priority,
+      label: view.filters?.label,
+      folder: view.filters?.folder || view.folder || undefined,
+    }
+    filter(Object.fromEntries(Object.entries(nextFilters).filter(([, value]) => !!value)))
+    page(0)
+  }
+  async function saveCurrentView() {
+    if (!viewName.trim()) return
+    setSavingView(true)
+    try {
+      await api('inbox/save-view', {
+        name: viewName.trim(),
+        folder: filters.folder || '',
+        shared: canShare ? viewShared : false,
+        filters: { queue, ...filters },
+      })
+      toast.success('Saved view created')
+      setViewName('')
+      setViewShared(false)
+      open('')
+      reloadPrefs()
+    } catch (e) {
+      toast.error(errorText(e))
+    } finally {
+      setSavingView(false)
+    }
+  }
+  async function removeView(id: string) {
+    try {
+      await api('inbox/delete-view', { id })
+      toast.success('Saved view removed')
+      reloadPrefs()
+    } catch (e) {
+      toast.error(errorText(e))
+    }
+  }
   const active = Object.values(filters).filter(Boolean).length
+  const savedViews = prefs?.views || []
   return (
     <section className={'ib-page' + (selected ? ' is-selected' : '')}>
       <header className="ib-heading">
@@ -201,6 +307,15 @@ export function Inbox() {
           </Button>
         )}
         <div className="ib-controls">
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+            onClick={() => open('shortcuts')}
+          >
+            <Keyboard size={16} />
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -246,7 +361,7 @@ export function Inbox() {
                   aria-label="Search conversations"
                   ref={field}
                   aria-keyshortcuts="/"
-                  title="Press / to search. Use the arrow keys to browse results."
+                  title="Press / to search. Use j/k or arrow keys to browse results."
                   placeholder="Search conversations"
                   value={search}
                   onChange={(e) => {
@@ -274,6 +389,17 @@ export function Inbox() {
               >
                 <SlidersHorizontal size={16} />
               </Button>
+              {write && (
+                <Button
+                  size="icon"
+                  variant="outline"
+                  aria-label="Save current view"
+                  title="Save current queue and filters as a view"
+                  onClick={() => open('save-view')}
+                >
+                  <Bookmark size={16} />
+                </Button>
+              )}
             </div>
             <div className="ib-tabs">
               {(['open', 'mine', 'unread'] as Queue[]).map((k) => (
@@ -295,6 +421,26 @@ export function Inbox() {
                 ))}
               </select>
             </div>
+            {!!savedViews.length && (
+              <div className="row ib-wrap ib-active" aria-label="Saved views">
+                {savedViews.map((sv) => (
+                  <span key={sv.id} className="ib-chip">
+                    <button type="button" onClick={() => applySavedView(sv)}>
+                      {sv.name}
+                    </button>
+                    {(sv.user_id === user.id || admin) && write && (
+                      <button
+                        type="button"
+                        aria-label={'Delete view ' + sv.name}
+                        onClick={() => void removeView(sv.id)}
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
             {(!!active || !['open', 'mine', 'unread'].includes(queue)) && (
               <div className="row ib-wrap ib-active">
                 {!['open', 'mine', 'unread'].includes(queue) && (
@@ -310,7 +456,7 @@ export function Inbox() {
                     className="ib-chip"
                     onClick={() => apply({ ...filters, [key]: '' })}
                   >
-                    {key === 'channel' ? channelTitle(value) : value}
+                    {key === 'channel' ? channelTitle(value) : key === 'folder' ? 'Folder: ' + value : value}
                     <X size={12} />
                   </button>
                 ))}
@@ -428,7 +574,88 @@ export function Inbox() {
         )}
       </div>
       {dialog === 'filters' && (
-        <FilterDialog teams={prefs?.teams || []} filters={filters} close={() => open('')} apply={apply} />
+        <FilterDialog
+          teams={prefs?.teams || []}
+          folders={prefs?.folders || []}
+          filters={filters}
+          close={() => open('')}
+          apply={apply}
+        />
+      )}
+      {dialog === 'save-view' && (
+        <Modal open title="Save inbox view" onClose={() => open('')}>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void saveCurrentView()
+            }}
+          >
+            <label className="field">
+              View name
+              <input
+                autoFocus
+                required
+                maxLength={80}
+                placeholder="VIP WhatsApp urgent"
+                value={viewName}
+                onChange={(e) => setViewName(e.target.value)}
+              />
+            </label>
+            <p className="muted">
+              Saves queue <strong>{queues[queue]}</strong>
+              {active ? ` with ${active} active filter${active > 1 ? 's' : ''}` : ''}.
+            </p>
+            {canShare && (
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={viewShared}
+                  onChange={(e) => setViewShared(e.target.checked)}
+                />
+                Share view with the entire workspace
+              </label>
+            )}
+            <div className="row ib-end">
+              <Button variant="ghost" onClick={() => open('')}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={savingView || !viewName.trim()}>
+                Save view
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {dialog === 'shortcuts' && (
+        <Modal open title="Inbox keyboard shortcuts" onClose={() => open('')}>
+          <div className="stack">
+            <div className="row ib-between">
+              <span>Focus search</span>
+              <Badge>/</Badge>
+            </div>
+            <div className="row ib-between">
+              <span>Next / previous conversation</span>
+              <Badge>j / k</Badge>
+            </div>
+            <div className="row ib-between">
+              <span>Focus reply composer</span>
+              <Badge>r</Badge>
+            </div>
+            <div className="row ib-between">
+              <span>Toggle human takeover</span>
+              <Badge>t</Badge>
+            </div>
+            <div className="row ib-between">
+              <span>Resolve or reopen conversation</span>
+              <Badge>e</Badge>
+            </div>
+            <div className="row ib-between">
+              <span>Show this help</span>
+              <Badge>?</Badge>
+            </div>
+          </div>
+        </Modal>
       )}
       {dialog === 'routing' && prefs && (
         <RoutingDialog prefs={prefs} reload={reloadPrefs} close={() => open('')} />

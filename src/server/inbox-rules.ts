@@ -28,7 +28,23 @@ export const schedule = z.object({
   rules: z
     .array(z.object({ channel: z.enum(['*', ...channels]), team: teamName, assign: z.boolean(), priority }))
     .max(20),
+  slaMinutes: z
+    .object({
+      urgent: z.number().int().min(1).max(10080).optional(),
+      high: z.number().int().min(1).max(10080).optional(),
+      normal: z.number().int().min(1).max(10080).optional(),
+      low: z.number().int().min(1).max(10080).optional(),
+    })
+    .optional(),
 })
+
+export function extractMentionTokens(body: string): string[] {
+  const found = new Set<string>()
+  for (const m of body.matchAll(/(?:^|[\s(])@([a-zA-Z0-9._+-]{2,80}(?:@[a-zA-Z0-9.-]+)?)/g)) {
+    found.add(m[1].toLowerCase())
+  }
+  return [...found]
+}
 // Equal opening and closing times represent a full day. Night shifts belong to the opening day.
 export function isOpen(config: TeamHours, now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-US', {

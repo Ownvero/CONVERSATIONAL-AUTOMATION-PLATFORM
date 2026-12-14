@@ -7,8 +7,16 @@ import { queueMessage } from './deliveries'
 import { pauseConversation, trigger } from './engine'
 import { suppressContact } from './crm-contacts'
 import { allowed } from '../shared/policy'
-import { channels, checkAttachment, defaultHours, textLimits, type TeamHours } from '../shared/inbox'
 import {
+  channels,
+  checkAttachment,
+  defaultHours,
+  defaultSlaMinutes,
+  textLimits,
+  type TeamHours,
+} from '../shared/inbox'
+import {
+  extractMentionTokens,
   isOpen,
   messageTime,
   normalizeAddress,
@@ -40,10 +48,24 @@ export async function hours(c: Ctx): Promise<TeamHours> {
   return settings?.config || defaultHours
 }
 
+function slaMinutesFor(config: TeamHours, prio: string): number {
+  const map = { ...defaultSlaMinutes, ...(config.slaMinutes || {}) }
+  return map[prio as keyof typeof defaultSlaMinutes] || defaultSlaMinutes.normal
+}
+
 async function initialAssignment(c: Ctx, channel: string, conversationId: string) {
   const config = await hours(c)
   const rule = config.rules.find((rule) => rule.channel === '*' || rule.channel === channel)
-  if (!rule) return
+  const prio = rule?.priority || 'normal'
+  const slaDue = new Date(Date.now() + slaMinutesFor(config, prio) * 60000)
+  if (!rule) {
+    await c.q('update conversations set sla_due_at=$3 where workspace_id=$1 and id=$2', [
+      c.wid,
+      conversationId,
+      slaDue,
+    ])
+    return
+  }
   let user = null
   if (rule.assign && isOpen(config)) {
     // Serialize only the load-balancing decision, after the recipient lock.
@@ -56,13 +78,10 @@ async function initialAssignment(c: Ctx, channel: string, conversationId: string
     )
     user = agent?.user_id || null
   }
-  await c.q('update conversations set team=$3,priority=$4,assignee_id=$5 where workspace_id=$1 and id=$2', [
-    c.wid,
-    conversationId,
-    rule.team,
-    rule.priority,
-    user,
-  ])
+  await c.q(
+    'update conversations set team=$3,priority=$4,assignee_id=$5,sla_due_at=$6 where workspace_id=$1 and id=$2',
+    [c.wid, conversationId, rule.team, rule.priority, user, slaDue]
+  )
 }
 
 export async function inbound(c: Ctx, e: Incoming) {
@@ -175,6 +194,7 @@ const queueInput = z.object({
   team: teamName.optional(),
   priority: priority.optional(),
   label: z.string().trim().max(64).optional(),
+  folder: z.string().trim().max(64).optional(),
   offset: z.int().min(0).max(10000000).default(0),
 })
 const queueWhere = {
@@ -196,12 +216,14 @@ async function list(c: Ctx, b: any) {
     p.priority || null,
     p.label || null,
     p.search,
+    p.folder || null,
   ]
   const filter = `from conversations v
     join identities i on i.workspace_id=v.workspace_id and i.id=v.identity_id
     join contacts a on a.workspace_id=v.workspace_id and a.id=v.contact_id
     where v.workspace_id=$1 and ($3::text is null or i.channel=$3) and ($4::text is null or v.team=$4)
     and ($5::text is null or v.priority=$5) and ($6::text is null or $6=any(v.labels))
+    and ($8::text is null or v.folder=$8)
     and ($7='' or position(lower($7) in lower(concat_ws(' ',a.name,a.email,a.phone,i.address,array_to_string(v.labels,' '))))>0
       or exists (select 1 from messages s where s.workspace_id=v.workspace_id and s.conversation_id=v.id and position(lower($7) in lower(s.body))>0))`
   const counts = Object.entries(queueWhere)
@@ -209,11 +231,13 @@ async function list(c: Ctx, b: any) {
     .join(',')
   const [totals] = await c.q('select ' + counts + ' ' + filter, args)
   const conversations = await c.q(
-    `select v.id,v.updated_at,v.unread,v.status,v.priority,v.labels,v.assignee_id,v.human,v.team,v.assignee_id=$2::uuid as mine,
+    `select v.id,v.updated_at,v.unread,v.status,v.priority,v.labels,v.assignee_id,v.human,v.team,v.folder,
+    v.sla_due_at,(v.status='open' and v.first_reply_at is null and v.sla_due_at is not null and v.sla_due_at<now()) as sla_breached,
+    v.assignee_id=$2::uuid as mine,
     a.name,i.channel,(select jsonb_build_object('body',left(x.body,160),'direction',x.direction,'kind',x.media->>'type')
       from messages x where x.workspace_id=v.workspace_id and x.conversation_id=v.id order by x.created_at desc,x.id desc limit 1) as last
     ${filter} and (${queueWhere[p.queue]})
-    order by v.updated_at desc,v.id desc limit 40 offset $8`,
+    order by v.updated_at desc,v.id desc limit 40 offset $9`,
     [...args, p.offset]
   )
   return { totals, conversations, offset: p.offset, queue: p.queue }
@@ -239,6 +263,7 @@ async function thread(c: Ctx, b: any) {
   const p = threadInput.parse(b)
   const [detail] = await c.q(
     `select v.*,a.name,a.email,a.phone,a.stage,a.source,a.tags,a.fields,a.score,a.suppressed,
+    (v.status='open' and v.first_reply_at is null and v.sla_due_at is not null and v.sla_due_at<now()) as sla_breached,
     i.channel,i.consent,i.last_inbound,i.address,i.connection_id,k.name as connection,k.status as connection_status,
     (i.channel='instagram' and coalesce(k.config->>'unified','false')='true') as unified,
     k.config->>'expiresAt' as expires_at
@@ -253,6 +278,7 @@ async function thread(c: Ctx, b: any) {
     `select m.id,m.body,m.media,m.direction,m.created_at,m.status,m.run_id,m.campaign_id,
     m.meta->>'type' event_type,m.meta->>'reason' error,m.meta->'buttons' buttons,m.meta->'quickReplies' quick_replies,
     m.meta->'carousel' carousel,m.meta->>'readAt' as read_at,m.meta->>'commentAt' as comment_at,
+    m.meta->'mentions' mentions,
     case when m.direction='in' and m.meta->>'type'='comment' and m.meta ? 'commentId'
       then not exists (select from messages reply where reply.workspace_id=m.workspace_id and reply.conversation_id=m.conversation_id
         and reply.direction='out' and reply.meta->>'commentId'=m.meta->>'commentId') else false end as private_eligible,
@@ -264,6 +290,13 @@ async function thread(c: Ctx, b: any) {
         where workspace_id=$1 and conversation_id=$2 and id=$3))
     order by m.created_at desc,m.id desc limit 61`,
     [c.wid, p.id, p.before || null]
+  )
+  const runs = await c.q(
+    `select r.id,r.flow_id,f.name as flow_name,r.status,r.pause_reason,r.updated_at
+     from flow_runs r join flows f on f.workspace_id=r.workspace_id and f.id=r.flow_id
+     where r.workspace_id=$1 and (r.conversation_id=$2 or r.contact_id=$3)
+     order by r.updated_at desc limit 10`,
+    [c.wid, p.id, detail.contact_id]
   )
   const templates =
     detail.channel === 'whatsapp' && detail.consent === 'granted' && !detail.suppressed
@@ -286,6 +319,7 @@ async function thread(c: Ctx, b: any) {
     })
   return {
     detail,
+    runs,
     templates,
     messages: messages
       .slice(0, 60)
@@ -302,11 +336,13 @@ const change = z.object({
   assigneeId: z.uuid().nullable().optional(),
   team: teamName.optional(),
   priority: priority.optional(),
+  folder: z.string().trim().max(64).optional(),
   labels: z.array(z.string().trim().min(1).max(48)).max(30).optional(),
   status: z.enum(['open', 'resolved']).optional(),
   human: z.boolean().optional(),
   read: z.boolean().optional(),
   seen: z.uuid().optional(),
+  expectedUpdatedAt: z.iso.datetime().optional(),
 })
 async function update(c: Ctx, b: any) {
   const p = change.parse(b)
@@ -315,6 +351,8 @@ async function update(c: Ctx, b: any) {
     p.id,
   ])
   if (!v) fail('Conversation unavailable', 404)
+  if (p.expectedUpdatedAt && new Date(v.updated_at).toISOString() !== p.expectedUpdatedAt)
+    fail('This conversation was updated by another teammate. Reload to review changes.', 409)
   if (p.assigneeId) {
     const [agent] = await c.q(
       "select 1 from members where workspace_id=$1 and user_id=$2 and role<>'viewer'",
@@ -332,7 +370,7 @@ async function update(c: Ctx, b: any) {
   }
   const unread = p.read || p.status === 'resolved' ? 0 : p.read === false ? Math.max(v.unread, 1) : v.unread
   await c.q(
-    `update conversations set assignee_id=$3,team=$4,priority=$5,labels=$6,human=$7,status=$8,unread=$9,
+    `update conversations set assignee_id=$3,team=$4,priority=$5,labels=$6,human=$7,status=$8,unread=$9,folder=$11,
     updated_at=case when $10 then updated_at else clock_timestamp() end where workspace_id=$1 and id=$2`,
     [
       c.wid,
@@ -345,6 +383,7 @@ async function update(c: Ctx, b: any) {
       p.status ?? v.status,
       unread,
       p.read !== undefined,
+      p.folder ?? v.folder ?? '',
     ]
   )
   if (p.human && !v.human) await pauseConversation(c, p.id)
@@ -386,17 +425,45 @@ async function send(c: Ctx, b: any) {
   const media = file ? { attachmentId, name: file.name, type: file.type } : {}
   let messageId: string
   if (p.note) {
+    const tokens = extractMentionTokens(p.body)
+    let mentioned: { id: string; name: string }[] = []
+    if (tokens.length) {
+      const members = await c.q<{ id: string; name: string; email: string }>(
+        `select u.id,u.name,u.email from members m join users u on u.id=m.user_id where m.workspace_id=$1`,
+        [c.wid]
+      )
+      mentioned = members
+        .filter((m) => {
+          const email = m.email.toLowerCase()
+          const local = email.split('@')[0]
+          const handle = m.name.toLowerCase().replace(/\s+/g, '.')
+          const first = m.name.toLowerCase().split(/\s+/)[0]
+          return tokens.some((t) => t === email || t === local || t === handle || t === first)
+        })
+        .map((m) => ({ id: m.id, name: m.name }))
+    }
     const [note] = await c.q(
-      `insert into messages(conversation_id,direction,status,user_id,body,media,key,created_at)
-      values($1,'note','internal',$2,$3,$4,$5,clock_timestamp()) returning id`,
-      [p.id, c.uid, p.body, media, key]
+      `insert into messages(conversation_id,direction,status,user_id,body,media,meta,key,created_at)
+      values($1,'note','internal',$2,$3,$4,$5,$6,clock_timestamp()) returning id`,
+      [p.id, c.uid, p.body, media, mentioned.length ? { mentions: mentioned } : {}, key]
     )
     messageId = note.id
+    for (const target of mentioned) {
+      await c.q(
+        `insert into inbox_mentions(conversation_id,message_id,mentioned_user_id,author_id)
+         values($1,$2,$3,$4) on conflict do nothing`,
+        [p.id, messageId, target.id, c.uid || null]
+      )
+    }
     await c.q('update conversations set updated_at=clock_timestamp() where workspace_id=$1 and id=$2', [
       c.wid,
       p.id,
     ])
-    await c.emit('message.note', { conversationId: p.id, messageId })
+    await c.emit('message.note', {
+      conversationId: p.id,
+      messageId,
+      mentions: mentioned.map((m) => m.id),
+    })
   } else {
     if (p.body.length > textLimits[v.channel])
       fail('Shorten this message to ' + textLimits[v.channel] + ' characters')
@@ -477,12 +544,23 @@ async function preferences(c: Ctx) {
     "select distinct team from conversations where workspace_id=$1 and team<>'' order by team",
     [c.wid]
   )
+  const folders = await c.q(
+    "select distinct folder from conversations where workspace_id=$1 and folder<>'' order by folder",
+    [c.wid]
+  )
+  const views = await c.q(
+    `select id,name,folder,filters,shared,user_id from inbox_views
+     where workspace_id=$1 and (shared or user_id=$2) order by shared desc, name asc`,
+    [c.wid, c.uid || null]
+  )
   const config = await hours(c)
   return {
     config,
     open: isOpen(config),
     agents,
     replies,
+    views,
+    folders: [...new Set([...folders.map((f) => f.folder), ...views.map((v) => v.folder).filter(Boolean)])],
     teams: [
       ...new Set(
         [
@@ -514,6 +592,23 @@ async function report(c: Ctx) {
   return { rows }
 }
 
+const viewInput = z.object({
+  id: z.uuid().optional(),
+  name: z.string().trim().min(1).max(80),
+  folder: z.string().trim().max(64).default(''),
+  shared: z.boolean().default(false),
+  filters: z
+    .object({
+      queue: z.enum(['all', 'open', 'unread', 'mine', 'unassigned', 'human', 'resolved']).optional(),
+      channel: z.enum(channels).optional(),
+      team: teamName.optional(),
+      priority: priority.optional(),
+      label: z.string().trim().max(64).optional(),
+      folder: z.string().trim().max(64).optional(),
+    })
+    .default({}),
+})
+
 export const actions: Record<string, Action> = {
   ...widgetActions,
   'inbox/list': { role: 'viewer', read: true, run: list },
@@ -522,6 +617,64 @@ export const actions: Record<string, Action> = {
   'inbox/report': { role: 'viewer', read: true, run: report },
   'inbox/update': { role: 'agent', run: update },
   'inbox/send': { role: 'agent', run: send },
+  'inbox/views': {
+    role: 'viewer',
+    read: true,
+    run: (c) =>
+      c.q(
+        `select id,name,folder,filters,shared,user_id,created_at from inbox_views
+         where workspace_id=$1 and (shared or user_id=$2) order by shared desc, name asc`,
+        [c.wid, c.uid || null]
+      ),
+  },
+  'inbox/save-view': {
+    role: 'agent',
+    run: async (c, b) => {
+      const p = viewInput.parse(b)
+      if (p.shared && !['admin', 'owner', 'editor'].includes(c.role))
+        fail('Only editors and administrators can share saved views.', 403)
+      const [row] = p.id
+        ? await c.q(
+            `update inbox_views set name=$3,folder=$4,filters=$5,shared=$6
+             where workspace_id=$1 and id=$2 and (user_id=$7 or $8) returning id`,
+            [c.wid, p.id, p.name, p.folder, p.filters, p.shared, c.uid, ['admin', 'owner'].includes(c.role)]
+          )
+        : await c.q(
+            `insert into inbox_views(user_id,name,folder,filters,shared) values($1,$2,$3,$4,$5) returning id`,
+            [c.uid, p.name, p.folder, p.filters, p.shared]
+          )
+      if (!row) fail('Saved view unavailable', 404)
+      await c.emit('inbox.views')
+      return row
+    },
+  },
+  'inbox/delete-view': {
+    role: 'agent',
+    run: async (c, b) => {
+      const { id: viewId } = z.object({ id: z.uuid() }).parse(b)
+      const [deleted] = await c.q(
+        `delete from inbox_views where workspace_id=$1 and id=$2 and (user_id=$3 or $4) returning id`,
+        [c.wid, viewId, c.uid, ['admin', 'owner'].includes(c.role)]
+      )
+      if (!deleted) fail('Saved view unavailable', 404)
+      await c.emit('inbox.views')
+      return { ok: true }
+    },
+  },
+  'inbox/mentions': {
+    role: 'viewer',
+    read: true,
+    run: (c) =>
+      c.q(
+        `select im.id,im.conversation_id,im.message_id,im.read_at,im.created_at,u.name as author_name,left(m.body,180) as excerpt
+         from inbox_mentions im
+         join messages m on m.workspace_id=im.workspace_id and m.id=im.message_id
+         left join users u on u.id=im.author_id
+         where im.workspace_id=$1 and im.mentioned_user_id=$2
+         order by im.created_at desc limit 50`,
+        [c.wid, c.uid]
+      ),
+  },
   'inbox/availability': {
     role: 'agent',
     run: async (c, b) => {
