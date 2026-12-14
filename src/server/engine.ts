@@ -127,18 +127,21 @@ async function checkExecutionPolicy(
   return true
 }
 
-export async function trigger(c: Ctx, input: FlowEvent): Promise<void> {
+// A guided rule may own new starts while an existing workflow is waiting
+// for the same identity. Return true when delivery to a separate rule must
+// be suppressed (a duplicate, a restriction or a consumed reply).
+export async function trigger(c: Ctx, input: FlowEvent, skipNew = false): Promise<boolean> {
   if (['schedule', 'subflow'].includes(input.type)) fail('This trigger is internal')
   const e = { ...input }
   const { contact, blocked } = await recipient(c, e)
-  if (blocked) return
+  if (blocked) return true
   const correlation = hash(JSON.stringify([c.wid, e.type, e.contactId, e.identityId, e.eventId]))
   const [receipt] = await c.q(
     `insert into flow_receipts(contact_id,fingerprint) values($1,$2)
     on conflict(workspace_id,fingerprint) do nothing returning id`,
     [e.contactId, correlation]
   )
-  if (!receipt) return
+  if (!receipt) return true
   // Lock definitions before waits, in the same order as pause and resume.
   // Large canvas payloads stay in Postgres until a matching job executes.
   const versions = await c.q<{ flow_id: string; version: number; entry: Block; policy: FlowPolicy }>(
@@ -148,6 +151,7 @@ export async function trigger(c: Ctx, input: FlowEvent): Promise<void> {
     [c.wid]
   )
   const handled = await consume(c, e)
+  if (skipNew) return handled.size > 0
   for (const v of versions) {
     if (!handled.has(v.flow_id) && matches(v.entry.data, e)) {
       if (await checkExecutionPolicy(c, v.flow_id, contact.id, v.policy || {})) {
@@ -155,6 +159,7 @@ export async function trigger(c: Ctx, input: FlowEvent): Promise<void> {
       }
     }
   }
+  return handled.size > 0
 }
 
 const byId = `select f.id,f.name,f.revision,f.version,f.status,f.draft,f.policy,f.updated_at,
