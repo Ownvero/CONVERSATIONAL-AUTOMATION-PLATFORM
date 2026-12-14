@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { createHmac } from 'node:crypto'
+import { buildRequest } from './channels.adapters'
 import { fail, origin, seal, unseal, id, type Ctx } from './core'
 import { safeFetch } from './safe'
 
@@ -15,6 +17,9 @@ export function testAudience() {
   return /^(?!\.)(?!.*\.\.)[a-z0-9_.]{1,30}(?<!\.)$/.test(name) ? name : null
 }
 export const approved = () => process.env.INSTAGRAM_LIVE_SENDS === 'true' && testAudience() !== null
+export const liveEntitled = () => process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED === 'true'
+const coreFields = ['comments', 'messages']
+const extendedFields = ['messaging_postbacks', 'messaging_referral', 'messaging_seen']
 const settingsSchema = z.object({
   INSTAGRAM_META_APP_ID: instagramAccount,
   INSTAGRAM_META_CONFIG_ID: instagramAccount,
@@ -105,12 +110,17 @@ export function classify(status: number, data: any, retryAfter: string, token: s
     return new MetaError('reconnect', 'Check permissions and reconnect Instagram. ' + desc)
   return new MetaError(e || (status >= 400 && status < 500 && status !== 408) ? 'failed' : 'uncertain', desc)
 }
-export async function graphCall(token: string, path: string, body?: object) {
+export async function graphCall(
+  token: string,
+  path: string,
+  body?: object,
+  method: 'GET' | 'POST' | 'DELETE' = body ? 'POST' : 'GET'
+) {
   let res
   try {
     res = await metaTransport.request(graph + path, {
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      method: body ? 'POST' : 'GET',
+      method,
       body: body ? JSON.stringify(body) : undefined,
       timeout: 9000,
     })
@@ -191,11 +201,38 @@ export async function exchangeUnified(code: string, login: { appId: string; conf
   }
   return { accounts, unified: { ...login, token, clientBusinessId } }
 }
-export async function subscribeAccount(account: string, token: string) {
+// Permission discovery is advisory where Meta does not expose the permissions
+// edge for a system user. Never present the requested configuration as a grant.
+export async function permissions(token: string): Promise<string[] | undefined> {
+  const result = await graphCall(token, 'me/permissions?fields=permission,status&limit=100').catch(() => null)
+  if (!Array.isArray(result?.data) || result.paging?.next) return
+  return result.data
+    .filter(
+      (p: any) =>
+        p?.status === 'granted' &&
+        typeof p.permission === 'string' &&
+        /^(?:instagram_[a-z_]+|business_management)$/.test(p.permission)
+    )
+    .map((p: any) => p.permission)
+}
+export function missingGrant(n: any, comment: boolean) {
+  const scopes = n.config?.grantedScopes
+  const required = ['instagram_basic', 'instagram_manage_messages']
+  if (comment) required.push('instagram_manage_comments')
+  if (Array.isArray(scopes) && required.some((s) => !scopes.includes(s)))
+    return 'Instagram permissions changed. Reconnect this account.'
+}
+export async function subscribeAccount(account: string, token: string, extended = false) {
+  const fields = [
+    ...coreFields,
+    ...(extended ? extendedFields : []),
+    ...(liveEntitled() ? ['live_comments'] : []),
+  ]
   const result = await graphCall(token, instagramAccount.parse(account) + '/subscribed_apps', {
-    subscribed_fields: 'comments,messages',
+    subscribed_fields: fields.join(','),
   })
   if (result.success !== true) fail('Meta did not confirm the comments and messages subscription.')
+  return fields
 }
 export async function connectUnified(c: Ctx, selection: any, secret: any) {
   if (c.demo || !unified() || !origin.startsWith('https://'))
@@ -205,6 +242,7 @@ export async function connectUnified(c: Ctx, selection: any, secret: any) {
   if (env.INSTAGRAM_META_APP_ID !== secret.appId || env.INSTAGRAM_META_CONFIG_ID !== secret.configId)
     fail('Start login again.')
   const now = new Date().toISOString()
+  const grantedScopes = await permissions(secret.token)
   const [row] = await c.q(
     `insert into connections(channel,account,name,secret,status,config)
     values('instagram',$1,$2,$3,'connected',$4)
@@ -218,6 +256,7 @@ export async function connectUnified(c: Ctx, selection: any, secret: any) {
         unified: true,
         generation: id(),
         oauth: true,
+        grantedScopes,
         verifiedName: name,
         checkedAt: now,
         subscribedAt: now,
@@ -241,7 +280,8 @@ export async function connectUnified(c: Ctx, selection: any, secret: any) {
   )
     fail('This Instagram account is already connected to another workspace.', 409)
   try {
-    await subscribeAccount(account, secret.token)
+    const subscribedFields = await subscribeAccount(account, secret.token)
+    await c.q('update connections set config=config||$2::jsonb where id=$1', [row.id, { subscribedFields }])
   } catch (e) {
     fail(
       e instanceof MetaError
@@ -281,9 +321,79 @@ export function tokenOf(n: any): string {
     throw new MetaError('reconnect', 'Reconnect Instagram with the current Meta app configuration.')
   return secret.token
 }
+// Manual renewal only. Generating a business token is a write without an
+// idempotency key. Do not retry a lost or ambiguous response in a worker.
+export async function refreshUnified(c: Ctx, n: any) {
+  if (!n.config.grantedScopes?.includes('business_management'))
+    fail('Token renewal requires a confirmed business_management grant. Check access or reconnect.')
+  if (n.config.refreshUncertainAt)
+    fail('Review the last token issue in Meta and reconnect before another renewal.', 409)
+  if (n.config.refreshedAt && Date.now() - Date.parse(n.config.refreshedAt) < 60000)
+    fail('Access was just refreshed. Check the current expiry.', 409)
+  const token = tokenOf(n)
+  const secret = JSON.parse(unseal(n.secret))
+  const businessId = instagramAccount.parse(secret.clientBusinessId)
+  const proof = createHmac('sha256', config().INSTAGRAM_META_APP_SECRET).update(token).digest('hex')
+  const started = Date.now()
+  let issued = false
+  try {
+    const result = await graphCall(token, businessId + '/system_user_access_tokens', {
+      appsecret_proof: proof,
+      fetch_only: false,
+      set_token_expires_in_60_days: true,
+      asset: instagramAccount.parse(n.account),
+      scope: [
+        'instagram_basic',
+        'instagram_manage_comments',
+        'instagram_manage_messages',
+        'business_management',
+      ].join(','),
+    })
+    issued = true
+    const next = z.string().min(1).parse(result.access_token)
+    const owner = await graphCall(next, 'me?fields=client_business_id')
+    const profile = await graphCall(next, n.account + '?fields=id,username')
+    const grantedScopes = await permissions(next)
+    if (
+      owner.client_business_id !== businessId ||
+      profile.id !== n.account ||
+      !grantedScopes ||
+      missingGrant({ config: { grantedScopes } }, true)
+    )
+      throw Error('Unconfirmed token')
+    const seconds = Math.min(60 * 86400, Number(result.expires_in ?? 60 * 86400))
+    if (!Number.isFinite(seconds) || seconds <= 0) throw Error('Invalid token lifetime')
+    const expiresAt = new Date(started + seconds * 1000).toISOString()
+    const now = new Date().toISOString()
+    await c.q('update connections set secret=$2,config=config||$3::jsonb,updated_at=now() where id=$1', [
+      n.id,
+      seal(JSON.stringify({ ...secret, token: next })),
+      { grantedScopes, expiresAt, checkedAt: now, refreshedAt: now },
+    ])
+    await c.emit('channel.refreshed', { connectionId: n.id })
+    return { ok: true, expiresAt }
+  } catch (e) {
+    if (!issued && e instanceof MetaError && !['uncertain', 'temporary'].includes(e.outcome)) {
+      return {
+        ok: false,
+        error: 'Token renewal was declined. Check access in Meta and reconnect if required.',
+      }
+    }
+    await c.q('update connections set config=config||$2::jsonb,updated_at=now() where id=$1', [
+      n.id,
+      { refreshUncertainAt: new Date().toISOString() },
+    ])
+    await c.emit('channel.refresh_uncertain', { connectionId: n.id })
+    return {
+      ok: false,
+      error:
+        'Token issuance could not be confirmed. Check Meta and reconnect. The saved token was not replaced.',
+    }
+  }
+}
 export async function revoke(c: Ctx, n: any) {
   const changed = await c.q(
-    "update connections set status='error',updated_at=now() where id=$1 and config->>'generation'=$2 returning id",
+    "update connections set status='revoked',secret='',config=config-'studioCommentsAt',updated_at=now() where id=$1 and config->>'generation'=$2 returning id",
     [n.id, n.config.generation]
   )
   if (changed.length) {
@@ -296,15 +406,36 @@ export async function revoke(c: Ctx, n: any) {
 }
 export async function sendInstagram(n: any, i: any, m: any) {
   if (!approved()) throw new MetaError('failed', 'Instagram sending is disabled by the installation owner.')
-  const recipient = m.meta.commentId
-    ? { comment_id: instagramAccount.parse(m.meta.commentId) }
-    : { id: instagramAccount.parse(i.address) }
-  if (!m.body || Object.keys(m.media || {}).length)
-    throw new MetaError('failed', 'Use a text reply with a link for this Instagram connection.')
-  const result = await graphCall(tokenOf(n), instagramAccount.parse(n.account) + '/messages', {
-    recipient,
-    message: { text: m.body },
-  })
+  const token = tokenOf(n)
+  const account = instagramAccount.parse(n.account)
+  const reason = missingGrant(n, !!m.meta.commentId)
+  if (reason) throw new MetaError('reconnect', reason)
+  if (m.meta.live) {
+    if (!liveEntitled() || !instagramAccount.safeParse(m.meta.mediaId).success)
+      throw new MetaError('failed', 'Live comments are unavailable.')
+    // Never use the seven-day post window as evidence that a broadcast
+    // continues. Read its current state on every attempt, including retries.
+    const live = await graphCall(token, account + '/live_media?fields=id,live_status')
+    if (
+      !Array.isArray(live.data) ||
+      !live.data.some((item: any) => item.id === m.meta.mediaId && item.live_status === 'STARTED')
+    )
+      throw new MetaError('failed', 'The broadcast is no longer live or its status could not be confirmed.')
+  }
+  let payload
+  try {
+    if (Buffer.byteLength(m.body || '', 'utf8') > 1000) throw Error()
+    // Reuse the common Meta format validation and body, never the legacy
+    // Instagram Login endpoint or its Authorization header.
+    const req = buildRequest('instagram', account, {}, instagramAccount.parse(i.address), m, '')
+    payload = JSON.parse(req.body!)
+  } catch {
+    throw new MetaError(
+      'failed',
+      'Unsupported Instagram format. Private replies need text only. Use up to 1,000 bytes.'
+    )
+  }
+  const result = await graphCall(token, account + '/messages', payload)
   if (typeof result.message_id !== 'string' || !result.message_id)
     throw new MetaError('uncertain', 'Meta returned no message ID. Check Instagram.')
   return { providerId: result.message_id }

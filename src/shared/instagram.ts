@@ -4,8 +4,35 @@ export function validKeyword(value: string) {
   return word.length <= 60 && /^[\p{L}\p{N}_]+$/u.test(word)
 }
 
-export type InstagramMatchMode = 'word' | 'contains' | 'exact' | 'intent'
-export type InstagramTriggerType = 'comment' | 'story_reply' | 'story_mention' | 'dm_keyword' | 'ad_referral'
+export type InstagramMatchMode = 'word' | 'contains' | 'exact' | 'intent' | 'any'
+export type InstagramTriggerType =
+  'comment' | 'story_reply' | 'story_mention' | 'dm_keyword' | 'ad_referral' | 'live_comment'
+
+export function validRuleText(keyword: string, mode: InstagramMatchMode) {
+  if (mode === 'any') return true
+  return (
+    keyword.length <= 500 &&
+    keyword
+      .normalize('NFKC')
+      .split(/[,|]/)
+      .every((pattern) => (mode === 'word' ? validKeyword(pattern) : !!pattern.trim()))
+  )
+}
+
+export function eventTrigger(type: string, live?: boolean): InstagramTriggerType | undefined {
+  switch (type) {
+    case 'comment':
+      return live ? 'live_comment' : 'comment'
+    case 'story':
+      return 'story_reply'
+    case 'mention':
+      return 'story_mention'
+    case 'referral':
+      return 'ad_referral'
+    case 'message':
+      return 'dm_keyword'
+  }
+}
 
 export function matches(text: string, keyword: string) {
   return (
@@ -19,6 +46,7 @@ export function matches(text: string, keyword: string) {
 }
 
 export function matchRuleText(text: string, keyword: string, mode: InstagramMatchMode = 'word'): boolean {
+  if (mode === 'any') return true
   const normalized = text.normalize('NFKC').toLowerCase().trim()
   if (!normalized) return false
   const patterns = keyword
@@ -49,4 +77,3 @@ export function composeReply(message: string, link: string) {
 export function replyBytes(message: string, link: string) {
   return new TextEncoder().encode(composeReply(message, link)).length
 }
-

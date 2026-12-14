@@ -418,11 +418,16 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
     if (channel === 'instagram')
       for (const change of list(entry.changes)) {
         const v = change?.value
-        const isLive = String(v?.media?.media_product_type).toUpperCase() === 'LIVE'
+        const isLive =
+          change?.field === 'live_comments' || String(v?.media?.media_product_type).toUpperCase() === 'LIVE'
+        // Unified Login uses comment_id. Instagram Login also sends id.
+        const commentId = v?.comment_id ?? v?.id
         const liveEntitled = process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED === 'true'
         if (
-          change?.field !== 'comments' ||
-          !/^\d{1,40}$/.test(v?.id) ||
+          !['comments', 'live_comments'].includes(change?.field) ||
+          !/^\d{1,40}$/.test(commentId) ||
+          (v.id != null && v.comment_id != null && String(v.id) !== String(v.comment_id)) ||
+          (isLive && !/^\d{1,40}$/.test(v.media?.id)) ||
           !/^\d{1,40}$/.test(v.from?.id) ||
           (v.from.username != null && typeof v.from.username !== 'string') ||
           (v.text != null && typeof v.text !== 'string') ||
@@ -438,18 +443,21 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         events.push({
           kind: 'in',
           type: 'comment',
-          eventId: 'comment/' + v.id,
+          eventId: 'comment/' + commentId,
           address: String(v.from.id),
           name: v.from.username,
           text: v.text || '',
           at,
           meta: {
-            commentId: String(v.id),
+            commentId: String(commentId),
             ...(!v.timestamp ? { checkCreatedAt: true } : {}),
             commentAt: at,
             mediaId: v.media?.id,
             source: v.media?.id,
             mediaType: v.media?.media_product_type,
+            originalMediaId: v.media?.original_media_id,
+            adId: v.media?.ad_id,
+            adTitle: v.media?.ad_title,
             ...(isLive ? { live: true, liveEntitled } : {}),
           },
         })
@@ -463,6 +471,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         (channel === 'instagram' && (m.is_self || m.message?.is_self || m.sender?.is_self)) ||
         m.message?.is_echo ||
         m.message?.is_deleted ||
+        m.message?.admin_text ||
         String(m.recipient?.id) !== account
       )
         continue
@@ -481,7 +490,8 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         continue
       }
       if (!m.message && !m.postback && !m.referral) continue
-      const at = time(m.timestamp || entry.time)
+      // Notification time cannot extend a delayed Instagram reply window.
+      const at = time(m.timestamp || (channel !== 'instagram' && entry.time))
       if (!at) continue
       const msg = m.message || {},
         attachment = list(msg.attachments)[0]
@@ -492,7 +502,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         ? 'story'
         : attachment?.type === 'story_mention'
           ? 'mention'
-          : m.referral || msg.referral?.source === 'ADS'
+          : (channel === 'instagram' ? referral : m.referral || msg.referral?.source === 'ADS')
             ? 'referral'
             : 'message'
       const text = msg.text || m.postback?.title || payload || referral?.ref || referral?.ad_id || ''
@@ -512,6 +522,21 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
           storyId: story?.id,
           adId: referral?.ad_id,
           referralSource: referral?.source,
+          referralRef: referral?.ref,
+          ...(channel === 'instagram' && type === 'referral'
+            ? {
+                // Only a message, a postback, or a documented ig.me OPEN_THREAD
+                // referral opens a window. An ad impression is not an inbound DM.
+                instagramWindow: !!(
+                  msg.mid ||
+                  m.postback?.mid ||
+                  (m.referral?.source === 'SHORTLINKS' &&
+                    m.referral?.type === 'OPEN_THREAD' &&
+                    m.referral?.ref)
+                ),
+                referralOnly: !m.message && !m.postback,
+              }
+            : {}),
           referralType: referral?.type,
           adTitle: referral?.ads_context_data?.ad_title,
           action: m.postback ? 'postback' : msg.quick_reply ? 'quick_reply' : undefined,
