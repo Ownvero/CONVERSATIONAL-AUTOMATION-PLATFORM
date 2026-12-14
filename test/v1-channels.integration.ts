@@ -32,7 +32,10 @@ test('Instagram supports multiple concurrent rules with post/reel specificity, p
             { unified: true, subscribedAt: new Date().toISOString(), generation: 'g1' },
           ]
         )
-        await c.q('insert into instagram_routes(account,connection_id) values($1,$2)', ['17841400099', conn.id])
+        await c.q('insert into instagram_routes(account,connection_id) values($1,$2)', [
+          '17841400099',
+          conn.id,
+        ])
 
         // 1. Primary fallback rule for any post
         await igActions['instagram/save'].run(c, {
@@ -148,5 +151,51 @@ test('channels/registry, channels/whatsapp-signup and channels/list lifecycle st
       assert.equal(list.find((r: any) => r.name === 'WA Pending')?.lifecycle, 'awaiting_approval')
       assert.equal(list.find((r: any) => r.name === 'TG Degraded')?.lifecycle, 'degraded')
     })
+  })
+})
+
+test('registry distinguishes subscription, observed grants, disabled, expired and unknown accounts', async () => {
+  await fixture(async (wid, uid) => {
+    const old = process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED
+    try {
+      process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED = 'true'
+      await tenant(wid, async (c) => {
+        c.uid = uid
+        const grantedScopes = ['instagram_basic', 'instagram_manage_messages', 'instagram_manage_comments']
+        const config = {
+          unified: true,
+          grantedScopes,
+          subscribedFields: ['messages', 'live_comments'],
+          sensitive: 'must-be-omitted',
+        }
+        for (const [name, overrides] of Object.entries({
+          active: {},
+          unknown: { grantedScopes: null },
+          expired: { expiresAt: '2020-01-01T00:00:00Z' },
+          partial: { grantedScopes: grantedScopes.slice(0, 2) },
+          unsubscribed: { subscribedFields: ['comments'] },
+        })) {
+          await c.q(
+            "insert into connections(channel,account,name,secret,status,config) values('instagram',$1,$1,'must-be-omitted','connected',$2)",
+            [name, { ...config, ...overrides }]
+          )
+        }
+        const get = async () => (await channelActions['channels/registry'].run(c, {})).instagramAccounts
+        const accounts = await get()
+        assert.equal(accounts.length, 5)
+        assert.deepEqual(
+          accounts.filter((a: any) => a.canReceiveLiveComments).map((a: any) => a.name),
+          ['active']
+        )
+        assert.equal(accounts.find((a: any) => a.name === 'unknown').grantedScopes, null)
+        assert.equal(accounts.find((a: any) => a.name === 'partial').messagingGrantsConfirmed, true)
+        assert(!JSON.stringify(accounts).includes('must-be-omitted'))
+        process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED = 'false'
+        assert(!(await get()).some((a: any) => a.canReceiveLiveComments))
+      })
+    } finally {
+      if (old === undefined) delete process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED
+      else process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED = old
+    }
   })
 })

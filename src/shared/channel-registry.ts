@@ -83,8 +83,8 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
         label: 'New follower trigger',
         enabled: false,
         verification: 'IMPLEMENTED',
-        entitlementRequired: 'INSTAGRAM_FOLLOWER_TRIGGER_ENTITLED',
-        disabledReason: 'Requires explicit Meta partner beta entitlement; unsolicited DMing is prohibited.',
+        entitlementRequired: 'Documented Meta partner event and subscription',
+        disabledReason: 'No documented follower event adapter configured. Unsolicited DMs are prohibited.',
       },
     ],
     supportedMessageTypes: [
@@ -520,12 +520,12 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
     docsUrl: '/docs/inbox.md',
     lastReviewed: '2026-12-13',
     supportedTriggers: [
-      { id: 'message', label: 'Visitor messages & keywords on allowlisted origins', enabled: true, verification: 'LIVE-VERIFIED' },
+      { id: 'message', label: 'Visitor messages & keywords on allowlisted origins', enabled: true, verification: 'FIXTURE-VERIFIED' },
     ],
     supportedMessageTypes: [
-      { id: 'text', label: 'Text (up to 10,000 chars)', enabled: true, verification: 'LIVE-VERIFIED' },
-      { id: 'media', label: 'Agent attachments via expiring signed links', enabled: true, verification: 'LIVE-VERIFIED' },
-      { id: 'quick_replies', label: 'Interactive reply options', enabled: true, verification: 'LIVE-VERIFIED' },
+      { id: 'text', label: 'Text (up to 10,000 chars)', enabled: true, verification: 'FIXTURE-VERIFIED' },
+      { id: 'media', label: 'Agent attachments via expiring signed links', enabled: true, verification: 'FIXTURE-VERIFIED' },
+      { id: 'quick_replies', label: 'Interactive reply options', enabled: true, verification: 'FIXTURE-VERIFIED' },
     ],
     requiredScopes: ['Origin allowlist configured in workspace Settings'],
     regions: { eligible: 'Global (self-hosted first-party)', restricted: [], notes: 'Zero external provider dependency.' },

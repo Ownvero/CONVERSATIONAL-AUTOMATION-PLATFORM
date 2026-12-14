@@ -171,14 +171,38 @@ function CopyValue({ label, value }: { label: string; value: string }) {
   )
 }
 function Compare({ close }: { close: () => void }) {
+  const registry = useData<{
+    instagramAccounts: Array<{
+      id: string
+      name: string
+      state: string
+      grantedScopes: string[] | null
+      subscriptions: string[]
+      canReceiveLiveComments: boolean
+    }>
+    entitlements: { tiktokBusinessMessaging:boolean }
+  }>('channels/registry')
+  const live = registry.data?.instagramAccounts.some(a => a.canReceiveLiveComments)
   return (
     <Modal
       wide
       open
       title="Channel capabilities"
       onClose={close}
-      description={`Provider capability registry ${REGISTRY_VERSION}. Separates implemented, fixture-verified and live-verified capabilities by provider.`}
+      description={`Provider capability registry ${REGISTRY_VERSION}. Adapter tests use local fixtures. Account permissions and messaging windows still apply.`}
     >
+      {registry.loading && <Loading />}
+      {registry.error && <div><ErrorBox error={registry.error} /><Button onClick={registry.reload}>Try again</Button></div>}
+      {registry.data && <section className="stack" aria-label="Instagram permission history">
+        <h3>Instagram access</h3>
+        {!registry.data.instagramAccounts.length && <p>No Instagram accounts in this workspace.</p>}
+        {registry.data.instagramAccounts.map(a => <div key={a.id} style={{overflowWrap:'anywhere'}}>
+          <strong>{a.name} · {a.state}</strong>
+          <p>{a.grantedScopes === null ? 'Scope list unavailable' : a.grantedScopes.length ? 'Last reported grants · '+a.grantedScopes.join(', ') : 'No reported grants'}</p>
+          {a.subscriptions.length > 0 && <p>Subscribed fields · {a.subscriptions.join(', ')}</p>}
+          {a.canReceiveLiveComments && <small>Live comments subscribed · Active broadcasts only</small>}
+        </div>)}
+      </section>}
       <div className="ch-comparison">
         {order.map((key) => {
           const data = catalog[key]
@@ -201,7 +225,7 @@ function Compare({ close }: { close: () => void }) {
                       key={t.id}
                       tone={!t.enabled ? 'gray' : t.verification === 'LIVE-VERIFIED' ? 'green' : 'blue'}
                     >
-                      {t.label} · {t.enabled ? t.verification : 'Disabled'}
+                      {t.label} · {t.enabled ? t.verification : (key === 'instagram' && t.id === 'live_comment' && live) || (key === 'tiktok' && t.id === 'business_dm' && registry.data?.entitlements.tiktokBusinessMessaging) ? 'Configured' : 'Disabled'}
                     </Badge>
                   ))}
                 </div>

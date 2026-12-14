@@ -723,9 +723,32 @@ export const actions: Record<string, Action> = {
     run: async (c) => ({
       version: REGISTRY_VERSION,
       providers: providerRegistry,
+      // The catalogue describes adapter capabilities. Account snapshots contain
+      // only the stored evidence, never secrets, raw config or requested scopes.
+      instagramAccounts: (await c.q(
+        `select id,name,status,config from connections
+           where workspace_id=$1 and channel='instagram' order by created_at`, [c.wid]
+      )).map(row => {
+        const state = resolveChannelState({ ...row, expires_at: row.config.expiresAt })
+        const grantedScopes = Array.isArray(row.config.grantedScopes)
+          ? row.config.grantedScopes.filter((s:unknown) => typeof s==='string' && /^(instagram_[a-z_]+|business_management)$/.test(s)) : null
+        const subscriptions = Array.isArray(row.config.subscribedFields)
+          ? row.config.subscribedFields.filter((s:unknown) => typeof s==='string' && /^[a-z_]+$/.test(s)) : []
+        const active = !c.demo && state === 'connected'
+        const confirmed = (scope:string) => !!grantedScopes?.includes(scope)
+        const messages = active && confirmed('instagram_basic') && confirmed('instagram_manage_messages')
+        const comments = messages && confirmed('instagram_manage_comments')
+        return {
+          id:row.id, name:row.name, state, grantedScopes, subscriptions,
+          checkedAt: row.config.checkedAt ?? null,
+          canReceiveLiveComments: !!(comments && row.config.unified && instagram.liveEntitled() && subscriptions.includes('live_comments')),
+          messagingGrantsConfirmed: messages,
+          commentGrantsConfirmed: comments,
+        }
+      }),
       entitlements: {
         instagramLiveComments: process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED === 'true',
-        instagramFollowerTrigger: process.env.INSTAGRAM_FOLLOWER_TRIGGER_ENTITLED === 'true',
+        instagramFollowerTrigger: false,
         whatsappEmbeddedSignup: Boolean(
           process.env.WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID && process.env.META_APP_ID
         ),
