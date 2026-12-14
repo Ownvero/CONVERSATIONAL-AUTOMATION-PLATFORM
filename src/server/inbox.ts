@@ -229,7 +229,17 @@ async function list(c: Ctx, b: any) {
   const counts = Object.entries(queueWhere)
     .map(([name, clause]) => 'count(*) filter(where ' + clause + ')::int as "' + name + '"')
     .join(',')
-  const [totals] = await c.q('select ' + counts + ' ' + filter, args)
+  // Profile and identity tables do not affect the unfiltered queue counts.
+  // Both joins are guaranteed by tenant-qualified foreign keys.
+  const [totals] =
+    p.channel || p.search
+      ? await c.q('select ' + counts + ' ' + filter, args)
+      : await c.q(
+          `select ${counts} from conversations v where v.workspace_id=$1
+        and ($3::text is null or v.team=$3) and ($4::text is null or v.priority=$4)
+        and ($5::text is null or $5=any(v.labels)) and ($6::text is null or v.folder=$6)`,
+          [c.wid, c.uid || null, p.team || null, p.priority || null, p.label || null, p.folder || null]
+        )
   const conversations = await c.q(
     `select v.id,v.updated_at,v.unread,v.status,v.priority,v.labels,v.assignee_id,v.human,v.team,v.folder,
     v.sla_due_at,(v.status='open' and v.first_reply_at is null and v.sla_due_at is not null and v.sla_due_at<now()) as sla_breached,

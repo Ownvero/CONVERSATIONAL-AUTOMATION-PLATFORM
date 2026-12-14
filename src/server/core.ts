@@ -63,7 +63,7 @@ function previousKey(): Buffer | null {
 }
 function decryptWith(v: string, k: Buffer) {
   const b = Buffer.from(v, 'base64url'),
-    cipher = createDecipheriv('aes-256-gcm', k, b.subarray(0, 12))
+    cipher = createDecipheriv('aes-256-gcm', k, b.subarray(0, 12), { authTagLength: 16 })
   cipher.setAuthTag(b.subarray(-16))
   return Buffer.concat([cipher.update(b.subarray(12, -16)), cipher.final()]).toString()
 }

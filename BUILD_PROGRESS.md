@@ -77,3 +77,7 @@ Status taxonomy: `VERIFIED` (local PostgreSQL 17 / unit / Chromium verified), `P
 ### Recovery and load checkpoint
 
 The new recovery migration expires outstanding reset links, scopes team resets to original membership records, and makes session revocation on member removal durable. Installation operators can reissue links through the recovery CLI. Five security/workspace PostgreSQL cases passed. The first signed fixture scale run processed 120/120 events at each size. At one million initial contacts and 600,000 messages, median inbox list time was 534.58 ms. Investigate unfiltered queue counts before signing off.
+
+### Operations checkpoint
+
+Fixed queue count joins and duplicate Instagram account counts, Compose environment propagation, recovery database selection, upgrade health checks, verification cleanup and key rotation across credentials, embedded AI gateway secrets and pending event bodies. Eleven PostgreSQL tests and six installer tests passed locally. For a key change stop writers and use the migration owner. Rotation refuses external objects, which require separate migration before retiring a key.

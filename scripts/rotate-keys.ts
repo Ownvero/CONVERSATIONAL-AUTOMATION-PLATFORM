@@ -1,60 +1,83 @@
 import 'dotenv/config'
+import { pathToFileURL } from 'node:url'
 import { pool, seal, unseal, transaction } from '../src/server/core'
 
-async function main() {
-  if (!/^[0-9a-f]{64}$/i.test(process.env.MASTER_KEY || ''))
-    throw new Error('Set new 64-hex-char MASTER_KEY before rotating keys.')
-  if (!/^[0-9a-f]{64}$/i.test(process.env.MASTER_KEY_PREVIOUS || ''))
-    throw new Error('Set old 64-hex-char MASTER_KEY_PREVIOUS before rotating keys.')
-  if (process.env.MASTER_KEY!.toLowerCase() === process.env.MASTER_KEY_PREVIOUS!.toLowerCase())
-    throw new Error('MASTER_KEY and MASTER_KEY_PREVIOUS must differ.')
-
+// Run as the migration owner with writers stopped. Do not report success when
+// RLS hides rows or attachment ciphertext still lives in an external bucket.
+export async function rotateKeys() {
+  const { MASTER_KEY: next, MASTER_KEY_PREVIOUS: prior } = process.env
+  if (
+    !next ||
+    !prior ||
+    ![next, prior].every((k) => /^[0-9a-f]{64}$/i.test(k)) ||
+    next.toLowerCase() === prior.toLowerCase()
+  )
+    throw Error('Set distinct 64-hex MASTER_KEY and MASTER_KEY_PREVIOUS values.')
   const counts: Record<string, number> = {}
-  const targets: { table: string; pk: string; col: string }[] = [
-    { table: 'connections', pk: 'id', col: 'secret' },
-    { table: 'integrations', pk: 'id', col: 'secret' },
-    { table: 'ai_gateways', pk: 'workspace_id', col: 'providers' },
-    { table: 'inbox_files', pk: 'id', col: 'ciphertext' },
-    { table: 'users', pk: 'id', col: 'mfa_secret' },
-    { table: 'channel_oauth', pk: 'state', col: 'payload' },
-  ]
-
-  await transaction(async (db) => {
-    for (const t of targets) {
-      const { rows } = await db.query(
-        `select ${t.pk} as k, ${t.col} as v from ${t.table} where ${t.col} is not null and ${t.col}<>''`
-      )
-      let rotated = 0
-      for (const row of rows) {
-        const plain = unseal(row.v)
-        const next = seal(plain)
-        await db.query(`update ${t.table} set ${t.col}=$1 where ${t.pk}=$2`, [next, row.k])
-        rotated++
-      }
-      counts[`${t.table}.${t.col}`] = rotated
+  function rotate(ciphertext: string) {
+    const plain = unseal(ciphertext)
+    const result = seal(plain)
+    // Synchronous check, before commit, without falling back to the old key.
+    delete process.env.MASTER_KEY_PREVIOUS
+    try {
+      if (unseal(result) !== plain) throw Error('Key verification failed')
+    } finally {
+      process.env.MASTER_KEY_PREVIOUS = prior
     }
-  })
-
-  // Verify every rotated value decrypts cleanly with MASTER_KEY alone.
-  const prevBackup = process.env.MASTER_KEY_PREVIOUS
-  delete process.env.MASTER_KEY_PREVIOUS
-  try {
-    for (const t of targets) {
-      const { rows } = await pool.query(
-        `select ${t.col} as v from ${t.table} where ${t.col} is not null and ${t.col}<>''`
-      )
-      for (const row of rows) unseal(row.v)
-    }
-  } finally {
-    process.env.MASTER_KEY_PREVIOUS = prevBackup
+    return result
   }
-
-  console.log(JSON.stringify({ ok: true, rotated: counts }, null, 2))
-}
-
-main()
-  .catch((err) => {
-    console.error(err.message || err)
-    process.exitCode = 1
+  await transaction(async (db) => {
+    await db.query('set local row_security = off')
+    if ((await db.query('select from inbox_files where object_key is not null limit 1')).rowCount)
+      throw Error('Migrate external attachment ciphertext before rotating the database key.')
+    const targets = [
+      ['connections', 'id', 'secret'],
+      ['integrations', 'id', 'secret'],
+      ['inbox_files', 'id', 'ciphertext'],
+      ['users', 'id', 'mfa_secret'],
+      ['channel_oauth', 'id', 'payload'],
+      ['channel_events', 'id', 'payload'],
+      ['ai_gateways', 'workspace_id', 'providers'],
+      ['sales_gateways', 'workspace_id', 'secret'],
+      ['sales_orders', 'id', 'checkout'],
+    ]
+    if ((await db.query("select to_regclass('integration_handoffs') as t")).rows[0].t)
+      targets.push(['integration_handoffs', 'id', 'ciphertext'])
+    for (const [table, key, column] of targets) {
+      let after: string | null = null,
+        count = 0
+      const json = column === 'providers'
+      for (;;) {
+        const result: { rows: { k: string; v: any }[] } = await db.query(
+          `select ${key} k,${column} v from ${table} where ${column} is not null
+          and ${column}<>'${json ? '[]' : ''}' and ($1::uuid is null or ${key}>$1)
+          order by ${key} limit ${table === 'inbox_files' ? 4 : 64} for update`,
+          [after]
+        )
+        if (!result.rows.length) break
+        for (const { k, v } of result.rows) {
+          const value = json
+            ? JSON.stringify(
+                v.map((p: Record<string, string>) => (p.secret ? { ...p, secret: rotate(p.secret) } : p))
+              )
+            : rotate(v)
+          await db.query(`update ${table} set ${column}=$1 where ${key}=$2`, [value, k])
+          count++
+          after = k
+        }
+      }
+      counts[table + '.' + column] = count
+    }
   })
-  .finally(() => pool.end())
+  return counts
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    console.log(JSON.stringify({ ok: true, rotated: await rotateKeys() }))
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'Rotation failed')
+    process.exitCode = 1
+  } finally {
+    await pool.end()
+  }
+}
