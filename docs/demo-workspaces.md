@@ -1,5 +1,7 @@
 # Isolated preview workspaces
 
+For the isolated Docker installation follow [the no-login instructions](../INTERNAL-TESTING-GUIDE.md). The source commands below are an alternative for local development.
+
 Use a **dedicated empty development database** on a private machine. Preview sign-in grants sample owner access without a password. Never use this mode for client data or internet-facing installations. Every identity, conversation, consent and offer here is fictional.
 
 Follow [local source setup](development.md#local-source-setup) with a separate preview database and secret key. Keep all provider credentials unset. Supply the database URL for that database before the commands below.

@@ -1,6 +1,27 @@
 # Defects and outstanding work
 
-## 14 December 2026 · V1 completion candidate (`dev/v1-completion`)
+## Current branch · dev/ownvero-v1 · 14 December 2026
+
+The older entries below record historical findings. The following table supersedes conflicting statements about this candidate.
+
+| ID | Status | Finding and evidence |
+|---|---|---|
+| V1-01 | Fixed locally | Some active Instagram message, referral and story rules could never fire. Event routing, comment ID variants, media filters, scope checks and deduplication are covered in the rule regressions. Review paused old rules before intentionally activating them. |
+| V1-02 | Fixed locally | An administrator could affect a password shared across workspaces. Recovery now requires the intended membership, old recovery links are invalidated and concurrent MFA/recovery checks are guarded. |
+| V1-03 | Fixed locally | Rotation targeted a missing field and could omit sealed data. The owner transaction iterates encrypted fields and refuses incomplete external file rotation. |
+| V1-04 | Fixed locally | An older upgrade path used the wrong port and role. The Compose upgrade verifies a quiesced backup, migrates with the owner role and waits for health. |
+| V1-05 | Mitigated | A network failure can leave an unknown provider write. Safe evidence checks and quarantine prevent blind retries. Some providers still require a manual investigation. |
+| V1-06 | Fixed locally | Overlapping reservations, stale CRM merge previews, changed checkout settings, duplicate callback outcomes and stale handoffs now have transactional guards. |
+| V1-07 | Fixed locally | Mobile attribution scrolling required keyboard access. A WebKit check caught low contrast during an opacity transition. The wrapper is focusable and buttons now regain contrast immediately. |
+| V1-08 | Fixed locally | An internal-only Docker bridge reported a healthy demo with no browser port. A second web-only network and explicit loopback port check resolved it. |
+| V1-09 | Open | No loaded authorised Instagram account and consenting pair for live acceptance. Follow automation lacks a confirmed event contract. TikTok partner onboarding and WhatsApp multi-account and coexistence coverage remain incomplete. |
+| V1-10 | Open | Native ARM64, multi-day endurance, optional object storage, external calendars, stock sync, payment reversals, fulfilment and complete two-way counterpart sync remain unverified or absent. |
+| V1-11 | Open | Validate or remove historic orphaned Instagram attempts under an approved retention process. External encrypted objects need their own rotation procedure. Full privacy, accessibility, security and redistribution reviews remain outstanding. |
+| V1-12 | Open | Direct API publication can retain offline workflows. UI review flags missing integrations. Runtime delivery still enforces provider policy. Natural language, reports and specialist tools have the boundaries listed in the [feature matrix](FEATURE-COMPLETION-MATRIX.md). |
+
+## Historical register
+
+### 14 December 2026 · V1 completion candidate (`dev/v1-completion`)
 
 - **Account security (D06 mitigated in software)** — Implemented RFC 6238 TOTP MFA, 10 single-use hashed recovery codes, active session listing and revocation, admin-issued one-hour single-use password reset links (`/#reset/<token>`), offline operator password recovery (`scripts/reset-password.ts`), expiring & atomically rotatable API keys, and zero-downtime `MASTER_KEY_PREVIOUS` key-ring rotation (`scripts/rotate-keys.ts`). Independent external security audit and customer ingress hardening remain required before live customer deployment.
 - **TikTok Business Messaging (D02 contract implemented, live gate remains)** — Implemented the official TikTok Business Messaging v1.3 inbound normalization and send contract (`src/server/channels.tiktok.ts`, `src/shared/channel-registry.ts`), strictly gated by documented geographic eligibility (blocking EEA, UK, CH, US unless officially permitted), business account status, and partner approval (`TIKTOK_BUSINESS_MESSAGING_APPROVED=true`). Live sends remain disabled by default until real TikTok partner approval and live sandbox verification succeed (see E02).

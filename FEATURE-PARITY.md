@@ -1,5 +1,7 @@
 # Feature parity and release gates
 
+**Historical checkpoint.** See the [current status](RELEASE-STATUS.md), [current capability matrix](FEATURE-COMPLETION-MATRIX.md) and [measured results](FINAL-BUILD-REPORT.md) for `dev/ownvero-v1`. Dates, verification and open items below describe earlier builds.
+
 ## 14 December 2026 · V1 completion candidate (`dev/v1-completion`)
 
 Requirement status taxonomy: **VERIFIED** (implemented and verified locally with PostgreSQL 17 / unit / Chromium regression checks), **PARTIAL** (implemented locally with remaining bounded gaps), **BLOCKED** (requires external live provider credentials, partner approval, or native target hardware), **NOT APPLICABLE**.

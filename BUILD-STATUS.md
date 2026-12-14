@@ -1,5 +1,7 @@
 # Build status
 
+**Historical checkpoint.** See the [current status](RELEASE-STATUS.md), [current capability matrix](FEATURE-COMPLETION-MATRIX.md) and [measured results](FINAL-BUILD-REPORT.md) for `dev/ownvero-v1`. Dates, verification and open items below describe earlier builds.
+
 ## 14 December 2026 · V1 completion candidate (`dev/v1-completion`)
 
 The V1 completion branch (`dev/v1-completion`, branched from verified `main` commit `e027224`) delivers the full V1 conversational automation platform across all 6 target areas with **zero new external npm dependencies** and **two append-only idempotent PostgreSQL migrations** (`100_v1_security_inbox.sql`, `110_v1_channels_engine_crm.sql`):

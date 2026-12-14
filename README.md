@@ -1,5 +1,20 @@
 # Ownvero
 
+## Evaluate privately without signing in
+
+This branch is the 14 December 2026 development candidate. For a local sample with no provider account or user login, install Docker Compose v2, then run the following in a new checkout.
+
+```sh
+sh deploy/demo.sh build
+sh deploy/demo.sh start
+```
+
+If using the offline AMD64 kit, load the supplied images and skip the build. Open **http://localhost:3080** on this computer. Choose **Demo data** to change the sample business. Stop with `sh deploy/demo.sh stop`. The isolated project retains its sample database and keys. Anyone with local access can change this data. Use synthetic information only.
+
+[Testing guide](INTERNAL-TESTING-GUIDE.md) · [Delivery report](FINAL-BUILD-REPORT.md) · [Release status](RELEASE-STATUS.md) · [Feature matrix](FEATURE-COMPLETION-MATRIX.md) · [Competitive matrix](COMPETITIVE-MATRIX.md) · [Provider evidence](PROVIDER-ACCEPTANCE.md)
+
+The installer below sets up a separate protected installation. Instagram app permissions are reported granted. No live provider acceptance is claimed in this build.
+
 ## Self-host the Instagram pilot
 
 Download the ZIP and open **[START-HERE.html](START-HERE.html)** after extracting it. Run `sh install.sh` in that folder for an empty, sign-in-only installation. Choose **local** for a private laptop check or **server** for HTTPS with a worker and PostgreSQL. Follow the [Instagram operator guide](docs/instagram-live.md) for Unified Login, one-use invitations, the GUIDE rule, costs and the real-account acceptance test. Sending starts disabled. The browser and database tests used a mocked Meta service. Real delivery is still unverified.

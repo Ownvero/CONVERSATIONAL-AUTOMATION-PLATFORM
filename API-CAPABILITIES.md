@@ -100,11 +100,13 @@ See [version 1 exchange contracts](docs/ownvero-exchange.md) for setup, evidence
 | AI Workforce | Service principal, signing key and scoped CRM agent. Review returned evidence against the current digest. | The inspected connector uses test data projections. |
 | Customer Service OS | Scoped bearer and existing customer UUID. Create a case with reviewed text. Check status and open or overdue commitment counts. | No automatic identity matching or copying of transcripts. |
 | Business-Core | Shared design practices for jobs, access and events. Signed HTTPS exports and scoped incoming events can support an authorized receiver. | Standalone. No verified remote Business-Core adapter or shared database. |
-| Product, booking and payment | Save an approved public HTTPS URL as an inbox reply. The Gift finder and Appointment requests templates support suggestions and staff handoff. | The merchant handles item availability, booking, payment, refunds and confirmation. No catalog sync, calendar reservation or checkout API. |
+| [Sales](docs/sales.md) | Native catalogue, inventory, appointment slots, booking, rescheduling, cancellation, pipelines, requests and reviewed Stripe Checkout links | Each settled order needs server verification. No external stock or calendar sync, automatic fulfilment or refund reconciliation. |
 
 Contract tests use local fixtures. No live commercial tenant was used. Confirm consent, destination behavior, replay handling and erasure procedures with each counterpart before activation.
 
 ## Reports
+
+`dashboard/funnel` calculates entry, response, score threshold and confirmation from tenant-local evidence. An active local reservation or verified live order qualifies. It includes attribution, latency and workflow bottlenecks. [Measurement definitions](PERFORMANCE-REPORT.md) distinguish operator observations and estimated costs.
 
 Overview groups incoming messages and accepted outbound messages by day. The channel chart includes received and accepted traffic and excludes notes. Completion counts runs in the completed state. The demo includes synthetic local delivery. Use UTC database time for consistent boundaries. Retention and contact erasure affect history. Campaign conversion attribution uses the most recent eligible non-test accepted target created in the preceding 30 days. [CRM reporting](docs/crm.md#broadcasts-and-sequences) and [agent response time](docs/inbox.md) use different denominators.
 

@@ -1,5 +1,7 @@
 # Release report
 
+**Historical checkpoint.** See the [current status](RELEASE-STATUS.md), [current capability matrix](FEATURE-COMPLETION-MATRIX.md) and [measured results](FINAL-BUILD-REPORT.md) for `dev/ownvero-v1`. Dates, verification and open items below describe earlier builds.
+
 ## 14 December 2026 · V1 completion candidate (`dev/v1-completion`)
 
 **Ready for internal staging installation and controlled provider acceptance testing on `dev/v1-completion`.** No stable release has been tagged, `main` has not been modified, and no live external provider delivery is claimed. This candidate adds two append-only, idempotent migrations (`100_v1_security_inbox.sql`, `110_v1_channels_engine_crm.sql`) and **zero new external npm dependencies**.
