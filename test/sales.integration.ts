@@ -339,3 +339,32 @@ test('checkout settings changes require renewed review and open links expire saf
     await deliver(session, session.id)
     assert.equal((await run('sales/link', { id: orderId })).url, session.url)
   }))
+
+test('appointment overlap stays protected on CRM merge and suppression prevents new bookings or queued checkouts', async () =>
+  fixture(async (wid, uid) => {
+    const { run, request, orderId } = await checkout(wid, uid)
+    const second = await run('contacts/add', { name: 'Another contact' })
+    const item = await run('sales/create', service)
+    const [a] = await run('sales/availability', { itemId: item.id, start, resource: 'A' })
+    const [b] = await run('sales/availability', { itemId: item.id, start, resource: 'B' })
+    await run('sales/book', { slotId: a.id, requestId: id(), contactId: request.contactId })
+    const booking = await run('sales/book', { slotId: b.id, requestId: id(), contactId: second.id })
+    const merge = { id: request.contactId, from: second.id, confirm: 'Another contact' }
+    await assert.rejects(run('contacts/merge', merge), /overlapping appointments/)
+    await run('sales/change', { id: booking.id, revision: booking.revision, action: 'cancel' })
+    await run('contacts/merge', merge)
+    await run('contacts/suppress', { id: request.contactId, source: 'Contact requested erasure' })
+    await assert.rejects(
+      run('sales/book', { slotId: b.id, requestId: id(), contactId: request.contactId }),
+      /suppressed/
+    )
+    let writes = 0
+    await tenant(wid, (c) =>
+      handleCheckout(c, { orderId }, async () => {
+        writes++
+        throw Error('Unexpected checkout request')
+      })
+    )
+    assert.equal(writes, 0)
+    assert.equal((await run('sales/list')).orders[0].status, 'review')
+  }))

@@ -374,6 +374,19 @@ export const contacts: Record<string, Action> = {
       const a = rows.find((x) => x.id === keep),
         d = rows.find((x) => x.id === other)
       if (b.confirm !== d.name) fail('Type the exact name of the second contact')
+      // Both contacts are locked, so another booking cannot race the merge.
+      // Preserve the calendar's no-overlap invariant after identity deduplication.
+      const [overlap] = await c.q(
+        `with upcoming as (
+          select b.contact_id,s.starts_at,s.ends_at
+          from sales_bookings b join sales_slots s on s.workspace_id=b.workspace_id and s.id=b.slot_id
+          where b.workspace_id=$1 and b.contact_id in ($2,$3) and not b.cancelled and s.ends_at>now()
+        )
+        select 1 from upcoming a join upcoming b on a.starts_at<b.ends_at and a.ends_at>b.starts_at
+        where a.contact_id=$2 and b.contact_id=$3 limit 1`,
+        [c.wid, keep, other]
+      )
+      if (overlap) fail('Review overlapping appointments before merging these contacts.', 409)
       await mergeRuns(c, other, keep)
       for (const table of [
         'identities',
