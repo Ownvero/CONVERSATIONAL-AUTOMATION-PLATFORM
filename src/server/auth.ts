@@ -21,6 +21,7 @@ import {
 } from './core'
 import {
   generateRecoveryCodes,
+  matchingTotpStep,
   generateTotpSecret,
   normalizeRecoveryCode,
   otpauthUri,
@@ -76,10 +77,10 @@ async function identity(req: FastifyRequest) {
   const digest = bearer ? hash(req.headers.authorization!.slice(7)) : cookie(req)
   const result = await pool.query(
     bearer
-      ? `select k.id as key_id,k.user_id,k.workspace_id,k.scopes,m.role from api_keys k
+      ? `select k.id as key_id,k.user_id,k.workspace_id,k.scopes,m.role,m.id membership_id from api_keys k
          join members m using(workspace_id,user_id) join workspaces w on w.id=k.workspace_id and w.demo=$2
-         where k.digest=$1 and (k.expires_at is null or k.expires_at>now())`
-      : `select s.id as session_id,s.user_id,s.workspace_id,null as scopes,m.role from sessions s
+         where k.digest=$1 and k.expires_at>now()`
+      : `select s.id as session_id,s.user_id,s.workspace_id,null as scopes,m.role,m.id membership_id from sessions s
          join members m using(workspace_id,user_id) join workspaces w on w.id=s.workspace_id and w.demo=$2
          where s.id=$1 and expires_at>now()`,
     [digest, preview]
@@ -112,6 +113,21 @@ export async function authenticated<T>(
     fail('Your role does not allow that action.', 403)
   if (auth.scopes && (!path || !auth.scopes.includes(path))) fail('This key does not cover that action.', 403)
   return tenant(auth.workspace_id, async (c) => {
+    // Bind authorization to the same membership for the entire transaction.
+    // A removed and re-added user has a new membership even at the same role.
+    const [current] = await c.q(
+      'select role from members where workspace_id=$1 and user_id=$2 and id=$3 for share',
+      [c.wid, auth.user_id, auth.membership_id]
+    )
+    if (current?.role !== auth.role) throw new SessionChanged()
+    if (auth.key_id) {
+      const [active] = await c.q(
+        'select id from api_keys where id=$1 and user_id=$2 and expires_at>clock_timestamp() and $3=any(scopes) for share',
+        [auth.key_id, auth.user_id, path]
+      )
+      if (!active) fail('This credential has expired or been revoked.', 401)
+      c.apiKey = true
+    }
     c.uid = auth.user_id
     c.role = auth.role
     return fn(c)
@@ -208,7 +224,7 @@ export const actions: Record<string, Action> = {
            and (a.role='owner' or (a.role='admin' and t.role not in ('owner','admin')))
            and not exists (select from members x where x.user_id=t.user_id and x.workspace_id<>t.workspace_id)
          on conflict(user_id) where used_at is null do update set digest=excluded.digest,
-           issued_by=excluded.issued_by,expires_at=excluded.expires_at,
+           issued_by=excluded.issued_by,expires_at=excluded.expires_at,created_at=excluded.created_at,
            issuer_member=excluded.issuer_member,target_member=excluded.target_member`,
         [targetId, hash(token), c.uid, expiresAt, c.wid]
       )
@@ -267,8 +283,32 @@ export const actions: Record<string, Action> = {
         (c.role !== 'owner' && [m.role, s.role].includes('admin'))
       )
         fail('Cannot change this membership.', 403)
-      if (s.role === 'remove') {
+      if (m.role !== s.role) {
+        // A later promotion must never reactivate credentials or queued approvals.
         await c.q('delete from api_keys where user_id=$1', [s.id])
+        await c.q(
+          `update integration_handoffs set status='cancelled',ciphertext='',checked_at=clock_timestamp()
+          where approved_by=$1 and status='queued'`,
+          [s.id]
+        )
+        const stopped = await c.q(
+          `update campaigns set status='cancelled',updated_at=now()
+          where approved_by=$1 and status in ('scheduled','running') returning id`,
+          [s.id]
+        )
+        if (stopped.length)
+          await c.q(
+            `update campaign_targets set status='cancelled'
+          where campaign_id=any($1::uuid[]) and status='waiting'`,
+            [stopped.map((a) => a.id)]
+          )
+        await c.emit('audit.membership_authority_changed', {
+          userId: s.id,
+          role: s.role,
+          stopped: stopped.length,
+        })
+      }
+      if (s.role === 'remove') {
         await c.q('delete from members where user_id=$1', [s.id])
         await c.q('update conversations set assignee_id=null where assignee_id=$1', [s.id])
       } else await c.q('update members set role=$2,team=$3 where user_id=$1', [s.id, s.role, s.team])
@@ -297,10 +337,14 @@ export const actions: Record<string, Action> = {
   },
 }
 
-async function consumeRecoveryCode(userId: string, supplied: string): Promise<boolean> {
+async function consumeRecoveryCode(
+  db: import('pg').PoolClient,
+  userId: string,
+  supplied: string
+): Promise<boolean> {
   const norm = normalizeRecoveryCode(supplied)
   if (norm.length < 8) return false
-  const res = await pool.query(
+  const res = await db.query(
     `update user_recovery_codes set used_at=now()
      where user_id=$1 and digest=$2 and used_at is null returning id`,
     [userId, hash(norm)]
@@ -373,6 +417,7 @@ export function authRoutes(app: FastifyInstance) {
     if (!demo && !(await checkPassword(input.password || '', account?.password)))
       fail('Check your email and password.', 401)
     if (!account) fail('No sample workspace is available.', 404)
+    let loginStep: bigint | null = null
     if (!demo && account.mfa_enabled) {
       const code = input.totp?.trim() || ''
       const recovery = input.recoveryCode?.trim() || ''
@@ -382,37 +427,44 @@ export function authRoutes(app: FastifyInstance) {
           mfaRequired: true,
         })
       }
-      let ok = false
       if (code && account.mfa_secret) {
         try {
-          ok = verifyTotp(unseal(account.mfa_secret), code)
+          loginStep = matchingTotpStep(unseal(account.mfa_secret), code)
         } catch {
-          ok = false
+          loginStep = null
         }
-      }
-      if (!ok && (recovery || code)) {
-        ok = await consumeRecoveryCode(account.id, recovery || code)
-      }
-      if (!ok) {
-        return reply.code(401).send({
-          error: 'Invalid authenticator or recovery code.',
-          mfaRequired: true,
-        })
       }
     }
     const token = randomBytes(32).toString('base64url')
     const meta = clientMeta(req)
-    await transaction(async (db) => {
+    const signedIn = await transaction(async (db) => {
       const current = await db.query(
         'select id from users where id=$1 and password=$2 and mfa_enabled=$3 and mfa_secret=$4 for update',
         [account.id, account.password, account.mfa_enabled, account.mfa_secret]
       )
       if (!current.rowCount) fail('Credentials changed. Sign in again.', 401)
+      if (!demo && account.mfa_enabled) {
+        if (loginStep !== null) {
+          const used = await db.query(
+            `update users set mfa_login_step=$2
+            where id=$1 and (mfa_login_step is null or mfa_login_step<$2)`,
+            [account.id, loginStep]
+          )
+          if (!used.rowCount) return false
+        } else if (!(await consumeRecoveryCode(db, account.id, input.recoveryCode || input.totp || '')))
+          return false
+      }
       await db.query(
         "insert into sessions(id,user_id,workspace_id,expires_at,user_agent,ip_hint) values($1,$2,$3,now()+interval '12 hours',$4,$5)",
         [hash(token), account.id, account.workspace_id, meta.ua, meta.ip]
       )
+      return true
     })
+    if (!signedIn)
+      return reply.code(401).send({
+        error: 'Invalid or previously used code. Use the next authenticator code or an unused recovery code.',
+        mfaRequired: true,
+      })
     await tenant(account.workspace_id, async (c) => {
       c.uid = account.id
       await c.emit('audit.login')
@@ -439,6 +491,8 @@ export function authRoutes(app: FastifyInstance) {
              and ((r.issuer_member is null and r.issued_by is null) or exists (
                select from members a join members t using(workspace_id)
                where a.id=r.issuer_member and t.id=r.target_member and a.user_id=r.issued_by and t.user_id=r.user_id
+               and (a.role_changed_at is null or a.role_changed_at<=r.created_at)
+               and (t.role_changed_at is null or t.role_changed_at<=r.created_at)
                and (a.role='owner' or (a.role='admin' and t.role not in ('owner','admin')))
                and not exists (select from members x where x.user_id=t.user_id and x.workspace_id<>t.workspace_id)
              ))
@@ -483,7 +537,7 @@ export function authRoutes(app: FastifyInstance) {
     const recoveryCodes = generateRecoveryCodes(10)
     await transaction(async (db) => {
       const changed = await db.query(
-        'update users set mfa_enabled=true,mfa_enrolled_at=now() where id=$1 and not mfa_enabled and mfa_secret=$2',
+        'update users set mfa_enabled=true,mfa_enrolled_at=now(),mfa_login_step=null,mfa_recovery_step=null where id=$1 and not mfa_enabled and mfa_secret=$2',
         [auth.user_id, u.mfa_secret]
       )
       if (!changed.rowCount) fail('MFA setup changed. Start again.', 409)
@@ -518,15 +572,17 @@ export function authRoutes(app: FastifyInstance) {
     ).rows
     if (!u?.mfa_enabled) fail('Two-factor authentication is not enabled.')
     if (!(await checkPassword(p.password, u.password))) fail('Current password is incorrect.', 403)
-    let ok = false
-    if (p.code && u.mfa_secret) ok = verifyTotp(unseal(u.mfa_secret), p.code)
-    if (!ok && (p.recoveryCode || p.code))
-      ok = await consumeRecoveryCode(auth.user_id, p.recoveryCode || p.code!)
-    if (!ok) fail('Enter a valid authenticator or recovery code.', 403)
+    const valid = !!(p.code && u.mfa_secret && verifyTotp(unseal(u.mfa_secret), p.code))
     await transaction(async (db) => {
-      await db.query("update users set mfa_enabled=false,mfa_secret='',mfa_enrolled_at=null where id=$1", [
-        auth.user_id,
-      ])
+      const changed = await db.query(
+        `update users set mfa_enabled=false,mfa_secret='',mfa_enrolled_at=null,
+        mfa_login_step=null,mfa_recovery_step=null where id=$1 and password=$2 and mfa_enabled and mfa_secret=$3`,
+        [auth.user_id, u.password, u.mfa_secret]
+      )
+      if (!changed.rowCount) fail('Credentials changed. Sign in again.', 409)
+      if (!valid && !(await consumeRecoveryCode(db, auth.user_id, p.recoveryCode || p.code || '')))
+        fail('Enter a valid authenticator or recovery code.', 403)
+      await db.query('delete from sessions where user_id=$1 and id<>$2', [auth.user_id, auth.session_id])
       await db.query('delete from user_recovery_codes where user_id=$1', [auth.user_id])
     })
     await tenant(auth.workspace_id, async (c) => {
@@ -543,9 +599,16 @@ export function authRoutes(app: FastifyInstance) {
     const [u] = (await pool.query('select mfa_enabled,mfa_secret from users where id=$1', [auth.user_id]))
       .rows
     if (!u?.mfa_enabled || !u.mfa_secret) fail('Enable two-factor authentication first.')
-    if (!verifyTotp(unseal(u.mfa_secret), code)) fail('Enter a current 6-digit authenticator code.', 403)
+    const step = matchingTotpStep(unseal(u.mfa_secret), code)
+    if (step === null) fail('Enter a current 6-digit authenticator code.', 403)
     const recoveryCodes = generateRecoveryCodes(10)
     await transaction(async (db) => {
+      const changed = await db.query(
+        `update users set mfa_recovery_step=$3
+        where id=$1 and mfa_enabled and mfa_secret=$2 and (mfa_recovery_step is null or mfa_recovery_step<$3)`,
+        [auth.user_id, u.mfa_secret, step]
+      )
+      if (!changed.rowCount) fail('Use the next authenticator code to replace recovery codes.', 409)
       await db.query('delete from user_recovery_codes where user_id=$1', [auth.user_id])
       for (const rc of recoveryCodes) {
         await db.query('insert into user_recovery_codes(user_id,digest) values($1,$2)', [

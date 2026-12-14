@@ -72,7 +72,7 @@ export const actions: Record<string, Action> = {
         })
         .parse(b)
       const key = 'ov_' + randomBytes(32).toString('base64url')
-      const expiresAt = input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 86400000) : null
+      const expiresAt = new Date(Date.now() + (input.expiresInDays ?? 90) * 86400000)
       const [row] = await c.q(
         'insert into api_keys(name,scopes,user_id,digest,expires_at) values($1,$2,$3,$4,$5) returning id,expires_at',
         [input.name, input.scopes, c.uid, hash(key), expiresAt]
@@ -91,7 +91,9 @@ export const actions: Record<string, Action> = {
       const key = 'ov_' + randomBytes(32).toString('base64url')
       const expiresAt = p.expiresInDays
         ? new Date(Date.now() + p.expiresInDays * 86400000)
-        : prev.expires_at || null
+        : prev.expires_at > new Date()
+          ? prev.expires_at
+          : new Date(Date.now() + 90 * 86400000)
       const [row] = await c.q(
         'insert into api_keys(name,scopes,user_id,digest,expires_at) values($1,$2,$3,$4,$5) returning id,expires_at',
         [prev.name, prev.scopes, c.uid, hash(key), expiresAt]
