@@ -58,6 +58,8 @@ type Account = {
   last_hook_at?: string
   expires_at?: string
   subscribed_at?: string
+  configured_only?: boolean
+  registration_uncertain?: boolean
   verified_name?: string
   pending: number
   questions?: string[]
@@ -71,6 +73,7 @@ type Choice = {
 type Setup = {
   unified: boolean
   instagramReady: boolean
+  whatsappEmbeddedSignup: boolean
   instagramRequirements: string[]
   sendsEnabled: boolean
   managed: Partial<Record<Provider, boolean>>
@@ -112,7 +115,7 @@ const tips: Record<Provider, string> = {
   messenger:
     'Add the Page callback in your Meta app. Enable feed, messages, postbacks, referrals, delivery and read events. Then register the Page here.',
   whatsapp:
-    'In the WhatsApp product settings, configure this callback and subscribe to messages and template status updates. Then register your business account.',
+    'In the WhatsApp product settings, configure this callback and subscribe to messages, account updates and template status updates. Then register your business account.',
   youtube: 'Read published video comments. Reply directly on YouTube.',
   bluesky: 'Read public posts. Open the original to respond.',
   line: 'In the LINE Developers Console, open Messaging API, enter the callback, verify it and enable Use webhook. Disable conflicting auto-replies.',
@@ -274,6 +277,155 @@ function randomSecret() {
     ''
   )
 }
+function WhatsAppSignup({
+  setup,
+  challenge,
+  finish,
+  manual,
+}: {
+  setup: Setup
+  challenge: string
+  finish: (id: string) => void
+  manual: () => void
+}) {
+  const [state, setState] = useState('')
+  const frame = useRef<HTMLIFrameElement>(null)
+  const { busy, error, run } = useAction()
+  useEffect(() => {
+    if (!state) return
+    let complete = false
+    function receive(event: MessageEvent) {
+      // The sandbox has an opaque origin. Pin the WindowProxy as well.
+      if (
+        complete ||
+        !frame.current ||
+        event.source !== frame.current.contentWindow ||
+        event.origin !== 'null' ||
+        event.data?.type !== 'ownvero.whatsapp'
+      )
+        return
+      complete = true
+      const { code, phone, waba } = event.data
+      setState('')
+      run(async () => {
+        if (!code || !phone || !waba)
+          throw new Error(
+            'Signup ended without a Cloud API phone number. Start again or use an access token.'
+          )
+        const result = await api('channels/whatsapp-finish', {
+          state,
+          code,
+          phone,
+          waba,
+          verifyToken: challenge,
+        })
+        if (result.error) throw new Error(result.error)
+        toast.success('Number confirmed. Register the webhook and phone to start messaging.')
+        finish(result.id)
+      })
+    }
+    window.addEventListener('message', receive)
+    const timeout = setTimeout(() => {
+      setState('')
+      toast.warning('Signup expired. Start again to connect WhatsApp.')
+    }, 600000)
+    return () => {
+      window.removeEventListener('message', receive)
+      clearTimeout(timeout)
+    }
+  }, [state, challenge, finish, run])
+  return (
+    <div className="stack ch-form">
+      <h3>Connect a WhatsApp Cloud API number</h3>
+      <p>
+        Choose your business and phone number on Meta. Copy the verification token now. You’ll need it to
+        register your webhook after signup.
+      </p>
+      <CopyValue label="Webhook callback URL" value={setup.baseHook + 'meta'} />
+      <CopyValue label="Webhook verify token" value={challenge} />
+      <ErrorBox error={error} />
+      {state ? (
+        <>
+          <iframe
+            ref={frame}
+            title="Sign up for WhatsApp on Meta"
+            src="/api/v1/channels/whatsapp-launch"
+            sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+            style={{ border: 0, width: '100%', height: 48 }}
+          />
+          <Button variant="outline" onClick={() => setState('')}>
+            Cancel signup
+          </Button>
+        </>
+      ) : (
+        <Button
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              const result = await api('channels/whatsapp-signup', {})
+              if (!result.eligible) throw new Error(result.reason)
+              setState(result.state)
+            })
+          }
+        >
+          Start Meta signup <ArrowUpRight size={16} />
+        </Button>
+      )}
+      <Button disabled={busy} variant="ghost" onClick={manual}>
+        Use an existing access token
+      </Button>
+    </div>
+  )
+}
+
+function RegisterPhone({ account, update }: { account: Account; update: () => void }) {
+  const { busy, error, run } = useAction()
+  if (account.registration_uncertain)
+    return (
+      <ErrorBox error="Registration outcome unknown. Verify this number in WhatsApp Manager before reconnecting." />
+    )
+  if (!account.subscribed_at)
+    return (
+      <p className="ch-callout">Register your webhook below to continue phone setup. Sending is disabled.</p>
+    )
+  return (
+    <form
+      className="ch-sheet stack"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const pin = new FormData(event.currentTarget).get('pin')
+        event.currentTarget.reset()
+        run(async () => {
+          const result = await api('channels/whatsapp-register', { connectionId: account.id, pin })
+          update()
+          if (result.error) throw new Error(result.error)
+          toast.success('WhatsApp phone number registered')
+        })
+      }}
+    >
+      <label className="field">
+        Set a six-digit WhatsApp two-step verification PIN
+        <input
+          name="pin"
+          type="password"
+          required
+          autoComplete="new-password"
+          inputMode="numeric"
+          pattern="[0-9]{6}"
+          maxLength={6}
+        />
+      </label>
+      <small className="muted">
+        Save this PIN securely. Ownvero sends it to Meta once and does not retain a copy.
+      </small>
+      <ErrorBox error={error} />
+      <Button type="submit" disabled={busy}>
+        Register phone number
+      </Button>
+    </form>
+  )
+}
+
 function ConnectForm({
   provider,
   account,
@@ -292,6 +444,7 @@ function ConnectForm({
   const [managed, setManaged] = useState(!!setup.managed[provider])
   const [challenge] = useState(randomSecret)
   const [botSecret] = useState(randomSecret)
+  const [manual, setManual] = useState(false)
   const https = setup.baseHook.startsWith('https://')
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -309,6 +462,10 @@ function ConnectForm({
       }
     })
   }
+  if (provider === 'whatsapp' && setup.whatsappEmbeddedSignup && !manual && !account)
+    return (
+      <WhatsAppSignup setup={setup} challenge={challenge} finish={finish} manual={() => setManual(true)} />
+    )
   if (provider === 'instagram' && setup.unified)
     return (
       <form className="stack ch-form" onSubmit={submit}>
@@ -773,6 +930,9 @@ function AccountPanel({
         <PublicFeed id={account.id} network={channels[provider].name} />
       )}
       {provider === 'tiktok' && account.expires_at && edit && live && <Videos id={account.id} />}
+      {provider === 'whatsapp' && account.configured_only && edit && live && (
+        <RegisterPhone account={account} update={update} />
+      )}
       {provider === 'whatsapp' && live && user.role !== 'viewer' && (
         <Button variant="outline" onClick={() => open('templates', account.id)}>
           Message templates

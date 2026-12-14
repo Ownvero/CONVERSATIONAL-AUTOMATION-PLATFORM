@@ -1,3 +1,4 @@
+import { embeddedSignupEnabled, whatsAppActions } from './channels.whatsapp'
 import {
   clientKey,
   openId,
@@ -726,42 +727,13 @@ export const actions: Record<string, Action> = {
       entitlements: {
         instagramLiveComments: process.env.INSTAGRAM_LIVE_COMMENTS_ENTITLED === 'true',
         instagramFollowerTrigger: process.env.INSTAGRAM_FOLLOWER_TRIGGER_ENTITLED === 'true',
-        whatsappEmbeddedSignup: Boolean(
-          process.env.WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID && process.env.META_APP_ID
-        ),
+        whatsappEmbeddedSignup: embeddedSignupEnabled(c),
         tiktokBusinessMessaging: !c.demo && process.env.TIKTOK_MESSAGING_APPROVED === 'true' &&
           (await c.q("select channel,account,status,secret,config from connections where workspace_id=$1 and channel='tiktok' and status='connected'", [c.wid])).some(canMessageTikTok),
       },
     }),
   },
-  'channels/whatsapp-signup': {
-    role: 'admin',
-    read: true,
-    run: async (c) => {
-      allowLive(c)
-      const configId = process.env.WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID
-      const appId = process.env.META_APP_ID
-      if (!configId || !appId || !origin.startsWith('https://')) {
-        return {
-          eligible: false,
-          reason:
-            'WhatsApp Embedded Signup requires HTTPS APP_ORIGIN, META_APP_ID and an approved WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID.',
-        }
-      }
-      const state = randomBytes(24).toString('base64url')
-      const url =
-        'https://www.facebook.com/v23.0/dialog/oauth?' +
-        new URLSearchParams({
-          client_id: appId,
-          config_id: configId,
-          redirect_uri: redirectUri,
-          response_type: 'code',
-          override_default_response_type: 'true',
-          state,
-        })
-      return { eligible: true, configId, url }
-    },
-  },
+  ...whatsAppActions(),
   'channels/list': {
     role: 'viewer',
     read: true,
@@ -769,6 +741,7 @@ export const actions: Record<string, Action> = {
       const rows = await c.q(
         `select k.id,k.name,k.account,k.channel,k.status,k.updated_at,k.config,k.config->'unified' as unified,k.config->>'checkedAt' as checked_at,
     k.config->>'expiresAt' as expires_at,k.config->>'subscribedAt' as subscribed_at,k.config->'questions' as questions,
+    k.config->'configuredOnly' as configured_only,k.config->'registrationUncertain' as registration_uncertain,
     k.config->>'verifiedName' as verified_name,k.config->'grantedScopes' as granted_scopes,
     (select max(created_at) from channel_events where workspace_id=$1 and connection_id=k.id) as last_hook_at,
     (select count(*)::int from channel_events where workspace_id=$1 and connection_id=k.id and processed_at is null) as pending
@@ -792,6 +765,7 @@ export const actions: Record<string, Action> = {
       return {
         redirectUri,
         unified: instagram.unified(),
+        whatsappEmbeddedSignup: embeddedSignupEnabled(c),
         instagramRequirements: instagram.missingSettings(),
         instagramReady: !!instagram.settings() && origin.startsWith('https://'),
         sendsEnabled: instagram.approved(),

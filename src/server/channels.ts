@@ -1,3 +1,4 @@
+import { whatsAppFrame, applyWhatsAppRevocation } from './channels.whatsapp'
 import { renderTemplate, supportedTemplate } from '../shared/whatsapp'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -422,6 +423,14 @@ export function routes(app: FastifyInstance) {
       })
     return { ok: true }
   })
+  app.get('/api/v1/channels/whatsapp-launch', async (req, reply) => {
+    const { html, policy } = await authenticated(req, 'admin', async c => whatsAppFrame(c))
+    return reply.headers({
+      'Cache-Control':'private,no-store',
+      'Content-Security-Policy':policy,
+      'Referrer-Policy':'no-referrer',
+    }).type('text/html').send(html)
+  })
   app.get('/api/v1/channels/oauth', async (req, reply) => {
     await authenticated(req, 'admin', (c) => callback(c, req.query))
     return reply
@@ -497,6 +506,7 @@ export function routes(app: FastifyInstance) {
           continue
         }
         accepted = true
+        if (channel === 'whatsapp' && await applyWhatsAppRevocation(c, row, k.waba, body)) continue
         if (channel === 'sms') twilio = true
         await ingest(c, row.id, normalize(channel, row.account, k, body))
       }
