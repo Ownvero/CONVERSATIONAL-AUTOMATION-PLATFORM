@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { existsSync } from 'node:fs'
 import { fixture } from './support'
 import { instagramFixture, random } from './instagram-fixture'
@@ -36,7 +37,8 @@ test('Creator activates a post-specific rule, adds another and edits only its ow
         "insert into sessions(id,user_id,workspace_id,expires_at) values($1,$2,$3,now()+interval '5 minutes')",
         [hash(key), uid, wid]
       )
-      const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
+      const page = await context.newPage()
       const errors: string[] = []
       page.on('pageerror', (e) => errors.push(e.message))
       page.setDefaultTimeout(12000)
@@ -64,9 +66,20 @@ test('Creator activates a post-specific rule, adds another and edits only its ow
       })
       await page.goto(site.origin + '/#channels/instagram')
       const panel = page.getByRole('dialog')
+      await panel.getByLabel(/Keyword or phrase/).fill('PRICING')
+      await panel.getByRole('button', { name: 'Discard unsaved edits' }).click()
+      await expect(panel.getByLabel(/Keyword or phrase/)).toHaveValue('GUIDE')
       await panel.getByRole('button', { name: /Choose from recent/ }).click()
       await panel.getByLabel('Recent posts and reels').selectOption('987654321')
       await panel.getByLabel(/Link to include/).fill('https://example.com/guide')
+      const axe = await new AxeBuilder({ page })
+        .include('.ig-detail')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+        .analyze()
+      assert.deepEqual(
+        axe.violations.map((v) => v.id),
+        []
+      )
       const activate = panel.getByRole('button', { name: 'Turn on automation' })
       await activate.click()
       await expect(panel.getByText('Rules · 1 active of 1')).toBeVisible()
