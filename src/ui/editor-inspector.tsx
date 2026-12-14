@@ -1,3 +1,4 @@
+import { supportedTemplate } from '../shared/whatsapp'
 import { useId, useRef, useState } from 'react'
 import { ArrowDownRight, Copy, Plus, Trash2, X } from 'lucide-react'
 import { Button, ErrorBox, useData } from './kit'
@@ -254,19 +255,21 @@ function TriggerFields({ d, set }: Fields) {
   )
 }
 
-function TemplateFields({ d, set }: Fields) {
+function TemplateFields({ d, set, variables }: Fields & { variables: string[] }) {
   const { data, error } =
-    useData<{ name: string; language: string; body: string; status: string; usable: boolean }[]>(
+    useData<(Parameters<typeof supportedTemplate>[0] & { name: string; language: string; status: string })[]>(
       'channels/templates'
     )
-  const approved = data?.filter((t) => t.usable && t.status === 'APPROVED') || []
+  const approved = data?.filter((t) => supportedTemplate(t) && t.status === 'APPROVED') || []
   return (
     <>
       {error && <ErrorBox error={error} />}
       <Select
         label="Approved template"
         value={String(
-          approved.findIndex((t) => t.name === d.template?.name && t.language === d.template.language)
+          approved.findIndex(
+            (t) => t.name === d.template?.name && t.language === d.template.language && t.body === d.text
+          )
         )}
         options={{
           '-1': 'Choose a template',
@@ -274,13 +277,32 @@ function TemplateFields({ d, set }: Fields) {
         }}
         change={(id) => {
           const t = approved[Number(id)]
-          set({ template: { name: t?.name || '', language: t?.language || '' }, text: t?.body || '' })
+          set({
+            template: {
+              name: t?.name || '',
+              language: t?.language || '',
+              params: Array(t?.variables || 0).fill(''),
+            },
+            text: t?.body || '',
+          })
         }}
       />
       {data && !approved.length && (
-        <small className="muted">Sync approved static text templates in Channels first.</small>
+        <small className="muted">
+          Sync an approved WhatsApp text template in Channels first. Only body parameters are supported here.
+        </small>
       )}
       {d.text && <p className="ed-note">{d.text}</p>}
+      {d.template?.params?.map((value: string, i: number) => (
+        <Text
+          key={i}
+          label={`Value for {{${i + 1}}}`}
+          variables={variables}
+          value={value}
+          max={1024}
+          change={(next) => set({ template: { ...d.template, params: d.template.params.with(i, next) } })}
+        />
+      ))}
     </>
   )
 }
@@ -344,7 +366,7 @@ function MessageFields({
       )}
       {mode === 'template' ? (
         editable ? (
-          <TemplateFields d={d} set={set} />
+          <TemplateFields d={d} set={set} variables={variables} />
         ) : (
           <p>{d.text}</p>
         )

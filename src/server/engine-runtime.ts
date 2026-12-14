@@ -1,3 +1,4 @@
+import { renderTemplate } from '../shared/whatsapp'
 import { profile } from '../shared/crm'
 import {
   applyLocal,
@@ -452,11 +453,14 @@ async function message(c: Ctx, r: Run, n: Block) {
     throw new Fault('identity', 'This contact has no verified channel for the workflow')
   const d = n.data
   const render = (s: string) => interpolate(s, r.vars)
-  const text = render(d.text).trim()
+  const params: string[] = d.template?.params?.map(render) || []
+  if (params.some(value => !value.trim() || value.length > 1024 || /[\r\n\t]/.test(value)))
+    throw new Fault('format', 'Invalid or missing WhatsApp template parameter')
+  const text = d.template ? renderTemplate(d.text, params) : render(d.text).trim()
   const meta: Data = {
     buttons: d.buttons?.map(render),
     quickReplies: d.quickReplies?.map(render),
-    template: d.template,
+    template: d.template && { ...d.template, params },
     carousel: d.carousel?.map((o: Data) => ({
       title: render(o.title),
       subtitle: o.subtitle ? render(o.subtitle) : undefined,
