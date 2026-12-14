@@ -14,6 +14,7 @@ type Receipt = Target & {
   reviewed: boolean
 }
 type Result = {
+  reviewed: boolean
   status: string
   review?: { title: string; body: string; evidence: string[] }
   digest?: string
@@ -156,10 +157,10 @@ export function NewHandoff({ target, close, done }: { target: Target; close: () 
 export function HandoffLog({ rows, reload }: { rows: Receipt[]; reload: () => void }) {
   const [busy, wait] = useState(false)
   const [receipt, show] = useState<{ row: Receipt; result: Result } | null>(null)
-  async function check(row: Receipt) {
+  async function check(row: Receipt, envelopeId?: string) {
     wait(true)
     try {
-      const result = await api<Result>('integrations/check', { id: row.id })
+      const result = await api<Result>('integrations/check', { id: row.id, envelopeId })
       show({ row, result })
       reload()
     } catch (e: any) {
@@ -198,6 +199,24 @@ export function HandoffLog({ rows, reload }: { rows: Receipt[]; reload: () => vo
             {row.remote_state || row.status}
             {row.reviewed ? ' · reviewed' : ''}
           </Badge>
+          {row.kind === 'pactora' && row.status === 'uncertain' && (
+            <form
+              className="stack"
+              onSubmit={(e) => {
+                e.preventDefault()
+                const envelopeId = String(new FormData(e.currentTarget).get('envelopeId')).trim()
+                if (envelopeId) void check(row, envelopeId)
+              }}
+            >
+              <label className="field">
+                Envelope ID from PACTORA
+                <input name="envelopeId" required />
+              </label>
+              <Button size="sm" variant="outline" disabled={busy} type="submit">
+                Verify and link draft
+              </Button>
+            </form>
+          )}
           {row.remote_id && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => check(row)}>
               Check status
@@ -220,7 +239,7 @@ export function HandoffLog({ rows, reload }: { rows: Receipt[]; reload: () => vo
                 <h3>{receipt.result.review.title}</h3>
                 <p>{receipt.result.review.body}</p>
                 <p className="muted">{receipt.result.review.evidence.join(' · ')}</p>
-                {!receipt.row.reviewed && (
+                {!receipt.result.reviewed && (
                   <Button disabled={busy} onClick={review}>
                     Mark result reviewed
                   </Button>
