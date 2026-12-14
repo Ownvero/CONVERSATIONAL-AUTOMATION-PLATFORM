@@ -104,16 +104,9 @@ export function classify(status: number, data: any, retryAfter: string, token: s
     return new MetaError('uncertain', desc)
   if (e?.is_transient === true && [1, 2].includes(code)) return new MetaError('temporary', desc, 30000)
   // Permission, policy and "already replied" errors must never leak a public response.
-  if (
-    (code === 551 && status !== 403) ||
-    (e &&
-      status !== 403 &&
-      ![10, 200].includes(code) &&
-      /(?:recipient|user|person) (?:has blocked (?:you|this account)|cannot receive messages|is (?:currently )?unavailable to receive messages)|cannot send messages to this (?:user|recipient)/i.test(
-        msg
-      ))
-  )
-    return new MetaError('blocked', desc)
+  // User-facing prose can describe a window or policy failure as a generic
+  // inability to receive messages. Require the explicit recipient error.
+  if (code === 551 && status !== 403) return new MetaError('blocked', desc)
   if (status === 403 || [10, 200].includes(code))
     return new MetaError('reconnect', 'Check permissions and reconnect Instagram. ' + desc)
   return new MetaError(e || (status >= 400 && status < 500 && status !== 408) ? 'failed' : 'uncertain', desc)
@@ -239,7 +232,8 @@ export function missingGrant(n: any, comment: boolean) {
     return 'Instagram permissions changed. Reconnect this account.'
 }
 export function liveRegistered(n: any) {
-  return liveEntitled() && n.config?.subscribedFields?.includes('live_comments') === true
+  const fields = n.config?.subscribedFields
+  return liveEntitled() && Array.isArray(fields) && fields.includes('live_comments')
 }
 
 // Business Login tokens can outlive individual asset assignments. A profile
@@ -369,7 +363,9 @@ export function tokenOf(n: any): string {
   try {
     secret = JSON.parse(unseal(n.secret))
   } catch {
-    throw new MetaError('reconnect', 'Reconnect Instagram. Saved access could not be read.')
+    // A missing local encryption key is recoverable. It is not evidence that
+    // Meta revoked access and must never erase the sealed credential.
+    throw new MetaError('failed', 'Reconnect Instagram. Saved access could not be read.')
   }
   const env = settings()
   if (
@@ -379,7 +375,7 @@ export function tokenOf(n: any): string {
     secret.configId !== env.INSTAGRAM_META_CONFIG_ID ||
     !secret.token
   )
-    throw new MetaError('reconnect', 'Reconnect Instagram with the current Meta app configuration.')
+    throw new MetaError('failed', 'Reconnect Instagram with the current Meta app configuration.')
   return secret.token
 }
 // Manual renewal only. Generating a business token is a write without an

@@ -444,8 +444,9 @@ export function routes(app: FastifyInstance) {
           // Never persist the signature, app secret or raw request body.
           e.meta.signedInstagramWebhook = true
           if (e.type === 'comment') {
-            e.meta.commentSendingEnabled = approved()
-            e.meta.restrictedAtReceipt = !!testAudience()
+            const audience = testAudience()
+            e.meta.commentSendingEnabled = approved() && (!audience || e.name?.toLowerCase() === audience)
+            e.meta.restrictedAtReceipt = !!audience
           }
         }
         await ingest(c, n.id, events)

@@ -592,7 +592,11 @@ test('A paused or restricted pilot cannot leak queued replies when the audience 
   fixture(async (wid, uid) => {
     const { rule, comment, drain, sends } = await workspace(t, wid, uid)
     await rule('comment', 'Pilot')
+    process.env.INSTAGRAM_TEST_USERNAME = 'other'
+    await comment('700')
     process.env.INSTAGRAM_TEST_USERNAME = 'guest'
+    await drain()
+    assert.equal(sends.length, 0)
     await comment('701')
     assert(await tick(wid))
     await comment('702')
@@ -634,4 +638,25 @@ test('An unexpected provider recipient cannot confirm a private send or post a p
     assert.equal(sends.length, 1)
     assert.equal(calls.length, 1)
     assert.equal((await sql("select status from messages where direction='out'"))[0].status, 'uncertain')
+  }))
+
+test('A local configuration mismatch cannot erase a recoverable grant or consume a private reply reservation', async (t) =>
+  fixture(async (wid, uid) => {
+    const { rule, comment, sql, drain, run, calls } = await workspace(t, wid, uid)
+    const [original] = await sql('select secret from connections')
+    await rule('comment', 'Guide')
+    await comment('607')
+    assert(await tick(wid))
+    const prior = process.env.INSTAGRAM_META_CONFIG_ID
+    try {
+      process.env.INSTAGRAM_META_CONFIG_ID = '999'
+      assert.equal((await run('channels/check')).ok, false)
+      await drain()
+      assert.equal(calls.length, 0)
+      assert.equal((await sql('select * from private_replies')).length, 0)
+      assert.equal((await sql('select secret from connections'))[0].secret, original.secret)
+    } finally {
+      process.env.INSTAGRAM_META_CONFIG_ID = prior
+    }
+    assert.equal((await run('channels/check')).ok, true)
   }))

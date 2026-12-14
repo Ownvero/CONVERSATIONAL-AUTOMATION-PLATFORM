@@ -105,3 +105,14 @@ test('Unreadable saved credentials report a reconnect without exposing ciphertex
     /Reconnect Instagram. Saved access could not be read/
   )
 })
+
+test('Generic provider errors cannot trigger a public fallback or blind retry', () => {
+  const token = randomBytes(32).toString('hex')
+  assert.equal(
+    classify(400, { error: { code: 100, message: 'This user cannot receive messages' } }, '', token).outcome,
+    'failed'
+  )
+  assert.equal(classify(503, { error: { code: 2 } }, '', token).outcome, 'uncertain')
+  assert.equal(classify(504, { error: { code: 2, is_transient: true } }, '', token).outcome, 'uncertain')
+  assert.equal(classify(502, { error: { is_transient: true } }, '', token).outcome, 'uncertain')
+})
