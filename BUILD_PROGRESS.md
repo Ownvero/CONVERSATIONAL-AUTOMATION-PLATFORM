@@ -17,6 +17,12 @@
 - Runtime source checkpoint `8abe153`. Packaged Linux AMD64 application and non-root PostgreSQL 17 images. The Docker internal bridge did not publish a host port on its own. Added a separate frontend bridge, verified the 127.0.0.1 binding, reached the demo from Chromium and confirmed the worker and database health response. The API and worker remain on the private network.
 - The signed-out sample screen captures are in the handover directory. The isolated WebKit accessibility rerun passed. The documents linked above have current scope and acceptance boundaries.
 
+### Candidate handover
+
+- `8abe153` is the tested application and image source. `cfdb009` adds the loopback frontend bridge and checks its port. `fa55dff` includes test instructions and measurements. The [final report](FINAL-BUILD-REPORT.md), [release decision](RELEASE-STATUS.md) and [provider record](PROVIDER-ACCEPTANCE.md) supersede earlier completion estimates. Final rerun passed 140 unit tests, 130 PostgreSQL cases, six installer cases and strict TypeScript. The separately packaged offline installation started with exactly one non-demo workspace and zero contacts. No public release.
+- Reproduce from a fresh working directory with `git clone --single-branch --branch dev/ownvero-v1 https://github.com/kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM.git ownvero`, then `cd ownvero` and `git rev-parse HEAD`. Match the handover revision in BUILD.txt. For the no-login demo run `sh deploy/demo.sh build` then `sh deploy/demo.sh start`. For the offline archive start with the [internal guide](INTERNAL-TESTING-GUIDE.md). Keep the protected application separate.
+- Continue development on a branch off this checkpoint with an empty local test cluster. Reproduce the creator path with `node --import tsx --test --test-name-pattern='Creator journey' test/instagram-rules.integration.ts`. Check queued and uncertain effects before changing routing. Do not infer a new-follower webhook, TikTok Business grant, scope set or live activation from synthetic traffic. Complete V1-09 through V1-12 in [DEFECTS.md](DEFECTS.md) and store actual elapsed soak results before any release decision.
+
 ---
 
 # Ownvero V1 Completion Progress Register
