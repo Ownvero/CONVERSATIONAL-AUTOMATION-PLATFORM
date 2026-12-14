@@ -105,8 +105,6 @@ export async function tikTokVideos(k: Keys, cursor: number | undefined, request 
 
 import { checkTikTokMessagingEligibility } from '../shared/channel-registry'
 
-const businessApi = 'https://business-api.tiktok.com/open_api/v1.3'
-
 export function tikTokMessagingEligibility(config: Record<string, any> = {}) {
   return checkTikTokMessagingEligibility({
     appApproved: process.env.TIKTOK_MESSAGING_APPROVED === 'true',
@@ -116,31 +114,29 @@ export function tikTokMessagingEligibility(config: Record<string, any> = {}) {
   })
 }
 
-export function buildTikTokBusinessMessage(
-  account: string,
-  k: Keys,
-  conversationOrRecipient: string,
-  text: string,
-  referralCode?: string
-) {
-  if (!k.token) throw permanent('TikTok Business Messaging access token is missing.')
-  if (!text.trim() || text.length > 2000)
-    throw permanent('TikTok Business Messaging text must be 1 to 2,000 characters.')
-  if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(conversationOrRecipient))
-    throw permanent('Invalid TikTok Business Messaging recipient or conversation identifier.')
-  return jsonPost(
-    businessApi + '/business/message/send/',
-    {
-      business_id: openId.parse(account),
-      recipient_type: 'CONVERSATION',
-      recipient: conversationOrRecipient,
-      message_type: 'TEXT',
-      text: { body: text },
-      ...(referralCode ? { referral_context: { ref: referralCode.slice(0, 250) } } : {}),
-    },
-    { 'Access-Token': k.token }
+// Login Kit tokens grant profile and video access only. The business grant
+// must be provisioned separately and bound to this account in sealed keys.
+export function businessMessagingAllowed(row: any, keys: Keys): boolean {
+  return !!(
+    row?.channel === 'tiktok' &&
+    row.status === 'connected' &&
+    row.config?.generation &&
+    !row.config?.oauth &&
+    !row.config?.revoked &&
+    !row.config?.configuredOnly &&
+    keys.businessMessaging === true &&
+    keys.businessId &&
+    keys.businessId === row.account &&
+    keys.appSecret &&
+    keys.token &&
+    !keys.clientKey &&
+    !keys.refreshToken &&
+    Date.parse(row.config?.expiresAt) > Date.now() &&
+    tikTokMessagingEligibility(row.config).eligible
   )
 }
+
+export { buildTikTokBusinessMessage } from './channels.adapters'
 
 export async function revokeTikTok(k: Keys, request = callProvider) {
   if (k.token && k.clientKey && k.appSecret)
@@ -152,4 +148,3 @@ export async function revokeTikTok(k: Keys, request = callProvider) {
       })
     )
 }
-

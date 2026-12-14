@@ -6,6 +6,7 @@ import {
   tikTokName,
   tikTokVideos,
   revokeTikTok,
+  businessMessagingAllowed,
 } from './channels.tiktok'
 import { youtubeId, blueskyHandle, publicProfile, readPublicFeed } from './channels.public'
 import * as instagram from './instagram-meta'
@@ -124,6 +125,10 @@ export function credentials(connection: any): Keys {
   if (!connection?.secret) throw permanent('Credentials unavailable')
   return JSON.parse(unseal(connection.secret))
 }
+export function canMessageTikTok(row: any): boolean {
+  return row?.channel === 'tiktok' && !!row.secret && businessMessagingAllowed(row, credentials(row))
+}
+
 export async function getConnection(c: Ctx, b: any, lock = false, includeDisconnected = false) {
   const { connectionId } = who.parse(b)
   const [connection] = await c.q(
@@ -715,7 +720,7 @@ export const actions: Record<string, Action> = {
   'channels/registry': {
     role: 'viewer',
     read: true,
-    run: async () => ({
+    run: async (c) => ({
       version: REGISTRY_VERSION,
       providers: providerRegistry,
       entitlements: {
@@ -724,7 +729,8 @@ export const actions: Record<string, Action> = {
         whatsappEmbeddedSignup: Boolean(
           process.env.WHATSAPP_EMBEDDED_SIGNUP_CONFIG_ID && process.env.META_APP_ID
         ),
-        tiktokBusinessMessaging: process.env.TIKTOK_MESSAGING_APPROVED === 'true',
+        tiktokBusinessMessaging: !c.demo && process.env.TIKTOK_MESSAGING_APPROVED === 'true' &&
+          (await c.q("select channel,account,status,secret,config from connections where workspace_id=$1 and channel='tiktok' and status='connected'", [c.wid])).some(canMessageTikTok),
       },
     }),
   },

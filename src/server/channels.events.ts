@@ -225,20 +225,22 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
     ) {
       const m = b.content
       const sender = String(m.from_user_id || m.sender_open_id || '')
-      const conv = String(m.conversation_id || sender)
+      const conv = String(m.conversation_id || '')
       const msgId = String(m.message_id || '')
       const at = time(m.timestamp || b.create_time)
       const text = typeof m.text === 'string' ? m.text : typeof m.text?.body === 'string' ? m.text.body : ''
-      if (sender && sender !== account && msgId && at && text) {
+      if (sender && sender !== account && /^[A-Za-z0-9_.:-]{1,128}$/.test(conv) && msgId && at && text) {
         events.push({
           kind: 'in',
-          type: m.referral?.ref ? 'referral' : 'message',
+          type: m.referral?.ref || m.referral?.ad_id ? 'referral' : 'message',
           eventId: msgId,
           address: conv,
           name: typeof m.sender_name === 'string' ? m.sender_name : undefined,
           text,
           at,
           meta: {
+            replyWindow: true,
+            businessId: account,
             senderOpenId: sender,
             conversationId: conv,
             source: m.referral?.ref || m.referral?.ad_id,
@@ -365,6 +367,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
           events.push({
             kind: 'in',
             eventId: m.id,
+            ...(m.referral?.source_id ? { type: 'referral' } : {}),
             address: '+' + m.from,
             name: profile?.profile?.name,
             text,
@@ -372,6 +375,13 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
             at,
             meta: {
               source: m.referral?.source_id,
+              ...(m.referral?.source_id ? {
+                replyWindow: true,
+                referralSource: m.referral.source_type,
+                adId: m.referral.source_type === 'ad' ? m.referral.source_id : undefined,
+                adTitle: m.referral.headline,
+                clickId: m.referral.ctwa_clid,
+              } : {}),
               payload: choice?.id || choice?.payload,
               replyTo: m.context?.id,
             },
@@ -490,8 +500,8 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         continue
       }
       if (!m.message && !m.postback && !m.referral) continue
-      // Notification time cannot extend a delayed Instagram reply window.
-      const at = time(m.timestamp || (channel !== 'instagram' && entry.time))
+      // Notification time cannot extend a delayed reply window.
+      const at = time(m.timestamp)
       if (!at) continue
       const msg = m.message || {},
         attachment = list(msg.attachments)[0]
@@ -502,7 +512,7 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
         ? 'story'
         : attachment?.type === 'story_mention'
           ? 'mention'
-          : (channel === 'instagram' ? referral : m.referral || msg.referral?.source === 'ADS')
+          : referral
             ? 'referral'
             : 'message'
       const text = msg.text || m.postback?.title || payload || referral?.ref || referral?.ad_id || ''
@@ -523,6 +533,9 @@ export function normalize(channel: Provider, account: string, keys: Keys, b: any
           adId: referral?.ad_id,
           referralSource: referral?.source,
           referralRef: referral?.ref,
+          ...(channel === 'messenger' && type === 'referral'
+            ? { replyWindow: !!(msg.mid || m.postback?.mid), referralOnly: !m.message && !m.postback }
+            : {}),
           ...(channel === 'instagram' && type === 'referral'
             ? {
                 // Only a message, a postback, or a documented ig.me OPEN_THREAD

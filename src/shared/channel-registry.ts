@@ -602,7 +602,7 @@ export function checkTikTokMessagingEligibility(opts: {
       reason: 'TikTok Business Messaging scope has not been granted on this connection.',
     }
   const region = (opts.region || '').trim().toUpperCase()
-  if (!region)
+  if (!/^[A-Z]{2}$/.test(region) || region === 'ZZ' || !new Intl.DisplayNames('en', { type: 'region', fallback: 'none' }).of(region))
     return {
       eligible: false,
       reason: 'TikTok Business Messaging requires a verified eligible account region.',

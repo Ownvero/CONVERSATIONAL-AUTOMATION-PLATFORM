@@ -1,5 +1,6 @@
 import { type Ctx, fail, tenant, hash } from './core'
 import * as instagram from './instagram'
+import { canMessageTikTok } from './channels.connect'
 import { allowed } from '../shared/policy'
 import { inQuietHours, nextQuietHoursEnd } from '../shared/crm'
 import { freshMedia } from './inbox-files'
@@ -81,7 +82,7 @@ async function load(c: Ctx, id: string) {
 }
 function deny(row: any) {
   const { m, i, n } = row
-  if (n?.status !== 'connected') return 'Channel is offline.'
+  if (n?.status !== 'connected' || n.config?.configuredOnly || n.config?.revoked) return 'Channel is offline.'
   if (n.config?.expiresAt && !(Date.parse(n.config.expiresAt) > Date.now())) return 'Credentials expired.'
   if (m.user_id && (!row.role || row.role === 'viewer')) return 'Sender no longer has inbox access.'
   if (m.campaign_id && row.campaign !== 'running') return 'Campaign stopped.'
@@ -96,7 +97,7 @@ function deny(row: any) {
     human: row.human,
     manual: !!m.user_id,
     campaign: !!m.campaign_id || !!m.meta.marketing,
-    meta: m.meta,
+    meta: i.channel === 'tiktok' ? { ...m.meta, tiktokMessagingEligible: canMessageTikTok(n) } : m.meta,
   })
 }
 function isUnified(row: any) {
