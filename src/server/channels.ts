@@ -296,7 +296,16 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void | Da
   if (row.status === 'error') throw new Error('Channel requires reconnection')
   if (!c.demo && row.status === 'connected' && row.secret) {
     const e: NormalEvent = JSON.parse(unseal(row.payload))
-    if (row.channel === 'instagram' && row.config.unified && e.kind === 'in' && e.type === 'comment') {
+    if (
+      row.channel === 'instagram' &&
+      row.config.unified &&
+      e.kind === 'in' &&
+      e.meta?.accountGeneration &&
+      e.meta.accountGeneration !== row.config.generation
+    ) {
+      // A credential replacement invalidates work accepted under the previous grant.
+      await c.emit('instagram.stale_event', { connectionId: row.id })
+    } else if (row.channel === 'instagram' && row.config.unified && e.kind === 'in' && e.type === 'comment') {
       const decision = await prepareComment(c, row, e)
       if (decision instanceof Date) return decision
       if (decision) await processEvent(c, row, e)
@@ -386,20 +395,22 @@ export function routes(app: FastifyInstance) {
   })
   app.post(instagramHook, { bodyLimit: 2 * 1024 * 1024 }, async (req) => {
     const raw = (req as any).rawBody
-    const body = req.body as any
+    const rawBody = req.body as any
     const appSecret = settings()?.INSTAGRAM_META_APP_SECRET
     if (
       !appSecret ||
       !Buffer.isBuffer(raw) ||
-      !verifySignature('instagram', { appSecret }, raw, req.headers, instagramHook, body)
+      !verifySignature('instagram', { appSecret }, raw, req.headers, instagramHook, rawBody)
     )
       fail('Invalid webhook signature', 403)
+    const envelopes = Array.isArray(rawBody) ? rawBody : [rawBody]
     if (
-      body?.object !== 'instagram' ||
-      !Array.isArray(body.entry) ||
+      !envelopes.length ||
+      envelopes.some((item) => item?.object !== 'instagram' || !Array.isArray(item.entry)) ||
       !req.headers['content-type']?.startsWith('application/json')
     )
       fail('Invalid Instagram payload')
+    const body = { object: 'instagram', entry: envelopes.flatMap((item) => item.entry) }
     const accounts = [
       ...new Set(body.entry.map((e: any) => String(e?.id)).filter((v: string) => /^\d{1,40}$/.test(v))),
     ]
@@ -409,7 +420,7 @@ export function routes(app: FastifyInstance) {
     for (const route of rows)
       await tenant(route.workspace_id, async (c) => {
         const [n] = await c.q(
-          `select k.id,coalesce(k.config->>'verifiedName',k.name) as name from connections k join instagram_routes r on r.connection_id=k.id and r.workspace_id=k.workspace_id
+          `select k.id,k.config->>'generation' as generation,coalesce(k.config->>'verifiedName',k.name) as name from connections k join instagram_routes r on r.connection_id=k.id and r.workspace_id=k.workspace_id
         where k.id=$1 and k.account=$2 and r.account=k.account and k.channel='instagram' and k.config->>'unified'='true' and k.status='connected'`,
           [route.connection_id, route.account]
         )
@@ -417,6 +428,7 @@ export function routes(app: FastifyInstance) {
         const events = normalize('instagram', route.account, {}, body).filter(
           (e) => e.kind !== 'in' || !e.name || '@' + e.name.toLowerCase() !== n.name.toLowerCase()
         )
+        for (const e of events) if (e.kind === 'in') e.meta.accountGeneration = n.generation
         await ingest(c, n.id, events)
       })
     return { ok: true }

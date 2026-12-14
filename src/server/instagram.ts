@@ -140,6 +140,78 @@ export const actions: Record<string, Action> = {
       }
     },
   },
+  'instagram/reconcile': {
+    role: 'admin',
+    run: async (c, b) => {
+      const { connectionId, activityId, providerId } = key
+        .extend({
+          activityId: z.uuid(),
+          providerId: z
+            .string()
+            .trim()
+            .regex(/^[a-zA-Z0-9_-]{10,1000}={0,2}$/, 'Enter the Instagram message ID.'),
+        })
+        .parse(b)
+      const n = await account(c, connectionId, true)
+      const [attempt] = await c.q(
+        `select m.id,m.body,m.conversation_id,a.created_at,i.address from instagram_activity a
+         join messages m on m.workspace_id=a.workspace_id and m.id=a.message_id
+         join conversations v on v.workspace_id=m.workspace_id and v.id=m.conversation_id
+         join identities i on i.workspace_id=v.workspace_id and i.id=v.identity_id and i.connection_id=a.connection_id
+         where a.workspace_id=$1 and a.id=$2 and a.connection_id=$3 and a.kind in ('private','message')
+           and a.status='uncertain' and m.status='uncertain' and m.direction='out' and m.provider_id is null
+           and m.media='{}'::jsonb and m.body<>'' and m.meta->'buttons' is null and m.meta->'quickReplies' is null
+         for update of m,a`,
+        [c.wid, activityId, n.id]
+      )
+      if (!attempt) fail('Only unresolved outgoing text messages can use this check.', 409)
+      // An operator-provided reference cannot itself mark a send as accepted.
+      // Require an independently readable Graph message and one local candidate.
+      let evidence
+      try {
+        evidence = await graphCall(
+          tokenOf(n),
+          encodeURIComponent(providerId) + '?fields=id,created_time,from,to,message'
+        )
+      } catch {
+        fail('Meta could not verify the message. Leave the outcome unconfirmed.', 409)
+      }
+      const at = Date.parse(evidence.created_time)
+      const elapsed = at - attempt.created_at.getTime()
+      if (
+        evidence.id !== providerId ||
+        evidence.from?.id !== n.account ||
+        evidence.to?.data?.length !== 1 ||
+        evidence.to.data[0]?.id !== attempt.address ||
+        evidence.message !== attempt.body ||
+        !Number.isFinite(elapsed) ||
+        elapsed < -5000 ||
+        elapsed > 90000
+      )
+        fail('Meta evidence did not match this attempt.', 409)
+      const [conflict] = await c.q(
+        `select 1 from messages m join conversations v on v.workspace_id=m.workspace_id and v.id=m.conversation_id
+          join identities i on i.workspace_id=v.workspace_id and i.id=v.identity_id
+          where m.workspace_id=$1 and i.connection_id=$2 and m.direction='out' and m.id<>$3
+          and (m.provider_id=$4 or (m.conversation_id=$5 and m.body=$6 and exists(
+            select from instagram_activity a where a.workspace_id=m.workspace_id and a.message_id=m.id
+            and a.kind in ('message','private') and a.created_at between $7::timestamptz - interval '90 seconds' and $7::timestamptz + interval '5 seconds'
+          ))) limit 1`,
+        [c.wid, n.id, attempt.id, providerId, attempt.conversation_id, attempt.body, new Date(at)]
+      )
+      if (conflict) fail('This reference is already used or another attempt also matches.', 409)
+      await c.q(
+        `update messages set status='sent',provider_id=$2,meta=(meta-'reason')||'{"reconciled":true}'::jsonb where id=$1`,
+        [attempt.id, providerId]
+      )
+      await c.q(
+        `update instagram_activity set status='sent',provider_id=$2,detail='Verified against Meta message details.' where id=$1`,
+        [activityId, providerId]
+      )
+      await c.emit('message.reconciled', { id: attempt.id, status: 'sent', connectionId })
+      return { ok: true }
+    },
+  },
   'instagram/studio-comments': {
     role: 'admin',
     run: async (c, b) => {
@@ -425,6 +497,13 @@ export async function onError(c: Ctx, n: any, m: any, kind: string, error: unkno
         [channelKey(n), retryAt]
       )
     }
+    // Scheduled provider delays do not consume the worker's crash budget.
+    // Bound retries independently across worker restarts and rate limits.
+    if (row.count >= 4) {
+      const exhausted = new MetaError('failed', 'Retry limit reached. ' + e.message)
+      await record(c, n, m, kind, 'failed', exhausted.message)
+      return { retryAt: undefined, error: exhausted }
+    }
   }
   await record(c, n, m, kind, e.outcome, e.message, retryAt)
   return { retryAt, error: e }
@@ -487,7 +566,7 @@ export async function matchRule(
 ) {
   const rules = await c.q(
     `select * from instagram_rules where connection_id=$1 and trigger_type=$2 and enabled_at is not null
-     order by case when media_id<>'' then 0 else 1 end, priority asc, created_at asc for share`,
+     order by case when media_id<>'' then 0 else 1 end, priority asc, created_at asc, id asc for share`,
     [connectionId, triggerType]
   )
   const comment = triggerType === 'comment' || triggerType === 'live_comment'
@@ -542,6 +621,8 @@ export async function guard(c: Ctx, n: any, m: any) {
   if (!approved()) return 'Sending disabled by installation owner.'
   if (testUsername() && (!m.meta.instagramRevision || m.meta.testUsername !== testUsername()))
     return 'Only the approved test commenter can receive an automated reply.'
+  if (n.config.connectedAt && !(Date.parse(m.created_at) >= Date.parse(n.config.connectedAt)))
+    return 'Instagram was reconnected after this message was queued.'
   const permission = missingGrant(n, !!m.meta.commentId)
   if (permission) return permission
   if (m.meta.live && !liveEntitled()) return 'Live comments are disabled.'

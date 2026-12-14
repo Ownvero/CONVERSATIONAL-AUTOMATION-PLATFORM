@@ -32,7 +32,7 @@ export const channels: Record<
     inbound: 'DMs, post and reel comments, story replies, story mentions, postbacks',
     outbound: 'Text, private reply, media, buttons, quick replies, carousel',
     limits:
-      'Professional accounts only. One text reply per comment within 7 days. DMs require a reply within 24 hours. Live comments and new followers are unavailable.',
+      'Professional accounts only. One text reply per comment within 7 days. DMs require a reply within 24 hours. Live comments and new followers are disabled by default. Live replies require explicit access and an active broadcast.',
     docs: 'https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/',
   },
   messenger: {

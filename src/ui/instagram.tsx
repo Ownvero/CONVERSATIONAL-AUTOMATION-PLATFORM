@@ -556,6 +556,7 @@ export function InstagramRule({
 }) {
   const [draft, setDraft] = useState<Rule | null>()
   const [selected, select] = useState<string>()
+  const [draftVersion, resetDraft] = useState(0)
   const [changing, setChanging] = useState(false)
   const { data, error, loading, reload } = useData<Summary>('instagram/summary', { connectionId })
   if (!data)
@@ -651,6 +652,7 @@ export function InstagramRule({
           variant="ghost"
           onClick={() => {
             setDraft(undefined)
+            resetDraft((v) => v + 1)
             if (!rule) select(undefined)
           }}
         >
@@ -658,13 +660,20 @@ export function InstagramRule({
         </Button>
       )}
       <Form
-        key={rule?.revision || 'new'}
+        key={(rule?.revision || 'new') + '-' + draftVersion}
         summary={data}
         connectionId={connectionId}
         rule={rule}
         onEdit={() => setDraft(rule)}
-        stale={!!rule && rule.revision !== data.rules.find((r) => r.id === rule.id)?.revision}
-        discard={() => setDraft(undefined)}
+        stale={
+          rule
+            ? rule.revision !== data.rules.find((r) => r.id === rule.id)?.revision
+            : selected !== 'new' && !!data.rule
+        }
+        discard={() => {
+          setDraft(undefined)
+          resetDraft((v) => v + 1)
+        }}
         ready={ready}
         done={(id) => {
           select(id)
@@ -709,6 +718,59 @@ export function InstagramRule({
   )
 }
 
+function VerifyAttempt({
+  connectionId,
+  activityId,
+  done,
+}: {
+  connectionId: string
+  activityId: string
+  done: () => void
+}) {
+  const [providerId, setProviderId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  return (
+    <details className="ig-settings">
+      <summary>Verify an uncertain text message</summary>
+      <form
+        className="stack"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true)
+          setError('')
+          try {
+            await api('instagram/reconcile', { connectionId, activityId, providerId })
+            toast.success('Meta confirmed this message.')
+            done()
+          } catch (err: any) {
+            setError(err.message)
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        <small>
+          We check the sender, recipient, text and time with Meta. This sends no message and triggers no
+          public reply.
+        </small>
+        <label className="field">
+          Instagram message ID
+          <input
+            value={providerId}
+            onChange={(e) => setProviderId(e.target.value)}
+            required
+            maxLength={1002}
+          />
+        </label>
+        <Button type="submit" size="sm" disabled={busy} variant="outline">
+          Verify with Meta
+        </Button>
+        <ErrorBox error={error} />
+      </form>
+    </details>
+  )
+}
 // Paging through history must never reset the unsaved automation above it.
 function Activity({
   connectionId,
@@ -786,6 +848,16 @@ function Activity({
               </small>
             )}
           {a.detail && <div>{a.detail}</div>}
+          {a.status === 'uncertain' &&
+            a.delivery_status === 'uncertain' &&
+            ['private', 'message'].includes(a.kind) && (
+              <VerifyAttempt
+                connectionId={connectionId}
+                activityId={a.id}
+                done={offset ? page.reload : refresh}
+              />
+            )}
+
           {a.provider_id && <small className="muted">Meta ID {a.provider_id}</small>}
           {a.retry_at && (
             <small>

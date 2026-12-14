@@ -62,7 +62,7 @@ function redact(value: unknown, token: string) {
     if (v) s = s.replaceAll(v, '[redacted]').replaceAll(encodeURIComponent(v), '[redacted]')
   }
   return s
-    .replace(/(access_token=|Bearer\s+)\S+/gi, '[redacted]')
+    .replace(/((?:access_token|appsecret_proof|ticket)(?:=|%3D)|Bearer\s+)\S+/gi, '[redacted]')
     .replace(/\b(?:EAA|IGA)[A-Za-z0-9_-]{16,}/g, '[redacted]')
     .slice(0, 600)
 }
@@ -93,11 +93,11 @@ export function classify(status: number, data: any, retryAfter: string, token: s
     (code === 100 && [2534025, 2534029].includes(sub))
   )
     return new MetaError('failed', desc)
-  if (e && (e.is_transient === true || [1, 2].includes(code) || status >= 500))
-    return new MetaError('temporary', desc, 30000)
+  if (e && (e.is_transient === true || [1, 2].includes(code))) return new MetaError('temporary', desc, 30000)
+  if (status >= 500 || status === 408) return new MetaError('uncertain', desc)
   // Permission, policy and "already replied" errors must never leak a public response.
   if (
-    code === 551 ||
+    (code === 551 && status !== 403) ||
     (e &&
       status !== 403 &&
       ![10, 200].includes(code) &&
@@ -243,6 +243,8 @@ export async function connectUnified(c: Ctx, selection: any, secret: any) {
     fail('Start login again.')
   const now = new Date().toISOString()
   const grantedScopes = await permissions(secret.token)
+  const reason = missingGrant({ config: { grantedScopes } }, true)
+  if (reason) fail(reason)
   const [row] = await c.q(
     `insert into connections(channel,account,name,secret,status,config)
     values('instagram',$1,$2,$3,'connected',$4)
@@ -256,6 +258,7 @@ export async function connectUnified(c: Ctx, selection: any, secret: any) {
         unified: true,
         generation: id(),
         oauth: true,
+        connectedAt: now,
         grantedScopes,
         verifiedName: name,
         checkedAt: now,
