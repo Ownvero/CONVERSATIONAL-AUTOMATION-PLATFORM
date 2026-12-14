@@ -5,6 +5,7 @@ import { buildAPI } from '../src/server/api'
 import { hash, id, origin, password, pool, seal, tenant } from '../src/server/core'
 import { generateTotpSecret, totpCode } from '../src/server/totp'
 import { saveFile } from '../src/server/inbox-files'
+import { handleJob as campaignJob } from '../src/server/crm-campaigns'
 import { dispatchHandoff } from '../src/server/handoffs'
 
 const cookieName = origin.startsWith('https:') ? '__Host-ovsession' : 'ovsession'
@@ -127,6 +128,23 @@ test('review-approval revocation survives reappointment and invalidates schedule
       )
       assert.equal(queued.statusCode, 200)
       assert.equal((await post('campaigns/approve', campaign, adminSession)).statusCode, 200)
+      // A role transition locks the membership before updating approved work.
+      // The dispatcher must yield without emitting an effect or changing status.
+      await tenant(wid, async (c) => {
+        await c.q('select id from members where user_id=$1 for update', [admin])
+        await assert.rejects(
+          tenant(wid, (worker) =>
+            dispatchHandoff(worker, queued.json().id, async () => {
+              throw Error('No external requests in this fixture')
+            })
+          ),
+          { code: '55P03' }
+        )
+        await assert.rejects(
+          tenant(wid, (worker) => campaignJob(worker, 'crm.tick', { campaignId: campaign.id })),
+          { code: '55P03' }
+        )
+      })
       assert.equal((await post('team/change', { id: admin, role: 'editor' })).statusCode, 200)
       assert.equal((await post('team/change', { id: admin, role: 'admin' })).statusCode, 200)
       let calls = 0

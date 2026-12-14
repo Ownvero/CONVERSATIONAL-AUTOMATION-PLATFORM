@@ -273,7 +273,7 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
   if (!a) return
   if (a.approved_at) {
     const [reviewer] = await c.q(
-      "select id from members where user_id=$1 and role in ('owner','admin') for share",
+      "select id from members where user_id=$1 and role in ('owner','admin') for share nowait",
       [a.approved_by]
     )
     if (!reviewer) {
@@ -328,6 +328,10 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
  order by t.due_at,t.id limit $3 for update of t`,
     [...args, batch]
   )
+  // Keep deadline order for batch admission. Each conversation UPSERT
+  // then holds a lock until commit. Two overlapping campaigns must acquire
+  // those locks in the same identity order, independent of target UUIDs.
+  due.sort((a, b) => (a.identity_id < b.identity_id ? -1 : a.identity_id > b.identity_id ? 1 : 0))
   for (const t of due) {
     const step = steps[t.step]
     const url = a.channel === 'email' ? unsubscribe(c.wid, t.identity_id) : undefined
