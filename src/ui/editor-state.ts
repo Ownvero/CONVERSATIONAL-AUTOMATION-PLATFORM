@@ -1,4 +1,4 @@
-import { defaults, ports, type Block, type Graph, type Kind } from '../shared/graph'
+import { defaults, hasCommentTrigger, ports, type Block, type Graph, type Kind } from '../shared/graph'
 
 export interface Draft {
   name: string
@@ -41,7 +41,7 @@ export function connect(g: Graph, origin: Origin, target: string): Graph {
  * A join is restricted if any incoming path has not received a reply yet. */
 export function privateReply(g: Graph, target: string) {
   const trigger = entry(g)
-  if (trigger?.data.event !== 'comment') return false
+  if (!trigger || !hasCommentTrigger(trigger.data)) return false
   const queue = [trigger.id]
   const visited = new Set<string>()
   for (const id of queue) {

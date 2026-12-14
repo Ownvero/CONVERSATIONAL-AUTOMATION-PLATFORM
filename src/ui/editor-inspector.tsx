@@ -134,6 +134,148 @@ function TimeFields({ d, set }: { d: Data; set: Fields['set'] }) {
     </div>
   )
 }
+function BusinessHours({ d, set }: Fields) {
+  const hours = d.businessHours
+  const days: number[] = hours?.days || []
+  const patch = (changes: Data) => set({ businessHours: { ...hours, ...changes } })
+  return (
+    <>
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={!!hours}
+          onChange={(e) =>
+            set({
+              businessHours: e.target.checked
+                ? {
+                    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                    days: [1, 2, 3, 4, 5],
+                    start: '09:00',
+                    end: '17:00',
+                  }
+                : undefined,
+            })
+          }
+        />
+        Resume during business hours
+      </label>
+      {hours && (
+        <div className="ed-note stack">
+          <Text
+            label="Time zone"
+            value={hours.timezone}
+            hint="Europe/London"
+            change={(timezone) => patch({ timezone })}
+          />
+          <div className="ed-two">
+            <label className="field">
+              Open
+              <input
+                type="time"
+                value={hours.start || ''}
+                onChange={(e) => patch({ start: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              Close
+              <input type="time" value={hours.end || ''} onChange={(e) => patch({ end: e.target.value })} />
+            </label>
+          </div>
+          <div className="ed-tabs" role="group" aria-label="Opening days">
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, i) => (
+              <button
+                type="button"
+                key={day}
+                aria-pressed={days.includes(i)}
+                onClick={() => patch({ days: days.includes(i) ? days.filter((n) => n !== i) : [...days, i] })}
+              >
+                {day}
+              </button>
+            ))}
+          </div>
+          <small>
+            After the delay, wait until open. An earlier closing time crosses midnight. Equal times include
+            the whole day.
+          </small>
+        </div>
+      )}
+    </>
+  )
+}
+
+function AdditionalTriggers({ d, set }: Fields) {
+  const alternatives: Data[] = d.secondaryTriggers || []
+  if (!alternatives.length && ['form', 'contact', 'schedule', 'subflow'].includes(d.event)) return null
+  function patch(index: number, changes: Data) {
+    set({ secondaryTriggers: alternatives.with(index, { ...alternatives[index], ...changes }) })
+  }
+  const choices = ['message', 'keyword', 'comment', 'story', 'mention', 'referral', 'webhook']
+  return (
+    <>
+      {alternatives.map((rule, i) => (
+        <div className="ed-note stack" key={i}>
+          <div className="ed-between row">
+            <strong>Or trigger {i + 2}</strong>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={'Remove trigger ' + (i + 2)}
+              onClick={() => set({ secondaryTriggers: alternatives.toSpliced(i, 1) })}
+            >
+              <Trash2 size={14} />
+            </Button>
+          </div>
+          <Select
+            label="Alternative trigger"
+            value={rule.event}
+            options={Object.fromEntries(choices.map((event) => [event, events[event]]))}
+            change={(event) => set({ secondaryTriggers: alternatives.with(i, { event }) })}
+          />
+          <Text
+            label={rule.event === 'keyword' ? 'Keywords' : 'Keywords (optional)'}
+            value={rule.keyword}
+            change={(keyword) => patch(i, { keyword })}
+          />
+          <Select
+            label="Match"
+            value={rule.match || 'contains'}
+            options={{
+              contains: 'Contains',
+              starts: 'Starts with',
+              exact: 'Exact match',
+              intent: 'Intent phrases',
+            }}
+            change={(match) => patch(i, { match })}
+          />
+          {['comment', 'referral', 'webhook'].includes(rule.event) && (
+            <Text
+              label={rule.event === 'webhook' ? 'Webhook name' : 'Source ID (optional)'}
+              value={rule.source}
+              change={(source) => patch(i, { source })}
+            />
+          )}
+        </div>
+      ))}
+      {alternatives.length < 10 && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => set({ secondaryTriggers: [...alternatives, { event: 'keyword', keyword: '' }] })}
+        >
+          <Plus size={14} />
+          Add another trigger
+        </Button>
+      )}
+      {!!alternatives.length && (
+        <small className="muted">
+          Any matching trigger starts this workflow on the selected channel. All paths must respect comment
+          reply rules.
+        </small>
+      )}
+    </>
+  )
+}
+
 function TriggerFields({ d, set }: Fields) {
   const ig = ['comment', 'story', 'mention'].includes(d.event)
   const channel = channels[d.channel as Provider]
@@ -156,7 +298,16 @@ function TriggerFields({ d, set }: Fields) {
               : ['form', 'contact', 'subflow', 'schedule'].includes(event)
                 ? ''
                 : d.channel
-          set({ event, channel, keyword: undefined, source: undefined, at: undefined, tag: undefined })
+          set({
+            event,
+            channel,
+            keyword: undefined,
+            source: undefined,
+            at: undefined,
+            tag: undefined,
+            recurrence: undefined,
+            timezone: undefined,
+          })
         }}
       />
       {!['form', 'contact'].includes(d.event) && (
@@ -169,7 +320,7 @@ function TriggerFields({ d, set }: Fields) {
                 ? { instagram: 'Instagram', messenger: 'Facebook Page' }
                 : { instagram: 'Instagram' }
               : d.event === 'referral'
-                ? { messenger: 'Messenger' }
+                ? { messenger: 'Messenger', instagram: 'Instagram' }
                 : d.event === 'schedule'
                   ? {
                       '': 'Contact actions only',
@@ -213,7 +364,7 @@ function TriggerFields({ d, set }: Fields) {
               comment:
                 d.channel === 'messenger' ? 'Facebook post ID (optional)' : 'Post or reel ID (optional)',
               form: 'Form ID (optional)',
-              referral: 'Referral code (optional)',
+              referral: 'Referral code or ad ID (optional)',
               webhook: 'Webhook name',
             }[String(d.event)] || 'Source'
           }
@@ -230,7 +381,7 @@ function TriggerFields({ d, set }: Fields) {
       {d.event === 'schedule' && (
         <>
           <label className="field">
-            Run once at
+            First run
             <input
               type="datetime-local"
               value={at}
@@ -240,12 +391,25 @@ function TriggerFields({ d, set }: Fields) {
             />
           </label>
           <small className="muted">Time zone · {Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
+          <Select
+            label="Repeat"
+            value={d.recurrence || 'none'}
+            options={{ none: 'Once', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' }}
+            change={(recurrence) => set({ recurrence })}
+          />
+          {d.recurrence && d.recurrence !== 'none' && (
+            <small className="muted">
+              Repeats at the same UTC time. Local time can change with daylight saving. A missing day uses the
+              last day of the month.
+            </small>
+          )}
           <small className="muted">
             Select a future date. Scheduled messages require consent. WhatsApp requires an approved template.
           </small>
           <Text label="Audience tag" value={d.tag} change={(tag) => set({ tag })} />
         </>
       )}
+      <AdditionalTriggers d={d} set={set} />
       {d.event === 'subflow' && (
         <small className="muted">
           After publishing, choose this automation in a Run automation block to call it from another flow.
@@ -639,7 +803,13 @@ export function Inspector({
         )}
         {type === 'condition' && (
           <>
-            {d.op !== 'tag' && (
+            {d.op === 'business_hours' && (
+              <small className="muted">
+                Use 09:00-17:00@Europe/London for Monday to Friday, or enter a time zone alone for 9 am to 5
+                pm.
+              </small>
+            )}
+            {d.op !== 'tag' && d.op !== 'business_hours' && (
               <Text
                 label="Field or variable"
                 list={variables}
@@ -652,7 +822,15 @@ export function Inspector({
               label="Condition"
               value={d.op}
               options={operators}
-              change={(op) => patch({ op, field: op === 'tag' ? 'tags' : d.field })}
+              change={(op) =>
+                patch({
+                  op,
+                  field: op === 'tag' ? 'tags' : d.field,
+                  ...(op === 'business_hours'
+                    ? { value: '09:00-17:00@' + Intl.DateTimeFormat().resolvedOptions().timeZone }
+                    : {}),
+                })
+              }
             />
             {d.op !== 'exists' && (
               <Text
@@ -665,6 +843,7 @@ export function Inspector({
           </>
         )}
         {['wait', 'delay'].includes(type) && <TimeFields {...fields} />}
+        {type === 'delay' && <BusinessHours {...fields} />}
         {type === 'split' && (
           <>
             <label className="field">

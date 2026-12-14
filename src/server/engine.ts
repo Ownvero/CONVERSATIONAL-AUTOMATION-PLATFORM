@@ -1,3 +1,4 @@
+import { nextOccurrence } from '../shared/workflow-time'
 import { studioActions } from './studio'
 import { z } from 'zod'
 import { graphSchema, matches, validateGraph, type Block, type Graph, type Data } from '../shared/graph'
@@ -235,7 +236,7 @@ async function save(c: Ctx, input: unknown) {
 
 // Validate the exact versions a new caller will run. Each child version has
 // already pinned its own descendants. Re-publishing a child changes no caller.
-async function bind(c: Ctx, f: Pick<Flow,'id'|'draft'>) {
+async function bind(c: Ctx, f: Pick<Flow, 'id' | 'draft'>) {
   const channel = triggerData(f.draft).channel || ''
   const rootEvent = triggerData(f.draft).event
   let budget = 500
@@ -293,24 +294,17 @@ async function bind(c: Ctx, f: Pick<Flow,'id'|'draft'>) {
   return bindings
 }
 
-function nextScheduleDate(at: Date, recurrence?: string): Date | null {
-  if (!recurrence || recurrence === 'none') return null
-  const next = new Date(at.getTime())
-  if (recurrence === 'daily') next.setUTCDate(next.getUTCDate() + 1)
-  else if (recurrence === 'weekly') next.setUTCDate(next.getUTCDate() + 7)
-  else if (recurrence === 'monthly') next.setUTCMonth(next.getUTCMonth() + 1)
-  else return null
-  return next
-}
-
 async function schedule(c: Ctx, v: Version, cursor?: string, occurrence?: string) {
   const d = triggerData(v.graph)
   if (d.event !== 'schedule') return
-  const due = occurrence ? new Date(occurrence) : new Date(d.at)
+  const anchor = new Date(d.at)
+  const due = occurrence ? new Date(occurrence) : nextOccurrence(anchor, d.recurrence, new Date()) || anchor
   await c.job(
     'flow.schedule',
     { flowId: v.flow_id, version: v.version, cursor, occurrence: due.toISOString() },
-    'flow.schedule:' + id(),
+    d.recurrence && d.recurrence !== 'none'
+      ? ['flow.schedule', v.flow_id, v.version, due.toISOString(), cursor || 'start'].join(':')
+      : 'flow.schedule:' + id(),
     due
   )
 }
@@ -372,7 +366,7 @@ async function scheduled(
   if (people.length === 100) await schedule(c, v, people.at(-1).id, runAt.toISOString())
   else {
     await c.emit('flow.schedule.finished', { eventId })
-    const next = nextScheduleDate(runAt, d.recurrence)
+    const next = nextOccurrence(new Date(d.at), d.recurrence, new Date(Math.max(Date.now(), runAt.getTime())))
     if (next) await schedule(c, v, undefined, next.toISOString())
   }
 }

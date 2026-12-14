@@ -1,3 +1,5 @@
+import { inBusinessHours, nextBusinessOpening } from './workflow-time'
+export { inBusinessHours, nextBusinessOpening } from './workflow-time'
 import { extractTemplateVariables, renderTemplate } from './whatsapp'
 import { z } from 'zod'
 
@@ -264,6 +266,17 @@ const businessHoursSchema = z.strictObject({
   end: hhmm,
 })
 
+function conditionHours(raw: string) {
+  const value = raw.trim()
+  const match = value.match(/^(\d{2}:\d{2})-(\d{2}:\d{2})@(.+)$/)
+  return {
+    days: [1, 2, 3, 4, 5],
+    start: match?.[1] || '09:00',
+    end: match?.[2] || '17:00',
+    timezone: match?.[3]?.trim() || value || 'UTC',
+  }
+}
+
 const secondaryTriggerSchema = z.strictObject({
   event: z.enum(['message', 'keyword', 'comment', 'story', 'mention', 'referral', 'webhook']),
   match: z.enum(['contains', 'starts', 'exact', 'intent']).optional(),
@@ -434,6 +447,9 @@ export function messageError(d: Data, channel = '', privateReply = false): strin
     if (!button.trim() || button.length > 20) return 'Reply labels must be between 1 and 20 characters'
   }
 }
+export function hasCommentTrigger(data?: Data) {
+  return data?.event === 'comment' || !!data?.secondaryTriggers?.some((alt: Data) => alt.event === 'comment')
+}
 export function validateGraph(g: Graph): Issue[] {
   const result = graphSchema.safeParse(g)
   if (!result.success)
@@ -461,12 +477,26 @@ export function validateGraph(g: Graph): Issue[] {
     valid.add(n.id)
     const d = n.data
     if (n.type === 'trigger') {
-      if (
-        (d.event === 'keyword' || d.keyword?.trim()) &&
-        !d.keyword?.split(',').some((s: string) => s.trim())
-      )
-        add(n.id, 'Add at least one keyword')
-      if (d.event === 'webhook' && !d.source?.trim()) add(n.id, 'Give the webhook a name')
+      if (d.secondaryTriggers?.length && ['form', 'contact', 'schedule', 'subflow'].includes(d.event))
+        add(n.id, 'This trigger cannot use additional entry points')
+      for (const rule of [d, ...(d.secondaryTriggers || [])]) {
+        if (
+          (rule.event === 'keyword' || rule.keyword?.trim()) &&
+          !rule.keyword?.split(',').some((s: string) => s.trim())
+        )
+          add(n.id, 'Add at least one keyword')
+        if (rule.event === 'webhook' && !rule.source?.trim()) add(n.id, 'Give the webhook a name')
+        if (d.channel && ['story', 'mention'].includes(rule.event) && d.channel !== 'instagram')
+          add(n.id, 'Story and mention triggers require Instagram')
+        if (d.channel && rule.event === 'comment' && !['instagram', 'messenger'].includes(d.channel))
+          add(n.id, 'Comment triggers require Instagram or a Facebook Page')
+        if (
+          d.channel &&
+          rule.event === 'referral' &&
+          !['instagram', 'messenger', 'tiktok'].includes(d.channel)
+        )
+          add(n.id, 'Referral triggers require a compatible social account')
+      }
       if (['form', 'contact'].includes(d.event) && d.channel)
         add(n.id, 'Use any channel for contact or form triggers')
       if (d.event === 'schedule') {
@@ -474,10 +504,6 @@ export function validateGraph(g: Graph): Issue[] {
         if (!d.at || !z.iso.datetime({ offset: true }).safeParse(d.at).success)
           add(n.id, 'Choose a date and time with a time zone')
       }
-      if (d.channel && ['story', 'mention'].includes(d.event) && d.channel !== 'instagram')
-        add(n.id, 'Story and mention triggers require Instagram')
-      if (d.channel && d.event === 'comment' && !['instagram', 'messenger'].includes(d.channel))
-        add(n.id, 'Comment triggers require Instagram or a Facebook Page')
     }
     if (
       ['form', 'contact'].includes(start?.data.event) &&
@@ -495,9 +521,9 @@ export function validateGraph(g: Graph): Issue[] {
       )
         add(n.id, 'Scheduled messages need email, SMS, Telegram or an approved WhatsApp template')
       if (d.template) {
-        const {valid, count} = extractTemplateVariables(d.text)
+        const { valid, count } = extractTemplateVariables(d.text)
         const params: string[] = d.template.params || []
-        if (!valid || count !== params.length || params.some(p => !p.trim()))
+        if (!valid || count !== params.length || params.some((p) => !p.trim()))
           add(n.id, 'Fill in every approved WhatsApp template parameter')
       }
       const err = messageError(d, channel)
@@ -510,6 +536,13 @@ export function validateGraph(g: Graph): Issue[] {
       !Number.isFinite(Number(d.value))
     )
       add(n.id, 'Enter a number or a variable for this comparison')
+    if (
+      n.type === 'condition' &&
+      d.op === 'business_hours' &&
+      !d.value.includes('{{') &&
+      !businessHoursSchema.safeParse(conditionHours(d.value)).success
+    )
+      add(n.id, 'Use business hours like 09:00-17:00@Europe/London')
     if (n.type === 'update' && !d.value.includes('{{')) {
       if (d.field === 'email' && d.value && (!z.email().safeParse(d.value).success || d.value.length > 254))
         add(n.id, 'Use a valid email address or a variable')
@@ -563,7 +596,7 @@ export function validateGraph(g: Graph): Issue[] {
   if (start) walk(start.id)
   for (const n of g.nodes) if (!seen.has(n.id)) add(n.id, 'Unreachable from the trigger')
   for (const n of g.nodes) walk(n.id)
-  if (start?.data.event === 'comment') {
+  if (start && hasCommentTrigger(start.data)) {
     const states = new Set<string>()
     function inspect(id: string, sent: boolean) {
       const key = id + '/' + sent
@@ -616,47 +649,17 @@ export function bucket(seed: string) {
   for (let i = 0; i < seed.length; i++) value = Math.imul(value ^ seed.charCodeAt(i), 16777619)
   return (value >>> 0) % 100
 }
-export function inBusinessHours(
-  cfg: { timezone: string; days: number[]; start: string; end: string },
-  now = new Date()
-): boolean {
-  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: cfg.timezone,
-    weekday: 'short',
-    hourCycle: 'h23',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).formatToParts(now)
-  const part = (k: string) => parts.find((p) => p.type === k)?.value || ''
-  const day = days.indexOf(part('weekday'))
-  const time = part('hour') + ':' + part('minute')
-  if (cfg.start === cfg.end) return cfg.days.includes(day)
-  if (cfg.start < cfg.end) return cfg.days.includes(day) && time >= cfg.start && time < cfg.end
-  return time >= cfg.start ? cfg.days.includes(day) : time < cfg.end && cfg.days.includes((day + 6) % 7)
-}
-
-export function nextBusinessOpening(
-  cfg: { timezone: string; days: number[]; start: string; end: string },
-  from = new Date()
-): Date {
-  if (inBusinessHours(cfg, from)) return from
-  // Advance in 15-minute increments up to 8 days to deterministically find next opening across DST.
-  const base = Math.ceil(from.getTime() / 900000) * 900000
-  for (let i = 0; i < 8 * 24 * 4; i++) {
-    const candidate = new Date(base + i * 900000)
-    if (inBusinessHours(cfg, candidate)) return candidate
-  }
-  return from
-}
-
 /**
  * Inspect a graph for non-blocking warnings such as unresolved {{variable}} references.
  */
 export function graphWarnings(g: Graph): Issue[] {
   const defined = new Set<string>(reserved)
   for (const n of g.nodes) {
-    if (['wait', 'set', 'http', 'ai'].includes(n.type) && typeof n.data?.variable === 'string' && n.data.variable)
+    if (
+      ['wait', 'set', 'http', 'ai'].includes(n.type) &&
+      typeof n.data?.variable === 'string' &&
+      n.data.variable
+    )
       defined.add(n.data.variable)
   }
   const warnings: Issue[] = []
@@ -726,15 +729,8 @@ export function choose(n: Block, v: Data, seed: string, now = new Date()) {
     case 'business_hours': {
       // Accepts "HH:MM-HH:MM@Timezone" or bare IANA timezone (default Mon-Fri 09:00-17:00)
       const raw = interpolate(d.value || '09:00-17:00@UTC', v).trim()
-      const m = raw.match(/^(\d{2}:\d{2})-(\d{2}:\d{2})@(.+)$/)
-      const start = m ? m[1] : '09:00'
-      const end = m ? m[2] : '17:00'
-      const timezone = m ? m[3].trim() : raw || 'UTC'
-      try {
-        yes = inBusinessHours({ timezone, days: [1, 2, 3, 4, 5], start, end }, now)
-      } catch {
-        yes = false
-      }
+      const checked = businessHoursSchema.safeParse(conditionHours(raw))
+      yes = checked.success && inBusinessHours(checked.data, now)
       break
     }
   }
@@ -854,6 +850,7 @@ export function simulate(
     },
     structuredClone(input.contact || {})
   )
+  let clock = input.now || new Date()
   let waiting = false,
     reply = 0,
     approvalIdx = 0
@@ -871,7 +868,7 @@ export function simulate(
     let block = graph.nodes.find((n) => n.type === 'trigger')
     while (block && !waiting && steps.length < 500) {
       const d = block.data
-      let port = choose(block, vars, input.seed || 'preview', input.now)
+      let port = choose(block, vars, input.seed || 'preview', clock)
       let detail = applyLocal(block, vars)
       switch (block.type) {
         case 'trigger':
@@ -880,7 +877,10 @@ export function simulate(
         case 'message':
           detail =
             (d.template
-              ? renderTemplate(d.text, (d.template.params || []).map((s:string) => interpolate(s, vars)))
+              ? renderTemplate(
+                  d.text,
+                  (d.template.params || []).map((s: string) => interpolate(s, vars))
+                )
               : interpolate(d.text, vars)) ||
             d.media?.url ||
             d.carousel?.map((x: Data) => x.title).join(', ') ||
@@ -902,6 +902,7 @@ export function simulate(
             port = 'waiting'
             detail = 'Waiting for a reply'
           } else if (value === '') {
+            clock = new Date(clock.getTime() + d.seconds * 1000)
             port = 'timeout'
             detail = 'Reply timed out'
           } else {
@@ -923,6 +924,8 @@ export function simulate(
           break
         }
         case 'delay':
+          clock = new Date(clock.getTime() + d.seconds * 1000)
+          if (d.businessHours) clock = nextBusinessOpening(d.businessHours, clock)
           detail = d.businessHours
             ? `Advance ${d.seconds}s + business hours (${d.businessHours.timezone})`
             : 'Advance ' + d.seconds + 's'

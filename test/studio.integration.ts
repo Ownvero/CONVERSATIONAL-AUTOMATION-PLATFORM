@@ -34,6 +34,15 @@ test('bounded draft history tracks replaced content, survives restore and respec
     assert.equal(past.draft.nodes[1].data.text, 'Message 22')
     await assert.rejects(call('draft', { id, revision: 2 }), /unavailable/)
     await fixture(async (other) => {
+      await assert.rejects(
+        tenant(other, (c) =>
+          c.q(
+            "insert into flow_drafts(workspace_id,flow_id,revision,name,draft,saved_at) values($1,$2,456,'forged',$3,now())",
+            [wid, id, past.draft]
+          )
+        ),
+        /row-level security/
+      )
       await tenant(other, async (c) => {
         assert.deepEqual(await actions['flows/drafts'].run(c, { id }), [])
         await assert.rejects(actions['flows/draft'].run(c, { id, revision }), /unavailable/)
@@ -73,5 +82,34 @@ test('review checks account state, approved templates and nested dependencies wi
       assert.match((await check(guide)).issues[0], /Connect Instagram/)
       assert.deepEqual(await c.q('select id from flows'), [])
       assert.deepEqual(await c.q('select id from messages'), [])
+    })
+  ))
+
+test('recurring automations resume once per occurrence and skip missed periods on activation', () =>
+  fixture(async (wid) =>
+    tenant(wid, async (c) => {
+      const graph = structuredClone(templates.find((t) => t.id === 'schedule-renewal-nudge')!.graph)
+      graph.nodes[0].data.recurrence = 'daily'
+      graph.nodes[0].data.at = new Date(Date.now() + 86400000).toISOString()
+      const { id, revision } = await actions['flows/save'].run(c, { name: 'Renewal reminder', draft: graph })
+      await actions['flows/publish'].run(c, { id, revision })
+      await actions['flows/status'].run(c, { id, status: 'paused' })
+      await actions['flows/status'].run(c, { id, status: 'live' })
+      const jobs = await c.q("select * from jobs where kind='flow.schedule'")
+      assert.equal(jobs.length, 1)
+      assert.equal(jobs[0].due_at.toISOString(), graph.nodes[0].data.at)
+      const overdue = structuredClone(graph)
+      overdue.nodes[0].data.at = new Date(Date.now() - 3 * 86400000 - 3600000).toISOString()
+      const [old] = await c.q(
+        "insert into flows(name,draft,status,version) values('Overdue',$1,'paused',1) returning id",
+        [overdue]
+      )
+      await c.q('insert into flow_versions(flow_id,graph,version) values($1,$2,1)', [old.id, overdue])
+      await actions['flows/status'].run(c, { id: old.id, status: 'live' })
+      const [next] = await c.q(
+        "select due_at from jobs where kind='flow.schedule' and payload->>'flowId'=$1",
+        [old.id]
+      )
+      assert.equal(next.due_at.getTime(), Date.parse(overdue.nodes[0].data.at) + 4 * 86400000)
     })
   ))
