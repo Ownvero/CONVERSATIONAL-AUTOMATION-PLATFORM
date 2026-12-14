@@ -25,7 +25,15 @@ export const guidedInputSchema = z.object({
     .string()
     .trim()
     .max(500)
-    .refine((v) => !v || /^https:\/\/[^\s{}]+$/i.test(v), 'Use a full HTTPS link such as https://example.com')
+    .refine((v) => {
+      if (!v) return true
+      try {
+        const url = new URL(v)
+        return /^https:\/\//i.test(v) && !url.username && !url.password && !/[\s{}]/.test(v)
+      } catch {
+        return false
+      }
+    }, 'Use a full HTTPS link without credentials, spaces or variables')
     .default(''),
   askFollowUp: z.boolean().default(false),
   followUpField: z
@@ -80,14 +88,13 @@ export function compileGuidedAutomation(raw: GuidedInput): {
     channel,
     keyword: input.keywords,
     match: input.matchMode,
-    ...(input.mediaId ? { source: input.mediaId } : {}),
+    ...(triggerEvent === 'comment' && input.mediaId ? { source: input.mediaId } : {}),
   }
   addNode('start', 'trigger', triggerData)
 
+  const capture = input.askFollowUp || input.goal === 'lead_capture_dm'
   const openingText =
-    input.linkUrl && !input.askFollowUp
-      ? `${input.openingMessage}\n${input.linkUrl}`
-      : input.openingMessage
+    input.linkUrl && !capture ? `${input.openingMessage}\n${input.linkUrl}` : input.openingMessage
 
   addNode('opening', 'message', {
     label: triggerEvent === 'comment' ? 'Private reply' : 'Opening reply',
@@ -98,7 +105,7 @@ export function compileGuidedAutomation(raw: GuidedInput): {
   let tail = 'opening'
   let tailPort = 'next'
 
-  if (input.askFollowUp || input.goal === 'lead_capture_dm') {
+  if (capture) {
     addNode('wait_reply', 'wait', {
       label: 'Wait for reply',
       variable: input.followUpField || 'interest',
@@ -132,24 +139,21 @@ export function compileGuidedAutomation(raw: GuidedInput): {
   }
 
   if (input.tag) {
-    addNode('add_tag', 'tag', { label: 'Tag contact', tag: input.tag, remove: false }, input.askFollowUp ? -0.5 : 0)
+    addNode('add_tag', 'tag', { label: 'Tag contact', tag: input.tag, remove: false }, capture ? -0.5 : 0)
     link(tail, 'add_tag', tailPort)
     tail = 'add_tag'
     tailPort = 'next'
   }
 
   if (input.scoreDelta > 0) {
-    addNode('add_score', 'score', { label: 'Add lead score', amount: input.scoreDelta }, input.askFollowUp ? -0.5 : 0)
+    addNode('add_score', 'score', { label: 'Add lead score', amount: input.scoreDelta }, capture ? -0.5 : 0)
     link(tail, 'add_score', tailPort)
     tail = 'add_score'
     tailPort = 'next'
   }
 
-  if ((input.askFollowUp || input.goal === 'lead_capture_dm') && (input.followUpMessage || input.linkUrl)) {
-    const followText = [
-      input.followUpMessage || 'Thanks for replying! Here is your link:',
-      input.linkUrl,
-    ]
+  if (capture && (input.followUpMessage || input.linkUrl)) {
+    const followText = [input.followUpMessage || 'Thanks for replying! Here is your link:', input.linkUrl]
       .filter(Boolean)
       .join('\n')
     addNode('deliver', 'message', { label: 'Send follow-up', text: followText }, -0.5)
@@ -167,7 +171,7 @@ export function compileGuidedAutomation(raw: GuidedInput): {
         team: input.handoffTeam || 'Support',
         human: true,
       },
-      input.askFollowUp ? -0.5 : 0
+      capture ? -0.5 : 0
     )
     link(tail, 'handoff', tailPort)
   }

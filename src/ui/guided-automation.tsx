@@ -5,10 +5,20 @@ import { toast } from 'sonner'
 import { api, Badge, Button, ErrorBox, Modal, useApp } from './kit'
 import { compileGuidedAutomation, type GuidedGoal } from '../shared/guided'
 import { matches } from '../shared/graph'
+import { Review, DraftSummary } from './editor-review'
+import { z } from 'zod'
+import type { ParsedGuidedInput } from '../shared/guided'
 import { channelNames, errorMessage } from './editor-parts'
 import type { Flow } from './editor-state'
 
-const goalOptions: { id: GuidedGoal; title: string; subtitle: string; defaultChannel: string; defaultKeyword: string; defaultOpening: string }[] = [
+const goalOptions: {
+  id: GuidedGoal
+  title: string
+  subtitle: string
+  defaultChannel: ParsedGuidedInput['channel']
+  defaultKeyword: string
+  defaultOpening: string
+}[] = [
   {
     id: 'instagram_comment_dm',
     title: 'Instagram Comment to DM',
@@ -39,7 +49,7 @@ const goalOptions: { id: GuidedGoal; title: string; subtitle: string; defaultCha
     subtitle: 'Answer common DM questions on Instagram, WhatsApp, Messenger, Telegram, LINE or Web chat.',
     defaultChannel: 'whatsapp',
     defaultKeyword: 'pricing, cost, rates',
-    defaultOpening: 'Here is our current pricing overview and how to get started:',
+    defaultOpening: 'Which product or service would you like a price for?',
   },
   {
     id: 'lead_capture_dm',
@@ -55,7 +65,8 @@ const goalOptions: { id: GuidedGoal; title: string; subtitle: string; defaultCha
     subtitle: 'Collect the customer issue and hand the conversation cleanly to a teammate.',
     defaultChannel: 'webchat',
     defaultKeyword: 'help, support, agent',
-    defaultOpening: 'We are here to help. Please share your order number or question and our team will jump in.',
+    defaultOpening:
+      'We are here to help. Please share your order number or question and our team will jump in.',
   },
 ]
 
@@ -64,16 +75,18 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [goal, setGoal] = useState<GuidedGoal>('instagram_comment_dm')
   const [name, setName] = useState('Instagram Comment to DM')
-  const [channel, setChannel] = useState('instagram')
+  const [channel, setChannel] = useState<ParsedGuidedInput['channel']>('instagram')
   const [mediaId, setMediaId] = useState('')
   const [keywords, setKeywords] = useState('GUIDE')
   const [matchMode, setMatchMode] = useState<'contains' | 'exact' | 'starts' | 'intent'>('contains')
   const [sampleText, setSampleText] = useState('Please send me the GUIDE!')
-  const [openingMessage, setOpeningMessage] = useState('Thanks for commenting! Here is the link you asked for:')
-  const [linkUrl, setLinkUrl] = useState('https://example.com/guide')
+  const [openingMessage, setOpeningMessage] = useState(goalOptions[0].defaultOpening)
+  const [linkUrl, setLinkUrl] = useState('')
   const [askFollowUp, setAskFollowUp] = useState(true)
   const [followUpField, setFollowUpField] = useState('content_goal')
-  const [followUpMessage, setFollowUpMessage] = useState('Saved! Here is your guide link:')
+  const [followUpMessage, setFollowUpMessage] = useState(
+    'Thanks for sharing. Here’s a tip for your next post. Focus on one reader and one action you want them to take.'
+  )
   const [tag, setTag] = useState('Guide Lead')
   const [scoreDelta, setScoreDelta] = useState(10)
   const [handoffTeam, setHandoffTeam] = useState('')
@@ -81,7 +94,16 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
   const [error, setError] = useState('')
 
   function pickGoal(g: (typeof goalOptions)[number]) {
+    if (g.id === goal) return
     setGoal(g.id)
+    setMediaId('')
+    setLinkUrl('')
+    setMatchMode('contains')
+    setSampleText(g.defaultKeyword.split(',')[0])
+    setFollowUpField(g.id === 'instagram_comment_dm' ? 'content_goal' : 'interest')
+    setFollowUpMessage('Thanks for sharing your answer.')
+    setTag(g.id === 'instagram_comment_dm' ? 'Guide Lead' : g.id === 'lead_capture_dm' ? 'Demo request' : '')
+    setScoreDelta(['lead_capture_dm', 'instagram_comment_dm'].includes(g.id) ? 10 : 0)
     setName(g.title)
     setChannel(g.defaultChannel)
     setKeywords(g.defaultKeyword)
@@ -103,26 +125,30 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
     )
   }, [goal, channel, keywords, matchMode, mediaId, sampleText])
 
-  const compiled = useMemo(() => {
+  const { compiled, issue } = useMemo(() => {
     try {
-      return compileGuidedAutomation({
-        name: name || 'Guided automation',
+      const compiled = compileGuidedAutomation({
+        name,
         goal,
-        channel: channel as any,
-        keywords: keywords || 'GUIDE',
+        channel,
+        keywords,
         matchMode,
         mediaId,
-        openingMessage: openingMessage || 'Thanks for reaching out!',
+        openingMessage,
         linkUrl,
         askFollowUp,
-        followUpField: followUpField || 'interest',
+        followUpField: askFollowUp ? followUpField : undefined,
         followUpMessage,
         tag,
         scoreDelta,
         handoffTeam,
       })
-    } catch {
-      return null
+      return { compiled, issue: compiled.issues[0]?.message }
+    } catch (e) {
+      return {
+        compiled: undefined,
+        issue: e instanceof z.ZodError ? e.issues.map((i) => i.message).join(' · ') : errorMessage(e),
+      }
     }
   }, [
     name,
@@ -145,28 +171,17 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
     setError('')
     setBusy(true)
     try {
-      const built = compileGuidedAutomation({
-        name,
-        goal,
-        channel: channel as any,
-        keywords,
-        matchMode,
-        mediaId,
-        openingMessage,
-        linkUrl,
-        askFollowUp,
-        followUpField,
-        followUpMessage,
-        tag,
-        scoreDelta,
-        handoffTeam,
-      })
-      if (built.issues.length) throw new Error(built.issues[0].message)
-      const flow = await api<Flow>('flows/save', { name: built.name, draft: built.graph })
+      if (!compiled || issue) return
+      const flow = await api<Flow>('flows/save', { name: compiled.name, draft: compiled.graph })
       if (action === 'publish') {
-        await api('flows/publish', { id: flow.id, revision: flow.revision })
-        toast.success('Automation published and live!')
-        close()
+        try {
+          await api('flows/publish', { id: flow.id, revision: flow.revision })
+          toast.success('Automation published')
+          close()
+        } catch (e) {
+          toast.error('Draft saved. Check publication status in Studio. ' + errorMessage(e))
+          go('automations', flow.id)
+        }
       } else if (action === 'studio') {
         toast.success('Draft created — opening Visual Studio')
         go('automations', flow.id)
@@ -194,7 +209,7 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
       }}
     >
       <div className="stack">
-        <div className="row" role="tablist" aria-label="Setup steps" style={{ gap: 8 }}>
+        <div className="row" role="group" aria-label="Setup steps" style={{ gap: 8 }}>
           {[
             [1, '1. Goal & Trigger'],
             [2, '2. Message & Follow-up'],
@@ -202,6 +217,8 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
           ].map(([num, label]) => (
             <Button
               key={num}
+              aria-current={step === num ? 'step' : undefined}
+              disabled={busy}
               size="sm"
               variant={step === num ? 'default' : 'outline'}
               onClick={() => setStep(num as 1 | 2 | 3)}
@@ -213,7 +230,13 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
 
         {step === 1 && (
           <div className="stack">
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                gap: 10,
+              }}
+            >
               {goalOptions.map((g) => (
                 <button
                   key={g.id}
@@ -242,7 +265,10 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
             {!fixedChannel && (
               <label className="field">
                 Channel
-                <select value={channel} onChange={(e) => setChannel(e.target.value)}>
+                <select
+                  value={channel}
+                  onChange={(e) => setChannel(e.target.value as ParsedGuidedInput['channel'])}
+                >
                   {Object.entries(channelNames)
                     .filter(([k]) => !!k)
                     .map(([k, v]) => (
@@ -256,11 +282,18 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
             <div className="ed-two">
               <label className="field">
                 Trigger keywords (comma-separated)
-                <input value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="GUIDE, LINK" />
+                <input
+                  value={keywords}
+                  onChange={(e) => setKeywords(e.target.value)}
+                  placeholder="GUIDE, LINK"
+                />
               </label>
               <label className="field">
                 Match style
-                <select value={matchMode} onChange={(e) => setMatchMode(e.target.value as any)}>
+                <select
+                  value={matchMode}
+                  onChange={(e) => setMatchMode(e.target.value as ParsedGuidedInput['matchMode'])}
+                >
                   <option value="contains">Contains keyword</option>
                   <option value="exact">Exact match</option>
                   <option value="starts">Starts with</option>
@@ -271,7 +304,11 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
             {(goal === 'instagram_comment_dm' || goal === 'facebook_comment_dm') && (
               <label className="field">
                 Specific post or reel ID (optional — leave blank for any post)
-                <input value={mediaId} onChange={(e) => setMediaId(e.target.value)} placeholder="Any post or reel" />
+                <input
+                  value={mediaId}
+                  onChange={(e) => setMediaId(e.target.value)}
+                  placeholder="Any post or reel"
+                />
               </label>
             )}
             <div className="card stack" style={{ padding: 12 }}>
@@ -293,29 +330,48 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
           <div className="stack">
             <label className="field">
               Opening reply
-              <textarea rows={3} maxLength={900} value={openingMessage} onChange={(e) => setOpeningMessage(e.target.value)} />
+              <textarea
+                rows={3}
+                maxLength={900}
+                value={openingMessage}
+                onChange={(e) => setOpeningMessage(e.target.value)}
+              />
             </label>
             <label className="field">
               Link to share (optional HTTPS URL)
-              <input type="url" value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://your-site.com/guide" />
+              <input
+                type="url"
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                placeholder="https://your-site.com/guide"
+              />
             </label>
             <label className="row">
               <input
                 type="checkbox"
+                disabled={goal === 'lead_capture_dm'}
                 checked={askFollowUp}
                 onChange={(e) => setAskFollowUp(e.target.checked)}
               />
-              Wait for their reply, save their answer, then send a follow-up message
+              Wait for their reply and save the answer. Send any link after they reply.
             </label>
             {askFollowUp && (
               <div className="card stack" style={{ padding: 12 }}>
                 <label className="field">
                   Contact custom field name to save reply into
-                  <input value={followUpField} onChange={(e) => setFollowUpField(e.target.value)} placeholder="content_goal" />
+                  <input
+                    value={followUpField}
+                    onChange={(e) => setFollowUpField(e.target.value)}
+                    placeholder="content_goal"
+                  />
                 </label>
                 <label className="field">
                   Follow-up message after they reply
-                  <textarea rows={2} value={followUpMessage} onChange={(e) => setFollowUpMessage(e.target.value)} />
+                  <textarea
+                    rows={2}
+                    value={followUpMessage}
+                    onChange={(e) => setFollowUpMessage(e.target.value)}
+                  />
                 </label>
               </div>
             )}
@@ -336,8 +392,12 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
               </label>
             </div>
             <label className="field">
-              Hand off to team (optional — pauses automation for a teammate)
-              <input value={handoffTeam} onChange={(e) => setHandoffTeam(e.target.value)} placeholder="Leave blank to keep automated" />
+              Hand off to team {goal === 'support_handoff' ? '(defaults to Support)' : '(optional)'}
+              <input
+                value={handoffTeam}
+                onChange={(e) => setHandoffTeam(e.target.value)}
+                placeholder="Leave blank to keep automated"
+              />
             </label>
           </div>
         )}
@@ -350,56 +410,52 @@ export function GuidedAutomationModal({ close }: { close: () => void }) {
                   <MessageCircle size={15} style={{ display: 'inline', marginRight: 6 }} />
                   {name || 'Untitled automation'}
                 </strong>
-                <Badge tone={compiled?.issues.length ? 'red' : 'green'}>
-                  {compiled?.issues.length
-                    ? `${compiled.issues.length} issue(s)`
-                    : `${compiled?.graph.nodes.length || 0} validated steps`}
+                <Badge tone={issue ? 'red' : 'green'}>
+                  {issue ? 'Review required' : `${compiled?.graph.nodes.length || 0} validated steps`}
                 </Badge>
               </div>
               <small className="muted">
-                Channel: {channelNames[channel] || channel} · Keywords: {keywords} ({matchMode})
-                {mediaId ? ` · Post/Reel ${mediaId}` : ' · All posts'}
+                {channelNames[channel] || channel} · {keywords} ({matchMode})
+                {goal.endsWith('_comment_dm') && (mediaId ? ` · Post or reel ${mediaId}` : ' · All posts')}
               </small>
-              <div className="ed-steps">
-                {compiled?.graph.nodes.map((n) => (
-                  <div className="ed-step" key={n.id}>
-                    <span>
-                      <strong>{n.data.label || n.type}</strong>
-                      <small>{n.data.text || n.data.keyword || n.data.tag || n.data.team || n.type}</small>
-                    </span>
-                  </div>
-                ))}
-              </div>
+              {issue && <ErrorBox error={issue} />}
+              {compiled && <DraftSummary graph={compiled.graph} />}
             </div>
-            <small className="muted">
-              This guided setup builds a standard versioned workflow. You can publish immediately or switch to the Visual Studio anytime with identical controls.
-            </small>
+            {compiled && !issue && (
+              <Review draft={compiled.graph}>
+                {(ready) => (
+                  <div className="row ed-end">
+                    <Button variant="outline" disabled={busy} onClick={() => finish('studio')}>
+                      <Workflow size={15} /> Open in Studio
+                    </Button>
+                    <Button variant="outline" disabled={busy} onClick={() => finish('draft')}>
+                      <Sparkles size={15} /> Save draft
+                    </Button>
+                    <Button disabled={busy || !ready} onClick={() => finish('publish')}>
+                      <Rocket size={15} /> {busy ? 'Publishing…' : 'Publish live'}
+                    </Button>
+                  </div>
+                )}
+              </Review>
+            )}
           </div>
         )}
 
         {error && <ErrorBox error={error} />}
 
         <div className="row ed-end" style={{ justifyContent: 'space-between' }}>
-          <Button variant="ghost" disabled={busy} onClick={() => (step === 1 ? close() : setStep((step - 1) as 1 | 2))}>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => (step === 1 ? close() : setStep((step - 1) as 1 | 2))}
+          >
             {step === 1 ? 'Cancel' : 'Back'}
           </Button>
           <div className="row" style={{ gap: 8 }}>
-            {step < 3 ? (
+            {step < 3 && (
               <Button onClick={() => setStep((step + 1) as 2 | 3)}>
                 Next <ArrowRight size={15} />
               </Button>
-            ) : (
-              <>
-                <Button variant="outline" disabled={busy} onClick={() => finish('studio')}>
-                  <Workflow size={15} /> Open in Visual Studio
-                </Button>
-                <Button variant="outline" disabled={busy} onClick={() => finish('draft')}>
-                  <Sparkles size={15} /> Save draft
-                </Button>
-                <Button disabled={busy} onClick={() => finish('publish')}>
-                  <Rocket size={15} /> {busy ? 'Publishing…' : 'Publish live'}
-                </Button>
-              </>
             )}
           </div>
         </div>

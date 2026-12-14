@@ -920,7 +920,10 @@ button.ed-step:hover,
     display: block;
   }
 }
-@container (max-width:490px) {
+@container (max-width:690px) {
+  .ed-edit-name { display: none; }
+}
+@container (max-width:560px) {
   .ed-toolbar {
     gap: 5px;
     inset: 10px 8px auto;

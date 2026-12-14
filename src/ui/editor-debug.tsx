@@ -62,6 +62,8 @@ function Variables({ data, label = 'Variables' }: { data: Data; label?: string }
   )
 }
 
+import { DraftHistory } from './editor-review'
+
 export function Versions({
   flow,
   close,
@@ -69,11 +71,12 @@ export function Versions({
 }: {
   flow: Flow
   close: () => void
-  restore: (g: Graph) => void
+  restore: (g: Graph, restoredName?: string) => void
 }) {
   const { data, error } = useData<Version[]>('flows/versions', { id: flow.id })
   const { user } = useApp()
   const [selected, setSelected] = useState<Version>()
+  const [drafts, setDrafts] = useState(false)
   return (
     <Modal
       open
@@ -81,60 +84,80 @@ export function Versions({
       description="Published snapshots stay fixed for existing runs. Restoring only changes the draft."
       onClose={close}
     >
-      <div className="stack">
-        {error && <ErrorBox error={error} />}
-        {!data && !error && <Loading />}
-        {data && !data.length && (
-          <Empty title="No published versions" description="Each publish creates a permanent snapshot." />
-        )}
-        {selected ? (
-          <>
-            <div className="row">
-              <Button
-                size="icon"
-                variant="ghost"
-                onClick={() => setSelected(undefined)}
-                aria-label="Back to versions"
-              >
-                <ArrowLeft size={16} />
-              </Button>
-              <strong>Version {selected.version}</strong>
-              <small className="muted">{dateTime(selected.created_at)}</small>
-            </div>
-            <div className="ed-steps">
-              {selected.graph.nodes.map((n) => (
-                <div className="ed-step" key={n.id}>
-                  <BlockIcon kind={n.type} />
-                  <span>
-                    <strong>{title(n)}</strong>
-                    <small>{summary(n)}</small>
-                  </span>
-                </div>
-              ))}
-            </div>
-            <Variables label="Snapshot details" data={selected.graph} />
-            {canEdit(user.role) && (
-              <Button
-                onClick={() => {
-                  restore(selected.graph)
-                  close()
-                }}
-              >
-                <RotateCcw size={14} />
-                Restore as draft
-              </Button>
-            )}
-          </>
-        ) : (
-          data?.map((v) => (
-            <button key={v.id} className="ed-item" onClick={() => setSelected(v)}>
-              <strong>Version {v.version}</strong>
-              <small>{dateTime(v.created_at)}</small>
-              <Badge>{v.graph.nodes.length} steps</Badge>
-            </button>
-          ))
-        )}
-      </div>
+      {canEdit(user.role) && (
+        <div className="ed-tabs">
+          <button aria-pressed={!drafts} onClick={() => setDrafts(false)}>
+            Published
+          </button>
+          <button aria-pressed={drafts} onClick={() => setDrafts(true)}>
+            Saved drafts
+          </button>
+        </div>
+      )}
+      {drafts && canEdit(user.role) ? (
+        <DraftHistory
+          id={flow.id}
+          restore={(past) => {
+            restore(past.draft, past.name)
+            close()
+          }}
+        />
+      ) : (
+        <div className="stack">
+          {error && <ErrorBox error={error} />}
+          {!data && !error && <Loading />}
+          {data && !data.length && (
+            <Empty title="No published versions" description="Each publish creates a permanent snapshot." />
+          )}
+          {selected ? (
+            <>
+              <div className="row">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  onClick={() => setSelected(undefined)}
+                  aria-label="Back to versions"
+                >
+                  <ArrowLeft size={16} />
+                </Button>
+                <strong>Version {selected.version}</strong>
+                <small className="muted">{dateTime(selected.created_at)}</small>
+              </div>
+              <div className="ed-steps">
+                {selected.graph.nodes.map((n) => (
+                  <div className="ed-step" key={n.id}>
+                    <BlockIcon kind={n.type} />
+                    <span>
+                      <strong>{title(n)}</strong>
+                      <small>{summary(n)}</small>
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <Variables label="Snapshot details" data={selected.graph} />
+              {canEdit(user.role) && (
+                <Button
+                  onClick={() => {
+                    restore(selected.graph)
+                    close()
+                  }}
+                >
+                  <RotateCcw size={14} />
+                  Restore as draft
+                </Button>
+              )}
+            </>
+          ) : (
+            data?.map((v) => (
+              <button key={v.id} className="ed-item" onClick={() => setSelected(v)}>
+                <strong>Version {v.version}</strong>
+                <small>{dateTime(v.created_at)}</small>
+                <Badge>{v.graph.nodes.length} steps</Badge>
+              </button>
+            ))
+          )}
+        </div>
+      )}
     </Modal>
   )
 }
