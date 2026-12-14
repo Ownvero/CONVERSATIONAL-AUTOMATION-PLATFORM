@@ -32,14 +32,19 @@ async function openSlot(c: Ctx, slotId: string) {
     fail('That time is no longer available. Refresh the calendar.', 409)
   return slot
 }
-async function checkOverlap(c: Ctx, contact: string, slot: any) {
+async function checkOverlap(
+  c: Ctx,
+  contact: string,
+  slot: { starts_at: Date; ends_at: Date },
+  omit?: string
+) {
   // The caller holds the contact lock, including when different resources are booked concurrently.
   if (
     (
       await c.q(
         `select 1 from sales_bookings b join sales_slots s on s.workspace_id=b.workspace_id and s.id=b.slot_id
-    where b.contact_id=$1 and not b.cancelled and s.starts_at<$3 and s.ends_at>$2 and b.id<>$4 limit 1`,
-        [contact, slot.starts_at, slot.ends_at, slot.omit || '00000000-0000-0000-0000-000000000000']
+    where b.contact_id=$1 and not b.cancelled and s.starts_at<$3 and s.ends_at>$2 and b.id is distinct from $4::uuid limit 1`,
+        [contact, slot.starts_at, slot.ends_at, omit]
       )
     ).length
   )
@@ -57,7 +62,7 @@ export const actions: Record<string, Action> = {
       const { date, offset } = z
         .object({ date: z.iso.datetime().optional(), offset: z.int().min(0).max(1000000).default(0) })
         .parse(b)
-      const [gateway] = await c.q('select live from sales_gateways')
+      const [gateway] = await c.q('select revision,live from sales_gateways')
       const items = await c.q(
         'select id,kind,name,price,currency,available,minutes,revision from sales_catalog order by name'
       )
@@ -222,7 +227,7 @@ export const actions: Record<string, Action> = {
         if (person.suppressed) fail('This contact is suppressed.', 409)
         const next = await openSlot(c, p.slotId)
         if (next.item_id !== current.item_id) fail('Choose another slot for the same service.')
-        await checkOverlap(c, person.id, { ...next, omit: p.id })
+        await checkOverlap(c, person.id, next, p.id)
         await c.q('update sales_bookings set slot_id=$2, revision=revision+1 where id=$1', [p.id, next.id])
         await activity(c, person.id, 'Appointment rescheduled', describe(next), true)
       }

@@ -118,7 +118,14 @@ async function checkout(wid: string, uid: string, live = true) {
   await run('sales/connect', merchant)
   const person = await run('contacts/add', { name: 'A customer' })
   const item = await run('sales/create', product)
-  const request = { contactId: person.id, requestId: id(), itemId: item.id, revision: item.revision }
+  const gatewayRevision = (await run('sales/list')).gateway.revision
+  const request = {
+    gatewayRevision,
+    contactId: person.id,
+    requestId: id(),
+    itemId: item.id,
+    revision: item.revision,
+  }
   const { id: orderId } = await run('sales/order', request)
   const session = {
     id: 'cs_' + (live ? 'live' : 'test') + '_' + randomBytes(16).toString('hex'),
@@ -132,6 +139,7 @@ async function checkout(wid: string, uid: string, live = true) {
     status: 'open',
     payment_status: 'unpaid',
     url: 'https://checkout.stripe.com/c/pay/fixture#sample',
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
   }
   const paid = { ...session, status: 'complete', payment_status: 'paid', payment_intent: 'pi_fixture1' }
   const deliver = (payload: any, sessionId?: string) =>
@@ -313,4 +321,50 @@ test('pipeline scores confirmed facts, excludes unavailable products, rejects ra
     await run('contacts/delete', { id: request.contactId, confirm: 'A customer' })
     assert.equal((await list()).rows.length, 1)
     assert.equal((await run('sales/list')).orders[0].contact_id, null)
+  }))
+
+test('checkout settings changes require renewed review and open links expire safely', async () =>
+  fixture(async (wid, uid) => {
+    const { run, request, deliver, session, orderId } = await checkout(wid, uid, false)
+    await deliver(session)
+    const [scheduled] = await tenant(wid, (c) =>
+      c.q('select due_at,payload from jobs where key=$1', ['stripe:expiry:' + orderId])
+    )
+    assert.equal(scheduled.payload.sessionId, session.id)
+    assert(scheduled.due_at.getTime() > session.expires_at * 1000)
+    await run('sales/connect', config(true))
+    await assert.rejects(run('sales/order', { ...request, requestId: id() }), /settings changed/)
+    await run('sales/connect', config(false))
+    await assert.rejects(run('sales/link', { id: orderId }), /no longer/)
+    await deliver(session, session.id)
+    assert.equal((await run('sales/link', { id: orderId })).url, session.url)
+  }))
+
+test('appointment overlap stays protected on CRM merge and suppression prevents new bookings or queued checkouts', async () =>
+  fixture(async (wid, uid) => {
+    const { run, request, orderId } = await checkout(wid, uid)
+    const second = await run('contacts/add', { name: 'Another contact' })
+    const item = await run('sales/create', service)
+    const [a] = await run('sales/availability', { itemId: item.id, start, resource: 'A' })
+    const [b] = await run('sales/availability', { itemId: item.id, start, resource: 'B' })
+    await run('sales/book', { slotId: a.id, requestId: id(), contactId: request.contactId })
+    const booking = await run('sales/book', { slotId: b.id, requestId: id(), contactId: second.id })
+    const merge = { id: request.contactId, from: second.id, confirm: 'Another contact' }
+    await assert.rejects(run('contacts/merge', merge), /overlapping appointments/)
+    await run('sales/change', { id: booking.id, revision: booking.revision, action: 'cancel' })
+    await run('contacts/merge', merge)
+    await run('contacts/suppress', { id: request.contactId, source: 'Contact requested erasure' })
+    await assert.rejects(
+      run('sales/book', { slotId: b.id, requestId: id(), contactId: request.contactId }),
+      /suppressed/
+    )
+    let writes = 0
+    await tenant(wid, (c) =>
+      handleCheckout(c, { orderId }, async () => {
+        writes++
+        throw Error('Unexpected checkout request')
+      })
+    )
+    assert.equal(writes, 0)
+    assert.equal((await run('sales/list')).orders[0].status, 'review')
   }))
