@@ -92,6 +92,25 @@ async function account(c: Ctx, connectionId: string, lock = false) {
   if (!n) fail('Instagram account unavailable.', 404)
   return n
 }
+// Used both by operator reconciliation and by the read-only pilot report.
+export function matchesMetaMessage(
+  evidence: any,
+  expected: { providerId: string; account: string; address: string; body: string; attemptedAt: Date }
+) {
+  const elapsed = Date.parse(evidence?.created_time) - expected.attemptedAt.getTime()
+  return (
+    evidence?.id === expected.providerId &&
+    evidence.from?.id === expected.account &&
+    Array.isArray(evidence.to?.data) &&
+    evidence.to.data.length === 1 &&
+    evidence.to.data[0]?.id === expected.address &&
+    evidence.message === expected.body &&
+    Number.isFinite(elapsed) &&
+    elapsed >= -5000 &&
+    elapsed <= 90000
+  )
+}
+
 export const actions: Record<string, Action> = {
   'instagram/summary': {
     role: 'admin',
@@ -178,16 +197,14 @@ export const actions: Record<string, Action> = {
         fail('Meta could not verify the message. Leave the outcome unconfirmed.', 409)
       }
       const at = Date.parse(evidence.created_time)
-      const elapsed = at - attempt.created_at.getTime()
       if (
-        evidence.id !== providerId ||
-        evidence.from?.id !== n.account ||
-        evidence.to?.data?.length !== 1 ||
-        evidence.to.data[0]?.id !== attempt.address ||
-        evidence.message !== attempt.body ||
-        !Number.isFinite(elapsed) ||
-        elapsed < -5000 ||
-        elapsed > 90000
+        !matchesMetaMessage(evidence, {
+          providerId,
+          account: n.account,
+          address: attempt.address,
+          body: attempt.body,
+          attemptedAt: attempt.created_at,
+        })
       )
         fail('Meta evidence did not match this attempt.', 409)
       const [conflict] = await c.q(

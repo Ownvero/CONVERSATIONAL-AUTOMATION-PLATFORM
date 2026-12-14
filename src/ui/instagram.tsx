@@ -706,6 +706,7 @@ export function InstagramRule({
             {data.studioCommentsAt ? 'Stop routing comments to Studio' : 'Route unmatched comments to Studio'}
           </Button>
           <small>Account subscriptions · {data.subscribedFields.join(', ')}</small>
+          <small style={{ overflowWrap: 'anywhere' }}>Installation check reference · {connectionId}</small>
           <small>
             Last reported grants ·{' '}
             {data.grantedScopes?.join(', ') ||
