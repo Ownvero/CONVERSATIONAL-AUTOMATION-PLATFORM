@@ -11,7 +11,14 @@ import {
   type Hit,
 } from '../shared/ai'
 import { fail, seal, type Action, type Ctx } from './core'
-import { complete, localEndpoint, monthStart, type Route } from './ai-provider'
+import {
+  complete,
+  embeddingEndpoint,
+  embeddingKey,
+  localEndpoint,
+  monthStart,
+  type Route,
+} from './ai-provider'
 import {
   inspectPage,
   parseFile,
@@ -23,6 +30,7 @@ import {
   maxSource,
 } from './ai-knowledge'
 import { checkedResult, escalation, promptFor, ruleResult, unsafeContent } from './ai-rules'
+import { indexSemantic, semanticSearch } from './ai-semantic'
 import { threadInsights } from './ai-insights'
 import { gapReport } from './ai-gaps'
 import { generate } from './ai-graph'
@@ -42,6 +50,7 @@ const gatewaySchema = z.strictObject({
       z.strictObject({
         provider: z.enum(providers),
         model,
+        embedding: z.union([model, z.literal('')]).default(''),
         compact: z.union([model, z.literal('')]).default(''),
         key: z
           .string()
@@ -61,13 +70,15 @@ async function configure(c: Ctx, input: unknown) {
   if (new Set(data.providers.map((p) => p.provider)).size !== data.providers.length)
     fail('Select a different fallback provider.')
   const [prev] = await c.q('select providers from ai_gateways where workspace_id=$1 for update', [c.wid])
-  const routes: Route[] = data.providers.map(({ provider, model, compact, key }) => {
+  const routes: Route[] = data.providers.map(({ provider, model, compact, embedding, key }) => {
+    if (embedding && (provider !== 'local' || !embeddingEndpoint()))
+      fail('Use a local endpoint ending in /chat/completions for embeddings.')
     if (provider === 'local' && !localEndpoint())
       fail('Set AI_LOCAL_URL on the API and worker to enable local inference.')
     const existing = prev?.providers.find((p: Route) => p.provider === provider)
     const secret = key ? seal(key) : existing?.secret || ''
     if (!secret && provider !== 'local') fail('Enter an API key for each cloud provider.')
-    return { provider, model, compact, secret }
+    return { provider, model, compact, secret, embedding }
   })
   await c.q(
     `insert into ai_gateways(workspace_id,enabled,monthly_limit,providers) values($1,$2,$3,$4)
@@ -89,9 +100,10 @@ async function overview(c: Ctx): Promise<Overview> {
   )
   const sources = await c.q<Overview['sources'][number]>(
     `select s.id,s.title,s.kind,s.url,s.revision,s.updated_at,char_length(s.body) as characters,
+    (select count(*)::int from ai_chunks k where k.workspace_id=s.workspace_id and k.source_id=s.id and k.semantic_key=$2) as semantic,
     (select count(*)::int from ai_chunks k where k.source_id=s.id and k.workspace_id=s.workspace_id) as chunks
     from ai_sources s where s.workspace_id=$1 order by s.updated_at desc,s.id`,
-    [c.wid]
+    [c.wid, embeddingKey(gateway?.providers || [])]
   )
   const usage = await c.q<Overview['usage'][number]>(
     `select provider,model,task,count(*)::int requests,sum(tokens)::float8 tokens,
@@ -114,10 +126,11 @@ async function overview(c: Ctx): Promise<Overview> {
     usage,
     agents: usersCanEdit ? agents : agents.map((a) => ({ ...a, instructions: '', keywords: [] })),
     used: usage.reduce((sum, row) => sum + row.tokens, 0),
-    providers: (gateway?.providers || []).map(({ provider, model, compact, secret }: Route) => ({
+    providers: (gateway?.providers || []).map(({ provider, model, compact, secret, embedding }: Route) => ({
       provider,
       model,
       compact,
+      embedding,
       hasKey: Boolean(secret),
     })),
   }
@@ -414,6 +427,8 @@ async function evaluate(c: Ctx, input: unknown) {
 }
 
 export const actions: Record<string, Action> = {
+  'ai/index-semantic': { role: 'editor', run: indexSemantic },
+  'ai/semantic-search': { role: 'editor', run: semanticSearch },
   'ai/insights': { role: 'agent', read: true, run: threadInsights },
   'ai/preview': {
     role: 'agent',

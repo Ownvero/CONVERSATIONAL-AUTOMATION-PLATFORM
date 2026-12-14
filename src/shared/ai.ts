@@ -43,6 +43,7 @@ export type Source = {
   url: string
   updated_at: string
   chunks: number
+  semantic: number
   characters: number
 }
 export type Hit = Pick<Source, 'id' | 'title' | 'url' | 'revision'> & { excerpt: string }
@@ -51,6 +52,7 @@ export type ProviderConfig = {
   provider: Provider
   model: string
   compact: string
+  embedding?: string
   hasKey: boolean
   key?: string
 }

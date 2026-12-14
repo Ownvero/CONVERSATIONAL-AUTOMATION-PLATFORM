@@ -446,7 +446,36 @@ export function Agents() {
   )
 }
 
-function Retrieval({ vector, open }: { vector: boolean; open: (id: string) => void }) {
+function Retrieval({
+  data,
+  open,
+  reload,
+}: {
+  data: Overview
+  open: (id: string) => void
+  reload: () => void
+}) {
+  const { user } = useApp()
+  const vector = data.vector
+  const model =
+    data.enabled && canEdit(user.role) && data.providers.find((p) => p.provider === 'local')?.embedding
+  const indexed = data.sources.reduce((n, row) => n + row.semantic, 0)
+  const left = data.sources.reduce((n, row) => n + row.chunks, 0) - indexed
+  const [semantic, setSemantic] = useState(false)
+  const [indexing, setIndexing] = useState(false)
+  async function index() {
+    setIndexing(true)
+    setError('')
+    setHits(undefined)
+    try {
+      await api('ai/index-semantic')
+      reload()
+    } catch (e) {
+      setError(failure(e))
+    } finally {
+      setIndexing(false)
+    }
+  }
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<Hit[]>()
   const [busy, setBusy] = useState(false)
@@ -456,7 +485,7 @@ function Retrieval({ vector, open }: { vector: boolean; open: (id: string) => vo
     setError('')
     setHits(undefined)
     try {
-      setHits(await api('ai/search', { query }))
+      setHits(await api(model && semantic ? 'ai/semantic-search' : 'ai/search', { query }))
     } catch (e) {
       setError(failure(e))
     } finally {
@@ -492,13 +521,40 @@ function Retrieval({ vector, open }: { vector: boolean; open: (id: string) => vo
             }}
           />
         </label>
-        <Button type="submit" disabled={busy || !query.trim()}>
+        {model && (
+          <div className="stack ai-group">
+            <label className="row ai-check">
+              <input
+                type="checkbox"
+                checked={semantic}
+                disabled={!indexed || busy || indexing}
+                onChange={(e) => {
+                  setSemantic(e.target.checked)
+                  setHits(undefined)
+                }}
+              />
+              Search by meaning
+            </label>
+            <small className="muted">
+              {indexed} passages indexed with {model}. Manual indexing and semantic queries send text to your
+              local model and use tokens. Suggestions are for review only.
+            </small>
+            {left > 0 && (
+              <Button variant="outline" size="sm" onClick={() => void index()} disabled={busy || indexing}>
+                {indexing
+                  ? 'Indexing…'
+                  : 'Index next ' + Math.min(8, left) + ' ' + (left === 1 ? 'passage' : 'passages')}
+              </Button>
+            )}
+          </div>
+        )}
+        <Button type="submit" disabled={busy || indexing || !query.trim()}>
           <Search size={15} />
           {busy ? 'Searching…' : 'Find passages'}
         </Button>
       </form>
       <small className="muted">
-        {vector ? 'Word and vector search' : 'Word search'} runs locally. Agent permissions and reply
+        {vector ? 'Word and trigram search' : 'Word search'} runs locally. Agent permissions and reply
         thresholds can narrow these results.
       </small>
       <ErrorBox error={error} />
@@ -510,7 +566,9 @@ function Retrieval({ vector, open }: { vector: boolean; open: (id: string) => vo
             hits.map((hit) => (
               <button key={hit.id} type="button" className="ai-hit" onClick={() => open(hit.id)}>
                 <span className="row ai-between">
-                  <strong>{hit.title}</strong>
+                  <strong>
+                    {hit.title} · v{hit.revision}
+                  </strong>
                   <ChevronRight size={16} />
                 </span>
                 <span className="ai-pre">{hit.excerpt}</span>
@@ -654,7 +712,12 @@ export function Knowledge() {
               })
             )}
           </div>
-          <Retrieval key={data.sources.map((s) => s.updated_at).join('')} vector={data.vector} open={open} />
+          <Retrieval
+            key={data.sources.map((s) => s.updated_at).join('')}
+            data={data}
+            open={open}
+            reload={reload}
+          />
           {dialog === 'gaps' && edit && (
             <KnowledgeGaps
               close={close}
