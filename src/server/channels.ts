@@ -1,3 +1,4 @@
+import { renderTemplate, supportedTemplate } from '../shared/whatsapp'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import sanitizeHtml from 'sanitize-html'
@@ -51,6 +52,8 @@ async function authorizedTemplate(c: Ctx, connection: any, message: any, k: Keys
     throw permanent('Use the exact approved WhatsApp text template')
   if (expectedVars > 0 && (!hasParams || params.length !== expectedVars))
     throw permanent(`Provide ${expectedVars} template parameter(s) matching the approved WhatsApp template`)
+  if (!supportedTemplate(existing) || renderTemplate(existing.body, params || []) !== message.body)
+    throw permanent('The message does not match the approved template and parameters')
   // A missed rejection, edit or suspension callback must not authorize a send.
   const current = templateRow(
     await callProvider({
@@ -65,7 +68,7 @@ async function authorizedTemplate(c: Ctx, connection: any, message: any, k: Keys
     current.status === 'APPROVED' &&
     (expectedVars === 0
       ? current.usable && current.body === message.body
-      : current.parameterized && current.variables === expectedVars)
+      : current.parameterized && supportedTemplate(current) && current.variables === expectedVars && current.body === existing.body)
   if (!validNow)
     throw permanent('WhatsApp template has changed or lost approval')
 }
