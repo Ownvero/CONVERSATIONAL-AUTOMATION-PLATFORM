@@ -10,6 +10,7 @@ import * as metrics from './metrics'
 import * as engine from './engine'
 import * as inbox from './inbox'
 import * as crm from './crm'
+import * as sales from './sales'
 import * as channels from './channels'
 import * as ai from './ai'
 import * as integrations from './integrations'
@@ -21,6 +22,7 @@ export const actions: Record<string, Action> = {
   ...engine.actions,
   ...inbox.actions,
   ...crm.actions,
+  ...sales.actions,
   ...channels.actions,
   ...ai.actions,
   ...integrations.actions,
@@ -122,6 +124,7 @@ export async function buildAPI({ realtime = true } = {}) {
   channels.routes(app)
   inbox.routes(app)
   crm.routes(app)
+  sales.routes(app)
   app.post('/api/v1/:domain/:action', async (req) => {
     const { domain, action } = req.params as any
     const path = domain + '/' + action

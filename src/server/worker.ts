@@ -4,6 +4,7 @@ import { pool, tenant, type Ctx } from './core'
 import { dispatch, dispatchPublic, deadDelivery, type DeliveryLease } from './deliveries'
 import { cleanupFiles } from './inbox-files'
 export async function runJob(c: Ctx, kind: string, b: any) {
+  if (kind === 'sales.checkout') return (await import('./sales-stripe')).handleCheckout(c, b)
   if (kind.startsWith('flow.')) return (await import('./engine')).handleJob(c, kind, b)
   if (kind.startsWith('crm.')) return (await import('./crm')).handleJob(c, kind, b)
   if (kind.startsWith('channels.')) return (await import('./channels')).handleJob(c, kind, b)
