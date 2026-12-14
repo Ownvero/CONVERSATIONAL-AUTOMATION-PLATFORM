@@ -8,7 +8,6 @@ import {
   type Agent,
   type Answer,
   type Overview,
-  type Hit,
 } from '../shared/ai'
 import { fail, seal, type Action, type Ctx } from './core'
 import {
@@ -25,6 +24,7 @@ import {
   clean,
   indexSource,
   retrieve,
+  lookupKnowledge,
   vectorAvailable,
   pageUrl,
   maxSource,
@@ -289,12 +289,24 @@ async function assist(c: Ctx, input: unknown, execution?: Execution): Promise<An
   let history: { direction: string; body: string }[] = []
   if (conversationId) {
     history = await c.q(
-      `select direction,left(body,1500) as body from messages
+      `select direction,left(body,16001) as body from messages
       where workspace_id=$1 and conversation_id=$2 and direction in ('in','out') and body<>''
-      and status not in ('blocked','failed','uncertain','queued') order by created_at desc,id desc limit 12`,
+      and ((direction='in' and status='received') or (direction='out' and status in ('sent','delivered','read','demo')))
+      order by created_at desc,id desc limit 12`,
       [c.wid, conversationId]
     )
     message = clean(history.find((row) => row.direction === 'in')?.body || '')
+    // Never drop a safety signal by trimming the customer's message. Check
+    // history before reducing it to the context budget, including long turns.
+    if (message.length > 16000) return handoff('This long message needs a safety review.')
+    if (task === 'reply' || task === 'summary') {
+      for (const row of history) {
+        if (row.body.length > 16000) return handoff('This long message needs a safety review.')
+        const reason = escalation(row.body, agent?.keywords)
+        if (reason) return handoff(reason)
+        row.body = row.body.slice(0, 1500)
+      }
+    }
     if (!message) fail('No recent incoming text to analyze.', 404)
     history.reverse()
   }
@@ -311,10 +323,12 @@ async function assist(c: Ctx, input: unknown, execution?: Execution): Promise<An
       : message
   if (transcript !== message && escalation(transcript, agent?.keywords))
     return handoff('This conversation needs a safety review.')
-  const sources: Hit[] =
+  const { sources, conflict } =
     task === 'reply' || task === 'knowledge'
-      ? await retrieve(c, message, agent?.source_ids ?? null, true)
-      : []
+      ? await lookupKnowledge(c, message, agent?.source_ids ?? null, true)
+      : { sources: [], conflict: false }
+  if (conflict)
+    return handoff('Matching FAQ answers conflict. A teammate should check which answer is current.')
   const first = sources[0]
   if (sources.some((h) => unsafeContent(h.title + ' ' + h.excerpt)))
     return handoff('Review the matching knowledge source before replying.')

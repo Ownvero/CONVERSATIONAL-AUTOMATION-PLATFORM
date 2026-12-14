@@ -117,7 +117,7 @@ try {
 } finally {
   await pool.end()
 }
-function counts(rows: Result[]) {
+function counts(rows: Result[]): Record<string, number[]> {
   const count = (fn: (r: Result) => boolean) => rows.filter(fn).length
   return {
     ...Object.fromEntries(
