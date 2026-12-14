@@ -313,6 +313,7 @@ function SalesDialog({
               <label className="field">
                 Duration in minutes
                 <input
+                  key="duration"
                   name="minutes"
                   type="number"
                   min={5}
@@ -326,6 +327,7 @@ function SalesDialog({
               <label className="field">
                 Available units, excluding reservations
                 <input
+                  key="stock"
                   name="available"
                   type="number"
                   min={0}
