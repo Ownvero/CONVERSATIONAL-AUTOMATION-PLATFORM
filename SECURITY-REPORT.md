@@ -1,4 +1,4 @@
-# Security and privacy verification · 14 December 2026
+# Security and privacy verification · 1.0.0-rc.2 · 14 December 2026
 
 Scope is the local development candidate, synthetic tenants, PostgreSQL 17 and the bundled Linux AMD64 runtime. No external account was accessed for provider testing. No public deployment, production assessment or independent penetration test was performed.
 
@@ -14,13 +14,18 @@ Scope is the local development candidate, synthetic tenants, PostgreSQL 17 and t
 | Data lifecycle | Contact merge checks include appointment overlap and queued handoffs. New activity references cascade on message removal. [Erasure migration](migrations/120b_instagram_erasure.sql) is initially NOT VALID. It enforces new references while permitting legacy orphan rows to remain pending review. |
 | Operations | Separate migration and runtime roles. Containers run without application root privileges. The optional database image runs as postgres. Backup preflight checks the digest, decrypts fully and checks integrity before database creation. A disposable restore and separate recovery database succeeded. The wrong key failed before creation. |
 
+## RC2 threat model and verification
+
+Principal trust boundaries are the public callback, operator session, workspace member, API key, job queue, provider adapter, private bucket and backup key. The SQL server administrator and host operator remain trusted. An external participant must never gain tool, approval or workspace authority through a message or a knowledge document.
+
+- The [targeted review](docs/security-review.md) records seven reproduced issues, access changes and migration effects. Nine baseline cases passed on the integrated branch. All 12 intentional changes to access, consent, identity and privacy checks caused their expected test assertions. See [the isolated script](scripts/check-security-mutations.mjs). This is a bounded set of regressions.
+- A [loopback object store](test/object-storage.integration.ts) exercised the actual S3 client with synthetic keys. It checked signed request form, denied PUT with retained local ciphertext, successful offload, authorised decryption, cross-workspace ticket rejection, private cache policy, erasure and one garbage collection request. External IAM, bucket version retention and disaster recovery remain operator checks.
+- A local TLS relay accepted a test alert. A disconnect after submission led to an uncertain outcome without retry. The [monitor](docs/monitoring.md) exposes aggregate codes and counts. The protected installation and [isolated crash drill](docs/reliability-drill.md) checked restricted database access after provisioning and recovery. The merged recovery drill and installer used 28 migrations. Both access probes confirmed tenant RLS and denied all three forbidden operations.
+- Regression coverage includes CSRF, session isolation, API-key scope, TOTP replay, campaign approval, callback integrity, signed downloads, URL policy, upload rules, conflicting sources, model failure and budgets. Source review and these tests do not establish complete XSS, SSRF, redirect, SQL injection, document parser or prompt-injection resistance. Arrange independent verification before opening affected paths to untrusted traffic. No independent security approval has been issued.
+
 ## Supply chain
 
-- The delivery includes npm CycloneDX from the lockfile and Syft 1.57.2 CycloneDX inventories of the application and database images. The lockfile inventory covers 406 dependency entries including optional and development variants. Use `node deploy/inventory.mjs OUTPUT_DIR` after `npm ci` to reproduce the CSV and collect installed notice files.
-- Initial Trivy reports flagged Debian runtime packages, npm dependencies and the PostgreSQL privilege-switch utility. The bundled app uses a digest-pinned Alpine Node build with package managers removed from the runtime filesystem. The optional non-root PostgreSQL image removes the redundant switch utility. The default upstream PostgreSQL tag in ordinary Compose is a different image. Use the bundled database tag to match this report.
-- npm production and full lockfile audits reported zero advisories. Trivy 0.77.0 returned zero vulnerability records for the production source lockfile and each final image at scan time. The feed metadata reports 13 December 2026 at 19:11 UTC. Trivy warned that Alpine 3.25 was absent from its EOL list. This limits coverage. The scans cover detected packages in the effective runtime, and do not certify underlying layer history, development tools, native transitive code or unknown issues.
-- Gitleaks 8.30.1 reported two generic-key matches on historical channel test literals. Both were reviewed as non-functional placeholders. Never substitute provider material into these fixtures.
-- [Source and licence review](docs/RESEARCH.md) pins the four engineering references. Retain the supplied inventories, attribution and applicable notices. Unavailable platform-specific packages, bundled executables, base image source obligations, fonts and downstream redistribution rights require final legal review before any commercial distribution.
+The [licence register](LICENCE-REGISTER.md) describes the AMD64 kit inventories. npm audits reported zero advisories for both production and the full lock. Trivy 0.77.0 returned zero vulnerability records on the source tree including development dependencies, and both final images, with the 13 December 2026 19:11 UTC feed. The scanner warned that Alpine 3.25 was outside its EOL list. Findings depend on package and feed coverage. Gitleaks 8.30.1 flagged two historical generic-key strings in test/v1-channels.test.ts and test/v1-channels.integration.ts at 1f915fb4. Reviewed as non-functional placeholders. No live secrets bundled. Repeat against the final source and refresh feeds before any distribution. Any unresolved critical or high finding blocks the affected release.
 
 ## Remaining risk
 

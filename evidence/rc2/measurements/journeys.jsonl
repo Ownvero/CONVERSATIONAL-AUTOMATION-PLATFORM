@@ -1,0 +1,30 @@
+{"task":"Generate and save a reviewed Instagram draft","browser":"firefox","ms":1504}
+{"task":"Review and save natural-language changes","browser":"firefox","ms":1216}
+{"task":"Diagnose a trigger mismatch and verify the corrected trace","browser":"firefox","ms":575}
+{"task":"Restore version 1 and publish as version 3","browser":"firefox","ms":1368}
+{"task":"Find a customer and take over by keyboard","browser":"firefox","ms":1088}
+{"task":"Set up an Instagram sales adviser and test a custom quote","browser":"firefox","ms":1283}
+{"task":"Qualify a prospect and reserve a calendar slot","browser":"firefox","ms":2693}
+{"task":"Check the booking record and separate it from payment","browser":"firefox","ms":2019}
+{"task":"Review marketing eligibility and queue one demo recipient","browser":"firefox","ms":2140}
+{"task":"Diagnose a failed run, correct its input and replay it","browser":"firefox","ms":4898}
+{"task":"Generate and save a reviewed Instagram draft","browser":"chromium","ms":1085}
+{"task":"Review and save natural-language changes","browser":"chromium","ms":633}
+{"task":"Diagnose a trigger mismatch and verify the corrected trace","browser":"chromium","ms":606}
+{"task":"Restore version 1 and publish as version 3","browser":"chromium","ms":979}
+{"task":"Find a customer and take over by keyboard","browser":"chromium","ms":834}
+{"task":"Set up an Instagram sales adviser and test a custom quote","browser":"chromium","ms":1126}
+{"task":"Qualify a prospect and reserve a calendar slot","browser":"chromium","ms":2703}
+{"task":"Check the booking record and separate it from payment","browser":"chromium","ms":1445}
+{"task":"Review marketing eligibility and queue one demo recipient","browser":"chromium","ms":3166}
+{"task":"Diagnose a failed run, correct its input and replay it","browser":"chromium","ms":4407}
+{"task":"Generate and save a reviewed Instagram draft","browser":"webkit","ms":3400}
+{"task":"Review and save natural-language changes","browser":"webkit","ms":4439}
+{"task":"Diagnose a trigger mismatch and verify the corrected trace","browser":"webkit","ms":3402}
+{"task":"Restore version 1 and publish as version 3","browser":"webkit","ms":3641}
+{"task":"Find a customer and take over by keyboard","browser":"webkit","ms":1370}
+{"task":"Set up an Instagram sales adviser and test a custom quote","browser":"webkit","ms":2689}
+{"task":"Qualify a prospect and reserve a calendar slot","browser":"webkit","ms":3315}
+{"task":"Check the booking record and separate it from payment","browser":"webkit","ms":2546}
+{"task":"Review marketing eligibility and queue one demo recipient","browser":"webkit","ms":2165}
+{"task":"Diagnose a failed run, correct its input and replay it","browser":"webkit","ms":6249}

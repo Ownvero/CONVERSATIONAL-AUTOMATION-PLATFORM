@@ -1,6 +1,8 @@
-# V1 capability and verification matrix
+# Capability and verification matrix · 1.0.0-rc.2
 
-14 December 2026 · Branch `dev/ownvero-v1`. “Local” means exercised in this environment with synthetic data. “Fixture” includes controlled provider responses. “Partial” identifies a missing capability or an incomplete acceptance gate. See [provider results](PROVIDER-ACCEPTANCE.md) for the separate live status.
+14 December 2026 · Branch `dev/ownvero-v1-rc2`. “Local” means exercised in this environment with synthetic data. “Fixture” includes controlled provider responses. “Partial” identifies a missing capability or an incomplete acceptance gate. See [provider results](PROVIDER-ACCEPTANCE.md) for the separate live status.
+
+[Requirement classification and founder checks](INTERNAL-ACCEPTANCE-MATRIX.md) · [Channel evidence](docs/channel-acceptance.md) · [Measured product journeys](docs/experience-acceptance.md) · [AI evaluation](docs/ai-evaluation.md)
 
 | Area | Working path and evidence | Status and boundary |
 |---|---|---|
@@ -19,6 +21,6 @@
 | Workspace | Home, Inbox, Automations, AI Agents, Contacts, Campaigns, Growth, Sales, Knowledge, Analytics, Integrations and Settings, plus Channels and Templates. Light and dark themes, keyboard finder and [demo workspaces](docs/demo-workspaces.md). | Local. Automated desktop and mobile checks across 14 routes do not cover every interaction or assistive device. |
 | Analytics | [Funnel](src/server/funnel.ts), first touch, current qualification threshold, active booking, gross paid orders, latency, sources and bottlenecks, team reporting and model usage | Local. The funnel uses a fixed sequence with configurable filters. Model costs use an operator rate. No causal uplift, automatic financial reconciliation or unrestricted custom report builder. |
 | Ownvero | [Versioned contracts](docs/ownvero-exchange.md) for OVELIO, PROSPECTRA, PACTORA, SIGNAL, AI Workforce and Customer Service OS | Partial. Optional scoped handoffs, events and imports. No full OVELIO round trip. No live partner tenant tested. |
-| Authentication and operations | [Security](SECURITY-REPORT.md), MFA, recovery, sessions, scoped keys, role separation, encrypted data, local setup, upgrade, backup, restore, diagnostics and [scale measurements](PERFORMANCE-REPORT.md) | Local Linux AMD64. ARM64 native installation, live object storage, 24-hour and seven-day results, independent security review and redistribution clearance remain open. |
+| Authentication and operations | [Security](SECURITY-REPORT.md), MFA, recovery, sessions, scoped keys, role separation, encrypted data, local setup, upgrade, backup, restore, diagnostics and [scale measurements](PERFORMANCE-REPORT.md) | Local Linux AMD64. Operator SMTP and encrypted bucket tests ran locally. Native ARM64 installation, live object storage, 24-hour and seven-day results, independent security review and redistribution clearance remain open. |
 
 The application has no platform subscription or per-contact billing dependency. Optional messaging, hosting, payment, storage and model providers may charge separately. No commercial licence or resale authorisation is granted by this report.

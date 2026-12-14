@@ -1,0 +1,63 @@
+{
+  "rc2unit": {
+    "tests": 154,
+    "pass": 154,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0
+  },
+  "rc2-finalintegration": {
+    "tests": 157,
+    "pass": 157,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0
+  },
+  "rc2-instfinal": {
+    "tests": 6,
+    "pass": 6,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0
+  },
+  "rc2-browserextra": {
+    "tests": 2,
+    "pass": 2,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0
+  },
+  "chromium": {
+    "passedByShard": [
+      10,
+      9,
+      9
+    ],
+    "workspace": {
+      "errors": [],
+      "violations": []
+    }
+  },
+  "firefox": {
+    "passedByShard": [
+      10,
+      9,
+      9
+    ],
+    "workspace": {
+      "errors": [],
+      "violations": []
+    }
+  },
+  "webkit": {
+    "passedByShard": [
+      10,
+      9,
+      9
+    ],
+    "workspace": {
+      "errors": [],
+      "violations": []
+    }
+  }
+}

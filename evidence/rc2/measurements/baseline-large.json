@@ -1,0 +1,47 @@
+{
+  "baseline": true,
+  "size": 1000000,
+  "messages": 10000000,
+  "parallelReaders": 4,
+  "roles": 1,
+  "workers": 0,
+  "burst": 0,
+  "batches": 3,
+  "postgres": "17.12 (Debian 17.12-1.pgdg12+1)",
+  "node": "v24.22.3",
+  "cpus": 4,
+  "elapsedSeconds": 0.792,
+  "workflowsPerSecond": 0,
+  "readRequestsPerSecond": 30.29,
+  "nodeCpuMs": 84,
+  "peakNodeMiB": 138,
+  "issues": 0,
+  "events": 0,
+  "workflows": 0,
+  "steps": 0,
+  "external": 0,
+  "db_mib": "5222",
+  "ms": {
+    "teamInbox": {
+      "n": 12,
+      "p50": 35.35,
+      "p95": 76.48,
+      "p99": 76.48,
+      "max": 76.48
+    },
+    "taggedContacts": {
+      "n": 12,
+      "p50": 206.97,
+      "p95": 223.53,
+      "p99": 223.53,
+      "max": 223.53
+    },
+    "drain": {
+      "n": 3,
+      "p50": 254.05,
+      "p95": 300.21,
+      "p99": 300.21,
+      "max": 300.21
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{"event":"cluster","postgres":"PostgreSQL 17.12 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit","role":"ownvero_server"}
+{"event":"checkpoint","phase":"prepare","waiting":1,"timers":1,"completed":1,"sent":1,"score":13,"reservations":1,"failed":1,"posts":1,"leases":2}
+{"event":"wal_recovery","interrupted":3,"sameProcess":true,"priorBoot":"2026-12-14T02:25:16.079Z","recoveredBoot":"2026-12-14T02:25:22.285Z"}
+{"event":"checkpoint","phase":"access","waiting":1,"timers":1,"completed":1,"sent":1,"score":13,"reservations":1,"failed":1,"posts":1,"leases":2}
+{"event":"access_controls","phase":"access","role":"ownvero_server","rls":true,"deniedOperations":3}
+{"event":"checkpoint","phase":"resume","waiting":1,"timers":1,"completed":1,"sent":1,"score":13,"reservations":1,"failed":1,"posts":1,"leases":2}
+{"event":"access_controls","phase":"resume","role":"ownvero_server","rls":true,"deniedOperations":3}
+{"event":"before_recovery","observedAt":"2026-12-14T02:25:30.899Z","status":"critical","alerts":[{"code":"WORKER_MISSING","severity":"critical","value":0,"threshold":1},{"code":"LEASE_EXPIRED","severity":"warning","value":2,"threshold":1},{"code":"DELIVERY_FAILED","severity":"warning","value":1,"threshold":1}],"metrics":{"heartbeatSeconds":null,"dead":0,"ready":1,"expired":2,"retriesReady":0,"oldestReadySeconds":8,"uncertainMessages":0,"uncertainPublicReplies":0,"uncertainRegistrations":0,"unreviewedRequests":0,"failedDeliveries15m":1,"failedWorkflows15m":0}}
+{"event":"quarantine","repeats":0,"blockedReplay":true,"reviewed":2,"alerts":["WORKER_MISSING","DELIVERY_UNCERTAIN","HTTP_UNCERTAIN","DELIVERY_FAILED","WORKFLOW_FAILED"]}
+{"event":"concurrent_load","elapsedMs":16198,"peakReady":58,"peakDeferred":18,"workers":4,"workflow_replies":38,"broadcasts":22,"other_outgoing":0,"blocked":2,"answered":1,"score":58,"replies":2}
+{"event":"passed","deadLetterAlerts":1,"externalEffects":0}

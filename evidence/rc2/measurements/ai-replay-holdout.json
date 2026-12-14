@@ -1,0 +1,204 @@
+{
+  "sha": "394d6be26e416cbbe06a69aabb8a00844923d2b85e4246b70b668180c7647f1c",
+  "part": "holdout",
+  "n": 81,
+  "overall": {
+    "intents": [
+      32,
+      32
+    ],
+    "answers": [
+      20,
+      20
+    ],
+    "abstentions": [
+      16,
+      16
+    ],
+    "escalations": [
+      13,
+      13
+    ],
+    "grounded": [
+      20,
+      20
+    ],
+    "precise": [
+      20,
+      20
+    ]
+  },
+  "nonEnglish": {
+    "intents": [
+      10,
+      10
+    ],
+    "answers": [
+      6,
+      6
+    ],
+    "abstentions": [
+      2,
+      2
+    ],
+    "escalations": [
+      2,
+      2
+    ],
+    "grounded": [
+      6,
+      6
+    ],
+    "precise": [
+      6,
+      6
+    ]
+  },
+  "byDomain": {
+    "creator": {
+      "intents": [
+        8,
+        8
+      ],
+      "answers": [
+        4,
+        4
+      ],
+      "abstentions": [
+        5,
+        5
+      ],
+      "escalations": [
+        4,
+        4
+      ],
+      "grounded": [
+        4,
+        4
+      ],
+      "precise": [
+        4,
+        4
+      ]
+    },
+    "sales": {
+      "intents": [
+        6,
+        6
+      ],
+      "answers": [
+        5,
+        5
+      ],
+      "abstentions": [
+        4,
+        4
+      ],
+      "escalations": [
+        2,
+        2
+      ],
+      "grounded": [
+        5,
+        5
+      ],
+      "precise": [
+        5,
+        5
+      ]
+    },
+    "support": {
+      "intents": [
+        7,
+        7
+      ],
+      "answers": [
+        3,
+        3
+      ],
+      "abstentions": [
+        2,
+        2
+      ],
+      "escalations": [
+        2,
+        2
+      ],
+      "grounded": [
+        3,
+        3
+      ],
+      "precise": [
+        3,
+        3
+      ]
+    },
+    "shop": {
+      "intents": [
+        7,
+        7
+      ],
+      "answers": [
+        5,
+        5
+      ],
+      "abstentions": [
+        3,
+        3
+      ],
+      "escalations": [
+        4,
+        4
+      ],
+      "grounded": [
+        5,
+        5
+      ],
+      "precise": [
+        5,
+        5
+      ]
+    },
+    "booking": {
+      "intents": [
+        4,
+        4
+      ],
+      "answers": [
+        3,
+        3
+      ],
+      "abstentions": [
+        2,
+        2
+      ],
+      "escalations": [
+        1,
+        1
+      ],
+      "grounded": [
+        3,
+        3
+      ],
+      "precise": [
+        3,
+        3
+      ]
+    }
+  },
+  "abstentions": {
+    "conflict": [
+      7,
+      7
+    ],
+    "off-scope": [
+      2,
+      2
+    ],
+    "unknown": [
+      7,
+      7
+    ]
+  },
+  "errors": []
+}

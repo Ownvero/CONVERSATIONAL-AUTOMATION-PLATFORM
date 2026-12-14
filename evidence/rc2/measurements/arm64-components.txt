@@ -1,0 +1,118 @@
+node@sha256:622c3b0e8242fe25743fa3f3fcf8bc42470da7a3498d40cb67565acea70951c8
+postgres@sha256:f1f9df4c9786240d91260ddd903d97f1886782bb61d93ac5d73efbb57efddc3c
+postgres (PostgreSQL) 17.12
+{"arch":"arm64","node":"v24.24.0"}
+
+  editor.cjs  880.5kb
+
+⚡ Done in 94ms
+✔ all template graphs are valid, portable and have distinct IDs (1353.774963ms)
+✔ comment template waits for input, keeps contact data local and respects timeout (35.936376ms)
+✔ quick reply validates content and preserves dynamic text (14.672236ms)
+✔ connections replace a port atomically and reject invalid endpoints (145.53624ms)
+✔ multi-step clipboard clones only internal edges, preserves port bindings and deep-copies content (59.877099ms)
+✔ arrangement preserves joins and broken cycles without losing blocks (518.908258ms)
+✔ history groups typing, preserves snapshots, and clears redo after edits (50.087857ms)
+✔ save queue serializes edits that arrive during an acknowledgement (62.447448ms)
+✔ failed autosaves retain the last acknowledged revision and can retry (63.488585ms)
+✔ comment content may use rich formats only after a reply on every path (12.635369ms)
+✔ undo during a save keeps navigation blocked until the reversal is acknowledged (6.390568ms)
+✔ a lost response followed by Undo does not falsely mark the editor as saved (2.296251ms)
+✔ recover only the exact committed revision after a lost save response (15.084456ms)
+ℹ tests 13
+ℹ suites 0
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3054.857877
+
+  gallery.cjs  871.1kb
+
+⚡ Done in 79ms
+✔ the entire gallery has independently specified journeys (101.916605ms)
+✔ Gallery · guide (396.494963ms)
+✔ Gallery · facebook-page (96.186092ms)
+✔ Gallery · concierge (104.077595ms)
+✔ Gallery · booking (67.617839ms)
+✔ Gallery · finder (47.526624ms)
+✔ Gallery · story (48.362669ms)
+✔ Gallery · intake (34.763478ms)
+✔ Gallery · split (83.132755ms)
+✔ Gallery · returns (69.315561ms)
+✔ Gallery · ig-reel-lead-magnet (33.97334ms)
+✔ Gallery · ig-mention-thankyou (68.358969ms)
+✔ Gallery · ig-dm-pricing-intent (15.016826ms)
+✔ Gallery · ig-ad-welcome (19.709376ms)
+✔ Gallery · ig-course-waitlist (21.882514ms)
+✔ Gallery · fb-replay-dm (12.98115ms)
+✔ Gallery · wa-order-status (24.553569ms)
+✔ Gallery · wa-back-in-stock (12.293214ms)
+✔ Gallery · sms-vip-drop (8.653108ms)
+✔ Gallery · email-quote-followup (16.450424ms)
+✔ Gallery · messenger-ad-discount (16.011475ms)
+✔ Gallery · line-product-quiz (23.158419ms)
+✔ Gallery · webhook-crm-sync (35.824784ms)
+✔ Gallery · schedule-renewal-nudge (20.34865ms)
+✔ Gallery · telegram-onboarding (10.201034ms)
+✔ Gallery · viber-vip-concierge (9.319573ms)
+✔ Gallery · contact-score-escalate (9.240906ms)
+✔ Gallery · agency-approval-gate (74.21721ms)
+✔ Gallery · wa-clinic-triage (15.972818ms)
+✔ Gallery · webchat-demo-qualifier (61.109522ms)
+✔ Gallery · sms-appointment-confirm (27.438619ms)
+✔ Gallery · line-salon-booking (21.420713ms)
+✔ Gallery · telegram-bug-report (35.236155ms)
+✔ Gallery · email-support-triage (106.56276ms)
+✔ Gallery · ig-brand-brief (41.311005ms)
+✔ Gallery · ig-newsletter (86.490314ms)
+✔ Gallery · ig-affiliate (26.201983ms)
+✔ Gallery · fb-stockist (37.089831ms)
+✔ Gallery · wa-fit (21.402876ms)
+✔ Gallery · webchat-renewal (22.020188ms)
+✔ Gallery · webchat-access (74.808151ms)
+✔ Gallery · tg-review (20.738986ms)
+✔ Negative replies and rejections leave the contact untagged (252.613408ms)
+ℹ tests 43
+ℹ suites 0
+ℹ pass 43
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2822.924691
+
+  v1-studio-engine.cjs  875.2kb
+
+⚡ Done in 44ms
+✔ template library provides at least 30 distinct, independently validated and simulated templates across channels (795.147927ms)
+✔ Guided Automation compiler produces valid graphs for all creator and business goals without opening the graph editor (106.910555ms)
+✔ graphWarnings detects unresolved variables while ignoring defined and built-in variables (12.490925ms)
+✔ intent trigger matching, secondaryTriggers and business hours conditions evaluate deterministically (397.232355ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1452.496237
+
+  v1-channels.cjs  1.0mb ⚠️
+
+⚡ Done in 87ms
+✔ versioned provider capability registry covers every channel with verification tiers and disabled reasons (22.209196ms)
+✔ resolveChannelState maps all six canonical lifecycle states accurately (30.920619ms)
+✔ Instagram matcher supports word, contains, exact and deterministic intent modes (30.392029ms)
+✔ WhatsApp parameterized templates validate sequential placeholders and build Cloud API components (61.804445ms)
+✔ TikTok Business Messaging enforces geographic, approval and business account eligibility (24.142099ms)
+✔ Instagram and Messenger normalize Click-to-Ad entry points and keep Live comments disabled by default (4.569718ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 327.710355

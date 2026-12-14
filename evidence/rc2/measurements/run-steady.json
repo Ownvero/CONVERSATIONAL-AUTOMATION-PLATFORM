@@ -1,0 +1,68 @@
+{
+  "baseline": false,
+  "size": 1000000,
+  "messages": 600000,
+  "parallelReaders": 4,
+  "roles": 4,
+  "workers": 4,
+  "burst": 12,
+  "batches": 25,
+  "postgres": "17.12 (Debian 17.12-1.pgdg12+1)",
+  "node": "v24.22.3",
+  "cpus": 4,
+  "elapsedSeconds": 12.185,
+  "workflowsPerSecond": 24.62,
+  "readRequestsPerSecond": 16.41,
+  "nodeCpuMs": 3197,
+  "peakNodeMiB": 223,
+  "issues": 0,
+  "events": 300,
+  "workflows": 300,
+  "steps": 600,
+  "external": 0,
+  "db_mib": "1183",
+  "ms": {
+    "teamInbox": {
+      "n": 100,
+      "p50": 25.08,
+      "p95": 44.62,
+      "p99": 125.14,
+      "max": 152.28
+    },
+    "ack": {
+      "n": 300,
+      "p50": 22.35,
+      "p95": 34.92,
+      "p99": 141.49,
+      "max": 144.53
+    },
+    "taggedContacts": {
+      "n": 100,
+      "p50": 21.69,
+      "p95": 46.71,
+      "p99": 61.13,
+      "max": 93.89
+    },
+    "drain": {
+      "n": 25,
+      "p50": 202.94,
+      "p95": 368.53,
+      "p99": 418.21,
+      "max": 418.21
+    },
+    "channels.ingest.claim": {
+      "n": 300,
+      "p50": 67.51,
+      "p95": 136.46,
+      "p99": 239.98,
+      "max": 280.15
+    },
+    "flow.step.claim": {
+      "n": 600,
+      "p50": 46.38,
+      "p95": 106.26,
+      "p99": 217.6,
+      "max": 287.91
+    }
+  }
+}

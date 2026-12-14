@@ -1,6 +1,23 @@
 # Defects and outstanding work
 
-## Current branch · dev/ownvero-v1 · 14 December 2026
+## Active branch · dev/ownvero-v1-rc2 · 14 December 2026
+
+RC2 supersedes the earlier candidate where new evidence is provided. Earlier open entries V1-09 through V1-12 still apply unless narrowed here.
+
+| ID | Status | Finding and verification |
+| --- | --- | --- |
+| R2-01 | Fixed locally | Concurrent TOTP reuse, undated keys, revoked administrator credentials or actions surviving reappointment, reset links surviving access changes, private notes in portable data and cross-workspace attachment references. [Seven reproductions and 12 mutations](docs/security-review.md). |
+| R2-02 | Fixed locally | A PostgreSQL connection loss between statements could terminate the process. During overlapping broadcast delivery, workers could acquire locks in opposing order. Handling the broken client and ordering admitted batches by identity passed the [crash drill](docs/reliability-drill.md). |
+| R2-03 | Fixed locally | Stale pilot restrictions, configuration changes and provider recipient mismatches could consume or misclassify a private reply. [Provider evidence](PROVIDER-ACCEPTANCE.md). Real account acceptance remains open. |
+| R2-04 | Fixed locally | Unsupported provider operations, stale authorisations and capability labels required tighter gating. Tests now check the separate partner contract and disabled Login Kit messaging directly. See [secondary channels](docs/channel-acceptance.md). |
+| R2-05 | Fixed on replay | Three unsupported questions returned irrelevant cited quotes on the first blinded set. Updated matching safeguards passed regression. New unseen data required for generalisation. |
+| R2-06 | Fixed locally | Missing simulator contacts, inaccurate booking, payment and campaign labels, and toast contrast. See [experience checks](docs/experience-acceptance.md). |
+| R2-07 | Partial | Team and contact filters were too slow at scale. Migration 130 adds indexed tenant tags and team lookup. Shared CPU saturation still causes missed targets. See [measurements](PERFORMANCE-REPORT.md). |
+| R2-08 | Operational restriction | Simultaneous migrations on separate test databases in one PostgreSQL cluster raced on ALTER ROLE and gave XX000. Sequential rerun passed. Use one dedicated cluster per installation, serial provisioning and one set of role credentials. |
+| R2-09 | Mitigated | The 100-message history generator hit a statement timeout at 450,000 contacts while other loads ran. Smaller committed batches and a guarded resume completed the 10 million message corpus. |
+| R2-10 | Open gates | No connected live pilot, native ARM64 or Desktop installation, full-day or full-week observation, native assistive technology review or independent distribution approval. Local object storage and SMTP fixtures cannot close external integration gates. |
+
+## Earlier candidate · dev/ownvero-v1 · 14 December 2026
 
 The older entries below record historical findings. The following table supersedes conflicting statements about this candidate.
 

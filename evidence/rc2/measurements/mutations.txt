@@ -1,0 +1,14 @@
+Baseline passed on all 9 local cases
+Rejected expected mutation TOTP_LOGIN
+Rejected expected mutation RECOVERY
+Rejected expected mutation RESET
+Rejected expected mutation KEY_LIFETIME
+Rejected expected mutation ROLE_KEY
+Rejected expected mutation APPROVAL
+Rejected expected mutation CAMPAIGN
+Rejected expected mutation NOTE_PRIVACY
+Rejected expected mutation MEDIA_EXPIRY
+Rejected expected mutation MEDIA_WORKSPACE
+Rejected expected mutation CONTEXT
+Rejected expected mutation EXPORT
+Detected all 12 changes
