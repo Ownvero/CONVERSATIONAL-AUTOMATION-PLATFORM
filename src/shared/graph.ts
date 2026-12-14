@@ -2,6 +2,7 @@ import { inBusinessHours, nextBusinessOpening } from './workflow-time'
 export { inBusinessHours, nextBusinessOpening } from './workflow-time'
 import { extractTemplateVariables, renderTemplate } from './whatsapp'
 import { z } from 'zod'
+import { profile } from './crm'
 
 export type Kind =
   | 'trigger'
@@ -869,7 +870,35 @@ export function simulate(
     while (block && !waiting && steps.length < 500) {
       const d = block.data
       let port = choose(block, vars, input.seed || 'preview', clock)
-      let detail = applyLocal(block, vars)
+      // Render contact changes before validating them. The worker validates the
+      // resulting column, including empty values from unresolved expressions.
+      let detail: string
+      if (block.type === 'update' || block.type === 'tag' || block.type === 'score') {
+        const candidate = { ...vars, contact: { ...vars.contact } }
+        detail = applyLocal(block, candidate)
+        const column =
+          block.type === 'tag'
+            ? 'tags'
+            : block.type === 'score'
+              ? 'score'
+              : d.field.startsWith('fields.')
+                ? 'fields'
+                : d.field
+        const parsed = profile.shape[column as keyof typeof profile.shape].safeParse(
+          candidate.contact[column]
+        )
+        if (!parsed.success) {
+          steps.push({
+            nodeId: block.id,
+            port: 'error',
+            detail: 'The new value fails contact validation for ' + column,
+            ...(flowId ? { flowId } : {}),
+          })
+          return false
+        }
+        vars.contact[column] = parsed.data
+        if (['name', 'tags', 'fields'].includes(column)) vars[column] = parsed.data
+      } else detail = applyLocal(block, vars)
       switch (block.type) {
         case 'trigger':
           detail = 'Started from ' + d.event
