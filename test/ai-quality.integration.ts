@@ -145,3 +145,38 @@ test('automation recovers deterministically on model failure, stops on unsafe ou
     await new Promise<void>((resolve) => server.close(() => resolve()))
   }
 })
+
+test('a matching topic cannot substitute for a requested price or product variant', async () => {
+  await fixture((wid) =>
+    tenant(wid, async (c) => {
+      const source = await call(c, 'source', {
+        kind: 'faq',
+        title: 'Where can I rent the kayaks?',
+        body: 'The boathouse offers free lockers with each kayak rental.',
+      })
+      const shop = await call(c, 'source', {
+        kind: 'faq',
+        title: 'What is the blue jacket made of?',
+        body: 'The blue jacket is made from cotton.',
+      })
+      const reply = (text: string) => runAI(c, { task: 'reply', text })
+      await assert.rejects(reply('How much is kayak rental?'), { handoff: true })
+      await assert.rejects(reply('Does the blue jacket come in green?'), { handoff: true })
+      assert.equal(await reply('What is the blue jacket made of?'), 'The blue jacket is made from cotton.')
+      await call(c, 'source', {
+        ...source,
+        kind: 'faq',
+        title: 'How much is kayak rental?',
+        body: 'Kayak rental costs £20 per hour.',
+      })
+      await call(c, 'source', {
+        ...shop,
+        kind: 'faq',
+        title: 'Does the blue jacket come in green?',
+        body: 'We also make this jacket in green.',
+      })
+      assert.equal(await reply('How much is kayak rental?'), 'Kayak rental costs £20 per hour.')
+      assert.equal(await reply('Does the blue jacket come in green?'), 'We also make this jacket in green.')
+    })
+  )
+})

@@ -177,13 +177,33 @@ export function promptFor(task: Task, instructions: string) {
   )
 }
 
+const money =
+  /(?:\p{Sc}\s*\d|\d[\d.,]*\s*(?:\p{Sc}|(?:usd|eur|gbp|cad|aud|jpy|dollars?|euros?|pounds?)\b)|\b(?:usd|eur|gbp|cad|aud|jpy)\s*\d)/u
+
+// Overlap with a topic alone is weak evidence for a specific attribute.
+// Let staff review unsupported commercial details instead of quoting a
+// related but irrelevant passage or asking a model to fill in the gaps.
+export function unsupportedDetail(question: string, source: { title: string; excerpt: string }) {
+  const query = normalize(question).normalize('NFD').replace(/\p{M}/gu, '')
+  const answer = normalize(source.excerpt)
+  const asksPrice =
+    /\b(?:how much|price|costs?|fees?|precio|cuanto cuesta|combien|prix|wie viel|kostet|preis)\b/
+  const free =
+    /\b(?:(?:is|are|it's|it’s) free|free of charge|no (?:extra )?(?:cost|fee|charge)|complimentary|gratis|gratuit(?:e)?|kostenlos)\b/
+  if (asksPrice.test(query) && !money.test(answer) && !free.test(answer)) return true
+  const variants =
+    /\b(?:red|green|blue|black|white|grey|gray|yellow|purple|pink|brown|navy|beige|teal|gold|silver|xxl|xl|xs|xxs)\b/g
+  const requested = query.match(variants)
+  if (!requested) return false
+  const covered = new Set((normalize(source.title) + ' ' + answer).match(variants))
+  return requested.some((term) => !covered.has(term))
+}
+
 // The model has no live transaction or inventory read capability. Do not let
 // generated drafts assert prices, stock or a completed operation. Exact
 // quotations still follow the separate reviewed-source path.
 function commercialClaim(value: string) {
   const text = normalize(value).normalize('NFD').replace(/\p{M}/gu, '')
-  const money =
-    /(?:\p{Sc}\s*\d|\d[\d.,]*\s*(?:\p{Sc}|(?:usd|eur|gbp|cad|aud|jpy|dollars?|euros?|pounds?)\b)|\b(?:usd|eur|gbp|cad|aud|jpy)\s*\d)/u
   const stock =
     /\b(?:(?:in|out of) stock|sold out|units? (?:left|available)|agotad[oa]s?|en stock|auf lager|ausverkauft)\b/
   const outcome =

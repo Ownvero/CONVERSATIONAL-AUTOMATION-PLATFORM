@@ -29,7 +29,14 @@ import {
   pageUrl,
   maxSource,
 } from './ai-knowledge'
-import { checkedResult, escalation, promptFor, ruleResult, unsafeContent } from './ai-rules'
+import {
+  checkedResult,
+  escalation,
+  promptFor,
+  ruleResult,
+  unsafeContent,
+  unsupportedDetail,
+} from './ai-rules'
 import { indexSemantic, semanticSearch } from './ai-semantic'
 import { threadInsights } from './ai-insights'
 import { gapReport } from './ai-gaps'
@@ -330,6 +337,8 @@ async function assist(c: Ctx, input: unknown, execution?: Execution): Promise<An
   if (conflict)
     return handoff('Matching FAQ answers conflict. A teammate should check which answer is current.')
   const first = sources[0]
+  if (first && unsupportedDetail(message, first))
+    return handoff('The matching source does not cover the requested detail. A teammate should verify it.')
   if (sources.some((h) => unsafeContent(h.title + ' ' + h.excerpt)))
     return handoff('Review the matching knowledge source before replying.')
   const useSource = (): Answer =>
