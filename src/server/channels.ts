@@ -34,7 +34,7 @@ import {
   type Incoming,
   emailAddress,
 } from './channels.events'
-import { allowLive, credentials, hook, refreshJob, saveTemplate, callback } from './channels.connect'
+import { canMessageTikTok, allowLive, credentials, hook, refreshJob, saveTemplate, callback } from './channels.connect'
 export { actions } from './channels.connect'
 
 async function authorizedTemplate(c: Ctx, connection: any, message: any, k: Keys) {
@@ -83,6 +83,8 @@ export async function send(
     !connection ||
     connection.workspace_id !== c.wid ||
     connection.status !== 'connected' ||
+    connection.config?.configuredOnly ||
+    connection.config?.revoked ||
     connection.channel !== identity.channel ||
     !providers.includes(connection.channel) ||
     (identity.connection_id && identity.connection_id !== connection.id)
@@ -94,15 +96,12 @@ export async function send(
       throw permanent('Connect through Meta and enable Instagram sending first.')
   }
   if (connection.channel === 'tiktok') {
-    const { tikTokMessagingEligibility } = await import('./channels.tiktok')
-    const check = tikTokMessagingEligibility(connection.config)
-    if (!check.eligible) throw permanent(check.reason || 'TikTok business messaging is unavailable')
+    if (!canMessageTikTok(connection)) throw permanent('A separate TikTok Business Messaging grant is required')
     message = { ...message, meta: { ...message.meta, tiktokMessagingEligible: true } }
   }
   if (connection.config?.expiresAt && Date.parse(connection.config.expiresAt) <= Date.now())
     throw permanent('Credentials expired. Reconnect this account.')
   const k = credentials(connection)
-  if (connection.channel === 'tiktok' && connection.config?.messagingGrant) k.businessMessaging = true
   let request
   try {
     request = buildRequest(
@@ -249,6 +248,8 @@ async function processEvent(c: Ctx, row: any, e: NormalEvent) {
   if (e.kind === 'receipt')
     await processReceipt(c, row.id, e, Date.now() - new Date(row.received_at).getTime())
   if (e.kind === 'in') {
+    if (row.channel === 'tiktok' && (!canMessageTikTok(row) || e.meta?.businessId !== row.account ||
+        e.meta?.generation !== row.config.generation)) return
     if (row.channel === 'email') await emailContent(e, k, row.account)
     if (row.channel === 'telegram' && e.meta?.callbackId) {
       // Dismiss the spinner when possible. Expiration must not drop a valid message.
@@ -270,7 +271,7 @@ async function processEvent(c: Ctx, row: any, e: NormalEvent) {
   if (e.kind === 'app') {
     if (e.revoked)
       await c.q(
-        "update connections set secret='',config='{}',status='disconnected',updated_at=now() where workspace_id=$1 and id=$2",
+        "update connections set secret='',config='{}',status='revoked',updated_at=now() where workspace_id=$1 and id=$2",
         [c.wid, row.id]
       )
     await c.emit('channel.webhook', { connectionId: row.id, revoked: e.revoked })
@@ -485,6 +486,16 @@ export function routes(app: FastifyInstance) {
         if (contentType !== (channel === 'sms' ? 'application/x-www-form-urlencoded' : 'application/json'))
           continue
         if (!verifySignature(channel, k, raw, req.headers, hook(c, channel, row.id), body)) continue
+        if (channel === 'tiktok' && ['im.message', 'message.receive'].includes((body as any).event)) {
+          const event = body as any
+          const ids = [event.business_id, event.content?.business_id].filter(id => id != null)
+          if (!canMessageTikTok(row) || !ids.length || !ids.every(id => String(id) === row.account)) continue
+          const events = normalize(channel, row.account, k, body)
+          for (const e of events) if (e.kind === 'in') e.meta.generation = row.config.generation
+          await ingest(c, row.id, events)
+          accepted = true
+          continue
+        }
         accepted = true
         if (channel === 'sms') twilio = true
         await ingest(c, row.id, normalize(channel, row.account, k, body))

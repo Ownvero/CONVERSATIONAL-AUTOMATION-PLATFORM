@@ -17,6 +17,7 @@ export type Keys = {
   sid?: string
   waba?: string
   businessMessaging?: boolean
+  businessId?: string
 }
 export type Endpoint = {
   url: string
@@ -34,9 +35,13 @@ export const twilio = 'https://api.twilio.com/2010-04-01/Accounts'
 export const line = 'https://api.line.me/v2/bot'
 export const viber = 'https://chatapi.viber.com/pa'
 export const viberHeaders = (k: Keys) => ({ 'X-Viber-Auth-Token': k.token! })
-// JSON message tokens from Viber can exceed Number.MAX_SAFE_INTEGER.
+// Preserve exact provider identifiers when a webhook uses unquoted 64-bit integers.
 export function preserveToken(key: string, value: any, context?: { source?: string }) {
-  return key === 'message_token' && typeof value === 'number' ? context?.source : value
+  if (typeof value !== 'number') return value
+  if (key === 'message_token') return context?.source
+  if (!Number.isSafeInteger(value) && /(?:^|_)id$/.test(key) && /^\d+$/.test(context?.source || ''))
+    return context?.source
+  return value
 }
 export const telegram = 'https://api.telegram.org/bot'
 export const graph = (channel: string) => (channel === 'instagram' ? ig : fb)
@@ -169,6 +174,32 @@ const textLimits = {
   viber: 7000,
 }
 
+export function buildTikTokBusinessMessage(
+  account: string,
+  k: Keys,
+  conversationOrRecipient: string,
+  text: string,
+  referralCode?: string
+) {
+  if (!k.token) throw permanent('TikTok Business Messaging access token is missing.')
+  if (!text.trim() || text.length > 2000)
+    throw permanent('TikTok Business Messaging text must be 1 to 2,000 characters.')
+  if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(conversationOrRecipient))
+    throw permanent('Invalid TikTok Business Messaging recipient or conversation identifier.')
+  return jsonPost(
+    'https://business-api.tiktok.com/open_api/v1.3' + '/business/message/send/',
+    {
+      business_id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).parse(account),
+      recipient_type: 'CONVERSATION',
+      recipient: conversationOrRecipient,
+      message_type: 'TEXT',
+      text: { body: text },
+      ...(referralCode ? { referral_context: { ref: referralCode.slice(0, 250) } } : {}),
+    },
+    { 'Access-Token': k.token }
+  )
+}
+
 export function buildRequest(
   channel: Provider,
   account: string,
@@ -189,20 +220,9 @@ export function buildRequest(
   if (channel === 'tiktok') {
     if (!keys.businessMessaging || !meta.tiktokMessagingEligible)
       throw permanent('TikTok business messaging is unavailable')
-    if (media || labels || cards || !text.trim() || text.length > 2000)
-      throw permanent('TikTok Business Messaging supports text replies up to 2,000 characters')
-    return jsonPost(
-      'https://business-api.tiktok.com/open_api/v1.3/business/message/send/',
-      {
-        business_id: account,
-        recipient_type: 'CONVERSATION',
-        recipient: address,
-        message_type: 'TEXT',
-        text: { body: text },
-        ...(meta.source ? { referral_context: { ref: String(meta.source).slice(0, 250) } } : {}),
-      },
-      { 'Access-Token': keys.token! }
-    )
+    if (keys.businessId !== account || media || labels || cards || waTemplate || typeof text !== 'string')
+      throw permanent('TikTok Business Messaging supports text replies to the verified account only')
+    return buildTikTokBusinessMessage(account, keys, address, text, meta.source)
   }
   if (
     typeof text !== 'string' ||

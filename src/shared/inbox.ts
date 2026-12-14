@@ -60,7 +60,7 @@ export const defaultHours: TeamHours = {
   slaMinutes: defaultSlaMinutes,
 }
 export function checkAttachment(channel: string, type: string, caption: string): string {
-  if (['line', 'viber'].includes(channel)) return 'Use a text link for attachments on this channel.'
+  if (['line', 'viber', 'tiktok'].includes(channel)) return 'Use a text link for attachments on this channel.'
   if (channel === 'instagram' && type === 'file') return 'Instagram supports images, audio and video only.'
   if (caption) {
     if (channel === 'messenger' || channel === 'instagram' || (channel === 'whatsapp' && type === 'audio'))
@@ -75,6 +75,7 @@ export const textLimits: Record<string, number> = {
   viber: 7000,
   instagram: 1000,
   messenger: 2000,
+  tiktok: 2000,
   whatsapp: 4096,
   telegram: 4096,
   email: 10000,

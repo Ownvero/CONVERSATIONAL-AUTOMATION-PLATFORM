@@ -4,6 +4,7 @@ import { type Ctx, type Action, fail, id, hash } from './core'
 import { currentComment, matchRule, testUsername } from './instagram'
 import { eventTrigger } from '../shared/instagram'
 import { approved } from './instagram-meta'
+import { canMessageTikTok } from './channels.connect'
 import { queueMessage } from './deliveries'
 import { pauseConversation, trigger } from './engine'
 import { suppressContact } from './crm-contacts'
@@ -129,7 +130,9 @@ export async function inbound(c: Ctx, e: Incoming) {
   const contactId = identity.contact_id
   const identityId = identity.id
   const instagram = e.channel === 'instagram'
-  const referral = instagram && type === 'referral' && e.meta?.instagramWindow === true
+  const referral = type === 'referral' && (instagram
+    ? e.meta?.instagramWindow === true
+    : ['messenger', 'whatsapp', 'tiktok'].includes(e.channel) && !!e.at && e.meta?.replyWindow === true)
   const at = messageTime(referral ? 'message' : type, e.at)
   if (at)
     await c.q(
@@ -168,6 +171,7 @@ export async function inbound(c: Ctx, e: Incoming) {
     await suppressContact(c, contactId, 'Inbound STOP · ' + e.channel)
     return { ...received, suppressed: true }
   }
+  if (type === 'referral' && !referral && ['whatsapp', 'messenger', 'tiktok'].includes(e.channel)) return received
   if (!convo.human && identity.consent !== 'revoked') {
     const [person] = await c.q('select suppressed from contacts where workspace_id=$1 and id=$2', [
       c.wid,
@@ -278,7 +282,12 @@ async function list(c: Ctx, b: any) {
 
 // Mirror the delivery worker's live-send restrictions before enqueuing a
 // manual message. A rejected private reply must not consume a comment.
-function manualBlock(c: Ctx, v: any): string | null {
+async function manualBlock(c: Ctx, v: any): Promise<string | null> {
+  if (v.configured_only) return 'Finish registering this account before replying.'
+  if (v.channel === 'tiktok') {
+    const [connection] = await c.q('select * from connections where workspace_id=$1 and id=$2', [c.wid, v.connection_id])
+    if (!canMessageTikTok(connection)) return 'TikTok Business Messaging is unavailable for this account.'
+  }
   if (v.suppressed || v.consent === 'revoked') return 'Contact has opted out.'
   if (v.connection_status !== 'connected')
     return v.unified ? 'Reconnect Instagram to reply.' : 'This channel is offline.'
@@ -299,7 +308,7 @@ async function thread(c: Ctx, b: any) {
     (v.status='open' and v.first_reply_at is null and v.sla_due_at is not null and v.sla_due_at<now()) as sla_breached,
     i.channel,i.consent,i.last_inbound,i.address,i.connection_id,k.name as connection,k.status as connection_status,
     (i.channel='instagram' and coalesce(k.config->>'unified','false')='true') as unified,
-    k.config->>'expiresAt' as expires_at
+    k.config->'configuredOnly' as configured_only, k.config->>'expiresAt' as expires_at
     from conversations v join contacts a on a.id=v.contact_id and a.workspace_id=v.workspace_id
     join identities i on i.id=v.identity_id and i.workspace_id=v.workspace_id
     left join connections k on k.workspace_id=v.workspace_id and k.id=i.connection_id where v.workspace_id=$1 and v.id=$2`,
@@ -338,12 +347,13 @@ async function thread(c: Ctx, b: any) {
           [c.wid, detail.connection_id]
         )
       : []
-  const restricted = manualBlock(c, detail)
+  const restricted = await manualBlock(c, detail)
   delete detail.expires_at
   const blocked =
     restricted ||
     allowed({
       channel: detail.channel,
+      meta: { tiktokMessagingEligible: detail.channel === 'tiktok' },
       consent: detail.consent,
       suppressed: detail.suppressed,
       lastInbound: detail.last_inbound,
@@ -441,7 +451,7 @@ async function send(c: Ctx, b: any) {
   const [v] = await c.q(
     `select v.*,i.channel,i.consent,i.last_inbound,i.connection_id,a.suppressed,k.status as connection_status,
     (i.channel='instagram' and coalesce(k.config->>'unified','false')='true') as unified,
-    k.config->>'expiresAt' as expires_at from conversations v
+    k.config->'configuredOnly' as configured_only, k.config->>'expiresAt' as expires_at from conversations v
     join identities i on i.workspace_id=v.workspace_id and i.id=v.identity_id
     join contacts a on a.workspace_id=v.workspace_id and a.id=v.contact_id
     left join connections k on k.workspace_id=v.workspace_id and k.id=i.connection_id
@@ -501,7 +511,7 @@ async function send(c: Ctx, b: any) {
     if (p.body.length > textLimits[v.channel])
       fail('Shorten this message to ' + textLimits[v.channel] + ' characters')
     if (v.status === 'resolved') fail('Reopen this conversation to reply')
-    const restricted = manualBlock(c, v)
+    const restricted = await manualBlock(c, v)
     if (restricted) fail(restricted)
     if (v.unified && Buffer.byteLength(p.body, 'utf8') > 1000)
       fail('Shorten the Instagram message to fit 1,000 bytes.')
@@ -538,7 +548,7 @@ async function send(c: Ctx, b: any) {
       meta.template = { name: template.name, language: template.language }
     }
     const reason = allowed({
-      meta,
+      meta: { ...meta, tiktokMessagingEligible: v.channel === 'tiktok' },
       channel: v.channel,
       consent: v.consent,
       suppressed: v.suppressed,

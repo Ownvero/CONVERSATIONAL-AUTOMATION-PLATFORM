@@ -259,7 +259,8 @@ async function requestApproval(c: Ctx, r: Run, target: Block) {
 
 export async function consume(c: Ctx, e: FlowEvent) {
   const handled = new Set<string>()
-  if (e.type !== 'message' || !e.identityId) return handled
+  const referralReply = e.type === 'referral' && e.meta?.replyWindow === true && !e.meta?.referralOnly
+  if ((e.type !== 'message' && !referralReply) || !e.identityId) return handled
   const waits = await c.q<Run>(
     `select * from flow_runs where workspace_id=$1 and identity_id=$2
    and contact_id=$3 and status='waiting' and due_at>clock_timestamp() order by id for update`,
