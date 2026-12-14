@@ -103,7 +103,9 @@ export function Launch({ summary: s, days }: { summary: Summary; days: number })
             : !s.approved
               ? 'Sending is disabled on this installation.'
               : s.keyword
-                ? 'Comments matching “' + s.keyword + '” trigger a private reply with your link.'
+                ? s.keyword
+                  ? 'New matches for “' + s.keyword + '” trigger a reply.'
+                  : 'Your automation is active.'
                 : s.enabled + ' rules are enabled across your accounts.'
   return (
     <article className="card launch">
@@ -280,6 +282,7 @@ export function Walkthrough() {
                 <Check size={15} />
               </div>
               <div className="walk-bubble">{response}</div>
+              {blocked && <small>Only rules with public replies enabled can post this fallback.</small>}
             </>
           ) : (
             <p>
