@@ -52,11 +52,73 @@ export const filters = z
   })
   .strict()
 export type Filters = z.infer<typeof filters>
+export const consentPurposes = ['marketing', 'transactional', 'support', 'service_updates'] as const
+export type ConsentPurpose = (typeof consentPurposes)[number]
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM 24-hour time')
+export const quietHoursSchema = z.object({
+  enabled: z.boolean().default(false),
+  timezone: z.string().trim().min(1).max(64).default('UTC'),
+  start: hhmm.default('22:00'),
+  end: hhmm.default('08:00'),
+})
+export type QuietHours = z.infer<typeof quietHoursSchema>
+
+export const recurrenceSchema = z.object({
+  frequency: z.enum(['none', 'daily', 'weekly', 'monthly']).default('none'),
+  timezone: z.string().trim().min(1).max(64).default('UTC'),
+})
+export type Recurrence = z.infer<typeof recurrenceSchema>
+
+function tzClockMinutes(timezone: string, at: Date): number {
+  let parts: Intl.DateTimeFormatPart[]
+  try {
+    parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone || 'UTC',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(at)
+  } catch {
+    parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'UTC',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(at)
+  }
+  const h = Number(parts.find((p) => p.type === 'hour')?.value || '0') % 24
+  const m = Number(parts.find((p) => p.type === 'minute')?.value || '0')
+  return h * 60 + m
+}
+function parseMinutes(v: string): number {
+  const [h, m] = v.split(':').map(Number)
+  return (h || 0) * 60 + (m || 0)
+}
+export function inQuietHours(q?: Partial<QuietHours> | null, now = new Date()): boolean {
+  if (!q?.enabled || !q.start || !q.end || q.start === q.end) return false
+  const cur = tzClockMinutes(q.timezone || 'UTC', now)
+  const start = parseMinutes(q.start)
+  const end = parseMinutes(q.end)
+  return start < end ? cur >= start && cur < end : cur >= start || cur < end
+}
+export function nextQuietHoursEnd(q: Partial<QuietHours>, now = new Date()): Date {
+  if (!inQuietHours(q, now)) return now
+  const end = parseMinutes(q.end || '08:00')
+  const cur = tzClockMinutes(q.timezone || 'UTC', now)
+  const deltaMin = cur < end ? end - cur : 1440 - cur + end
+  return new Date(now.getTime() + Math.max(1, deltaMin) * 60000)
+}
+
 export const campaign = z
   .object({
     name: small.pipe(z.string().min(1)),
     connectionId: z.uuid(),
     filters: filters.default({}),
+    excludeFilters: filters.optional(),
+    quietHours: quietHoursSchema.optional(),
+    recurrence: recurrenceSchema.optional(),
+    requireApproval: z.boolean().optional(),
     rate: z.number().int().min(1).max(600),
     scheduledAt: z.iso.datetime().optional(),
     steps: z
@@ -128,7 +190,7 @@ export function formatMessage(message: string, contact: { name: string; fields: 
   )
 }
 
-export function parseCsv(csv: string) {
+export function parseCsv(csv: string, mapping?: Record<string, string>) {
   const result = Papa.parse<Record<string, string>>(csv, {
     header: true,
     skipEmptyLines: 'greedy',
@@ -136,12 +198,35 @@ export function parseCsv(csv: string) {
   })
   if (result.errors.length || result.meta.renamedHeaders || !result.data.length || result.data.length > 5000)
     throw Error('Check the CSV headers and row sizes. Import 1–5,000 contacts at a time.')
-  const headers = result.meta.fields || []
+  const map = mapping
+    ? Object.fromEntries(
+        Object.entries(mapping)
+          .filter(([k, v]) => k.trim() && v.trim())
+          .map(([k, v]) => [k.trim().toLowerCase(), v.trim().toLowerCase()])
+      )
+    : undefined
+  const rows = map
+    ? result.data.map((raw) => {
+        const mapped: Record<string, string> = {}
+        const usedSources = new Set<string>()
+        for (const [target, source] of Object.entries(map)) {
+          if (raw[source] !== undefined) {
+            mapped[target] = raw[source]
+            usedSources.add(source)
+          }
+        }
+        for (const [k, v] of Object.entries(raw)) {
+          if (!usedSources.has(k) && mapped[k] === undefined) mapped[k] = v
+        }
+        return mapped
+      })
+    : result.data
+  const headers = map ? [...new Set([...(result.meta.fields || []), ...Object.keys(map)])] : result.meta.fields || []
   const prospectra =
     headers.includes('named_work_email') || (headers.includes('company_email') && headers.includes('lead_id'))
   if (!prospectra && !headers.some((s) => ['name', 'email', 'first_name', 'phone'].includes(s)))
     throw Error('Use name, email, first_name or phone in the header')
-  return result.data.map((r, index) => {
+  return rows.map((r, index) => {
     const email = (prospectra ? r.named_work_email || r.company_email : r.email)?.trim() || ''
     const rawPhone =
       (prospectra ? r.direct_business_phone || r.company_phone : r.phone)?.trim().replace(/[\s()-]/g, '') ||
@@ -163,9 +248,12 @@ export function parseCsv(csv: string) {
       'source',
       'fields',
     ])
-    const fields: Record<string, unknown> = Object.fromEntries(
-      Object.entries(r).filter(([k, v]) => v && !skip.has(k))
-    )
+    const fields: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(r)) {
+      if (!v || skip.has(k)) continue
+      const key = k.startsWith('fields.') ? k.slice(7) : k
+      if (fieldName.safeParse(key).success) fields[key] = v
+    }
     if (r.fields) {
       let obj
       try {

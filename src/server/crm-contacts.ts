@@ -1,6 +1,15 @@
 import { z } from 'zod'
 import { type Action, type Ctx, fail, id } from './core'
-import { profile, filters, parseCsv, exportCsv, type Filters, type Profile } from '../shared/crm'
+import {
+  consentPurposes,
+  profile,
+  filters,
+  parseCsv,
+  exportCsv,
+  type ConsentPurpose,
+  type Filters,
+  type Profile,
+} from '../shared/crm'
 import { trigger, mergeRuns } from './engine'
 
 export const uuid = z.uuid()
@@ -80,14 +89,18 @@ export async function activity(
     })
 }
 
-async function record(c: Ctx, contactId: string, identity: string | null, status: string, source: string) {
-  await c.q('insert into consents(contact_id,identity_id,status,source,user_id) values($1,$2,$3,$4,$5)', [
-    contactId,
-    identity,
-    status,
-    source,
-    c.uid || null,
-  ])
+async function record(
+  c: Ctx,
+  contactId: string,
+  identity: string | null,
+  status: string,
+  source: string,
+  purpose: ConsentPurpose = 'marketing'
+) {
+  await c.q(
+    'insert into consents(contact_id,identity_id,status,source,user_id,purpose) values($1,$2,$3,$4,$5,$6)',
+    [contactId, identity, status, source, c.uid || null, purpose]
+  )
 }
 export async function suppressContact(c: Ctx, contactId: string, source: string) {
   await getPerson(c, contactId, true)
@@ -96,11 +109,13 @@ export async function suppressContact(c: Ctx, contactId: string, source: string)
     contactId,
   ])
   const addresses = await c.q(
-    "update identities set consent='revoked' where workspace_id=$1 and contact_id=$2 returning *",
+    `update identities set consent='revoked',
+     purposes=jsonb_build_object('marketing','revoked','transactional','revoked','support','revoked','service_updates','revoked')
+     where workspace_id=$1 and contact_id=$2 returning *`,
     [c.wid, contactId]
   )
-  for (const a of addresses) await record(c, contactId, a.id, 'revoked', source)
-  await record(c, contactId, null, 'suppressed', source)
+  for (const a of addresses) await record(c, contactId, a.id, 'revoked', source, 'marketing')
+  await record(c, contactId, null, 'suppressed', source, 'marketing')
   await c.emit('contact.suppressed', { contactId })
 }
 
@@ -277,22 +292,32 @@ export const contacts: Record<string, Action> = {
     role: 'admin',
     run: async (c, b) => {
       const p = await getPerson(c, b.id, true),
-        status = z.enum(['granted', 'revoked']).parse(b.status)
+        status = z.enum(['granted', 'revoked']).parse(b.status),
+        purpose = z.enum(consentPurposes).default('marketing').parse(b.purpose)
       if (p.suppressed && status === 'granted') fail('Review global suppression before recording consent')
       const args = [c.wid, p.id, uuid.parse(b.identityId)]
-      if (status === 'granted')
+      if (status === 'granted' && purpose === 'marketing')
         await c.q(
           'delete from crm_suppressions s using identities i where i.workspace_id=$1 and i.contact_id=$2 and i.id=$3 and s.workspace_id=$1 and s.fingerprint=crm_fingerprint(i.workspace_id,i.channel,i.address)',
           args
         )
-      const [i] = await c.q(
-        'update identities set consent=$4 where workspace_id=$1 and contact_id=$2 and id=$3 returning id,consent',
-        [...args, status]
-      )
-      if (!i || i.consent !== status) fail('Unable to update this identity')
-      await record(c, p.id, i.id, status, evidence.parse(b.source))
-      await c.emit('contact.consent', { contactId: p.id, status })
-      return { ok: true }
+      const [i] =
+        purpose === 'marketing'
+          ? await c.q(
+              `update identities set consent=$4,
+               purposes=coalesce(purposes,'{}'::jsonb)||jsonb_build_object($5::text,$4::text)
+               where workspace_id=$1 and contact_id=$2 and id=$3 returning id,consent,purposes`,
+              [...args, status, purpose]
+            )
+          : await c.q(
+              `update identities set purposes=coalesce(purposes,'{}'::jsonb)||jsonb_build_object($5::text,$4::text)
+               where workspace_id=$1 and contact_id=$2 and id=$3 returning id,consent,purposes`,
+              [...args, status, purpose]
+            )
+      if (!i || i.purposes?.[purpose] !== status) fail('Unable to update this identity')
+      await record(c, p.id, i.id, status, evidence.parse(b.source), purpose)
+      await c.emit('contact.consent', { contactId: p.id, status, purpose })
+      return { ok: true, purpose, status }
     },
   },
   'contacts/merge': {
@@ -410,33 +435,69 @@ export const contacts: Record<string, Action> = {
   'contacts/import': {
     role: 'editor',
     run: async (c, b) => {
+      const mapping = z.record(z.string().max(80), z.string().max(80)).optional().parse(b.mapping)
+      const dedupe = z.enum(['skip', 'update']).default('skip').parse(b.dedupe)
       let profiles
       try {
-        profiles = parseCsv(z.string().min(1).max(5000000).parse(b.csv))
+        profiles = parseCsv(z.string().min(1).max(5000000).parse(b.csv), mapping)
       } catch (e) {
         return fail((e as Error).message)
       }
       if (b.confirm === true) await c.q('select pg_advisory_xact_lock(hashtextextended($1, 7))', [c.wid])
       const existing = await c.q(
-        `select lower(email) email,phone from contacts where workspace_id=$1 and (lower(email)=any($2::text[]) or phone=any($3::text[]))`,
+        `select id,lower(email) email,phone,tags,fields from contacts where workspace_id=$1 and (lower(email)=any($2::text[]) or phone=any($3::text[]))`,
         [c.wid, profiles.map((p) => p.email).filter(Boolean), profiles.map((p) => p.phone).filter(Boolean)]
       )
-      const emails = new Set(existing.map((e) => e.email)),
-        phones = new Set(existing.map((e) => e.phone))
-      const fresh = profiles.filter((p) => {
-        if ((p.email && emails.has(p.email)) || (p.phone && phones.has(p.phone))) return false
-        emails.add(p.email)
-        phones.add(p.phone)
-        return true
-      })
-      if (b.confirm === true) {
-        await c.q(
-          'insert into contacts(name,email,phone,source,stage,score,tags,fields) select * from jsonb_to_recordset($1) as r(name text,email text,phone text,source text,stage text,score int,tags text[],fields jsonb)',
-          [JSON.stringify(fresh)]
-        )
-        await c.emit('contacts.imported', { count: fresh.length })
+      const byEmail = new Map<string, any>()
+      const byPhone = new Map<string, any>()
+      for (const e of existing) {
+        if (e.email) byEmail.set(e.email, e)
+        if (e.phone) byPhone.set(e.phone, e)
       }
-      return { count: fresh.length, skipped: profiles.length - fresh.length, sample: fresh.slice(0, 3) }
+      const seenEmails = new Set<string>(),
+        seenPhones = new Set<string>()
+      const fresh: Profile[] = []
+      const updates: { id: string; p: Profile; prev: any }[] = []
+      let skipped = 0
+      for (const p of profiles) {
+        if ((p.email && seenEmails.has(p.email)) || (p.phone && seenPhones.has(p.phone))) {
+          skipped++
+          continue
+        }
+        if (p.email) seenEmails.add(p.email)
+        if (p.phone) seenPhones.add(p.phone)
+        const match = (p.email && byEmail.get(p.email)) || (p.phone && byPhone.get(p.phone))
+        if (match) {
+          if (dedupe === 'update') updates.push({ id: match.id, p, prev: match })
+          else skipped++
+        } else {
+          fresh.push(p)
+        }
+      }
+      if (b.confirm === true) {
+        if (fresh.length) {
+          await c.q(
+            'insert into contacts(name,email,phone,source,stage,score,tags,fields) select * from jsonb_to_recordset($1) as r(name text,email text,phone text,source text,stage text,score int,tags text[],fields jsonb)',
+            [JSON.stringify(fresh)]
+          )
+        }
+        for (const u of updates) {
+          const mergedTags = [...new Set([...(u.prev.tags || []), ...u.p.tags])]
+          const mergedFields = { ...(u.prev.fields || {}), ...u.p.fields }
+          await c.q(
+            `update contacts set name=coalesce(nullif($3,''),name),stage=coalesce(nullif($4,''),stage),
+             tags=$5,fields=$6,updated_at=clock_timestamp() where workspace_id=$1 and id=$2`,
+            [c.wid, u.id, u.p.name, u.p.stage, mergedTags, mergedFields]
+          )
+        }
+        await c.emit('contacts.imported', { count: fresh.length, updated: updates.length })
+      }
+      return {
+        count: fresh.length,
+        updated: updates.length,
+        skipped,
+        sample: fresh.slice(0, 3),
+      }
     },
   },
   'contacts/export': {

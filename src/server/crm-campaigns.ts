@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { campaign, formatMessage, type Campaign } from '../shared/crm'
+import { campaign, formatMessage, inQuietHours, nextQuietHoursEnd, type Campaign } from '../shared/crm'
 import { allowed } from '../shared/policy'
 import { type Ctx, type Action, id, fail } from './core'
 import { queueMessage } from './deliveries'
@@ -50,14 +50,29 @@ async function account(c: Ctx, d: Campaign) {
   return acc
 }
 
+function hasFilters(f?: Campaign['excludeFilters']): boolean {
+  if (!f) return false
+  return Object.values(f).some((v) => v !== undefined && v !== '')
+}
+
 // Take the first eligible identity per person. Count and launch use the same
 // selection; the worker and the outbound service independently recheck policy.
 function audience(c: Ctx, d: Campaign, testId?: string, search?: string) {
   const { where, params } = selection(c.wid, d.filters)
+  let clause = where
+  if (hasFilters(d.excludeFilters)) {
+    const ex = selection(c.wid, d.excludeFilters!)
+    const offset = params.length - 1
+    const exWhere = ex.where.replace(/\$(\d+)/g, (_, n) => (n === '1' ? '$1' : '$' + (Number(n) + offset)))
+    params.push(...ex.params.slice(1))
+    clause += ` and not (${exWhere})`
+  }
   params.push(d.connectionId)
   let from = `from contacts p join identities i on i.workspace_id=p.workspace_id and i.contact_id=p.id
  left join conversations v on v.workspace_id=i.workspace_id and v.identity_id=i.id
- where ${where} and i.connection_id=$${params.length} and i.consent='granted' and not p.suppressed and not coalesce(v.human,false)
+ where ${clause} and i.connection_id=$${params.length} and i.consent='granted'
+ and coalesce(i.purposes->>'marketing',i.consent)='granted'
+ and not p.suppressed and not coalesce(v.human,false)
  and not exists(select from crm_suppressions s where s.workspace_id=$1 and s.fingerprint=crm_fingerprint($1,i.channel,i.address))`
   if (testId) {
     params.push(testId)
@@ -126,19 +141,25 @@ async function create(c: Ctx, b: any) {
     )
     if (!draft) fail('Draft changed. Reopen the latest version.', 409)
   }
+  const initialStatus =
+    mode === 'draft' ? 'draft' : !testId && d.requireApproval ? 'pending_approval' : 'scheduled'
   const [row] = await c.q(
-    `insert into campaigns(id,name,connection_id,channel,filters,steps,rate,test,scheduled_at,status) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict do nothing returning id`,
+    `insert into campaigns(id,name,connection_id,channel,filters,exclude_filters,quiet_hours,recurrence,steps,rate,test,scheduled_at,status)
+     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) on conflict do nothing returning id`,
     [
       requestId,
       d.name,
       acc.id,
       acc.channel,
       d.filters,
+      d.excludeFilters || {},
+      d.quietHours || {},
+      d.recurrence || {},
       JSON.stringify(d.steps),
       d.rate,
       !!testId,
       date,
-      mode === 'draft' ? 'draft' : 'scheduled',
+      initialStatus,
     ]
   )
   if (!row) fail('This request was already processed. Refresh your campaigns.', 409)
@@ -161,10 +182,84 @@ async function create(c: Ctx, b: any) {
   )
   if (!count) fail('There are no eligible recipients')
   if (!testId && b.expectedEligible !== count) fail('Audience size changed. Review the audience again.', 409)
+  if (initialStatus === 'pending_approval') {
+    await c.emit('campaign.pending_approval', { id: row.id, count })
+    return { id: row.id, count, status: 'pending_approval' }
+  }
   await schedule(c, row.id, date)
   await c.emit('campaign.scheduled', { id: row.id, count, test: !!testId })
-  return { id: row.id, count }
+  return { id: row.id, count, status: 'scheduled' }
 }
+
+function nextRecurringDate(from: Date, frequency: string): Date {
+  const next = new Date(from.getTime())
+  if (frequency === 'daily') next.setUTCDate(next.getUTCDate() + 1)
+  else if (frequency === 'weekly') next.setUTCDate(next.getUTCDate() + 7)
+  else if (frequency === 'monthly') next.setUTCMonth(next.getUTCMonth() + 1)
+  if (next.getTime() <= Date.now()) return new Date(Date.now() + 60000)
+  return next
+}
+
+async function spawnNextRecurrence(c: Ctx, a: any) {
+  const freq = a.recurrence?.frequency
+  if (a.test || !freq || freq === 'none') return
+  const nextAt = nextRecurringDate(new Date(a.scheduled_at), freq)
+  const rootId = a.parent_campaign_id || a.id
+  const nextId = id()
+  const steps = a.steps as Step[]
+  const synthetic: Campaign = {
+    name: a.name,
+    connectionId: a.connection_id,
+    filters: a.filters || {},
+    excludeFilters: hasFilters(a.exclude_filters) ? a.exclude_filters : undefined,
+    quietHours: a.quiet_hours?.enabled ? a.quiet_hours : undefined,
+    recurrence: a.recurrence,
+    rate: a.rate,
+    steps,
+  }
+  const { from, params } = audience(c, synthetic)
+  await c.q(
+    `insert into campaigns(id,name,connection_id,channel,filters,exclude_filters,quiet_hours,recurrence,steps,rate,test,scheduled_at,status,parent_campaign_id)
+     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,'scheduled',$12)`,
+    [
+      nextId,
+      a.name,
+      a.connection_id,
+      a.channel,
+      a.filters || {},
+      a.exclude_filters || {},
+      a.quiet_hours || {},
+      a.recurrence || {},
+      JSON.stringify(steps),
+      a.rate,
+      nextAt,
+      rootId,
+    ]
+  )
+  params.push(nextId, nextAt)
+  const cid = '$' + (params.length - 1),
+    at = '$' + params.length
+  const split = steps.some((s) => !!s.b)
+  const [{ count }] = await bulkQuery(
+    c,
+    `with recipients as (select distinct on (p.id) p.id contact_id,i.id identity_id ${from} order by p.id,i.id),
+ added as (insert into campaign_targets(campaign_id,contact_id,identity_id,variant,due_at)
+ select ${cid}::uuid,contact_id,identity_id,${split ? `case when mod(get_byte(sha256(convert_to(${cid}::text||identity_id::text,'UTF8')),0),2)=0 then 'A' else 'B' end` : "'A'"},${at} from recipients returning id)
+ select count(*)::int count from added`,
+    params
+  )
+  if (!count) {
+    await c.q("update campaigns set status='cancelled',updated_at=now() where workspace_id=$1 and id=$2", [
+      c.wid,
+      nextId,
+    ])
+    await c.emit('campaign.recurrence_skipped', { parentId: rootId, reason: 'No eligible recipients' })
+    return
+  }
+  await schedule(c, nextId, nextAt)
+  await c.emit('campaign.scheduled', { id: nextId, count, recurring: true, parentId: rootId })
+}
+
 export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
   if (kind !== 'crm.tick') fail('Unknown campaign job')
   const args = [c.wid, uuid.parse(b.campaignId)]
@@ -176,6 +271,16 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
   if (!a) return
   if (a.scheduled_at > new Date()) {
     await schedule(c, a.id, a.scheduled_at)
+    return
+  }
+  // Enforce campaign quiet hours: defer waiting sends until quiet window ends.
+  if (inQuietHours(a.quiet_hours)) {
+    const resumeAt = nextQuietHoursEnd(a.quiet_hours)
+    await c.q(
+      `update campaign_targets set due_at=greatest(due_at,$3) where workspace_id=$1 and campaign_id=$2 and status='waiting'`,
+      [...args, resumeAt]
+    )
+    await schedule(c, a.id, resumeAt)
     return
   }
   const steps = a.steps as Step[]
@@ -193,7 +298,7 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
   }
   const batch = Math.min(40, Math.ceil(a.rate / 4))
   const due = await c.q(
-    `select t.id,t.identity_id,t.step,t.variant,p.name,p.fields,p.suppressed,i.channel,i.last_inbound,i.consent,v.human,
+    `select t.id,t.identity_id,t.step,t.variant,p.name,p.fields,p.suppressed,i.channel,i.last_inbound,i.consent,i.purposes,v.human,
  exists(select from crm_suppressions s where s.workspace_id=$1 and s.fingerprint=crm_fingerprint($1,i.channel,i.address)) blocked
  from campaign_targets t
  join identities i on i.workspace_id=t.workspace_id and i.id=t.identity_id
@@ -208,7 +313,9 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
     const url = a.channel === 'email' ? unsubscribe(c.wid, t.identity_id) : undefined
     const rendered = render(step, t, t.variant, a.channel, url)
     const meta = { subject: rendered.subject, template: step.template, unsubscribeUrl: url }
+    const marketingBlocked = t.purposes?.marketing === 'revoked' ? 'Marketing consent revoked' : ''
     const blocked =
+      marketingBlocked ||
       allowed({
         channel: t.channel,
         suppressed: t.suppressed || t.blocked,
@@ -259,7 +366,9 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
     ...args,
     complete ? 'completed' : 'running',
   ])
-  if (!complete) {
+  if (complete) {
+    await spawnNextRecurrence(c, a)
+  } else {
     const floor = Date.now() + Math.max(1000, (due.length * 60000) / a.rate)
     const poll = state.pending || !state.next_at ? Date.now() + 15000 : Infinity
     await schedule(c, a.id, new Date(Math.max(floor, Math.min(state.next_at?.getTime() ?? Infinity, poll))))
@@ -283,12 +392,28 @@ export const campaigns: Record<string, Action> = {
   },
   'campaigns/preview': { role: 'editor', read: true, run: preview },
   'campaigns/create': { role: 'editor', run: create },
+  'campaigns/approve': {
+    role: 'admin',
+    run: async (c, b) => {
+      const args = [c.wid, uuid.parse(b.id)]
+      const [a] = await c.q(
+        `update campaigns set status='scheduled',approved_by=$3,approved_at=now(),updated_at=now()
+         where workspace_id=$1 and id=$2 and status='pending_approval' returning id,scheduled_at`,
+        [...args, c.uid || null]
+      )
+      if (!a) fail('This campaign is not awaiting approval', 409)
+      const due = new Date(Math.max(Date.now(), new Date(a.scheduled_at).getTime()))
+      await schedule(c, a.id, due)
+      await c.emit('campaign.approved', { id: a.id, approvedBy: c.uid })
+      return { id: a.id, status: 'scheduled' }
+    },
+  },
   'campaigns/cancel': {
     role: 'editor',
     run: async (c, b) => {
       const args = [c.wid, uuid.parse(b.id)]
       const [a] = await c.q(
-        "update campaigns set status='cancelled',updated_at=now() where workspace_id=$1 and id=$2 and status in ('scheduled','running') returning id",
+        "update campaigns set status='cancelled',updated_at=now() where workspace_id=$1 and id=$2 and status in ('pending_approval','scheduled','running') returning id",
         args
       )
       if (!a) fail('This campaign can no longer be stopped')

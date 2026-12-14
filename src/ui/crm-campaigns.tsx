@@ -25,6 +25,7 @@ const eligibleChannels = ['sms', 'email', 'whatsapp', 'telegram']
 function tone(status: string) {
   if (['delivered', 'read', 'completed', 'sent'].includes(status)) return 'green'
   if (['failed', 'blocked', 'uncertain'].includes(status)) return 'red'
+  if (status === 'pending_approval') return 'amber'
   if (['queued', 'scheduled', 'running', 'waiting'].includes(status)) return 'blue'
   if (status === 'demo') return 'purple'
   return 'gray'
@@ -224,8 +225,17 @@ function Composer({
     connectionId: source?.connection_id || accounts[0]?.id || '',
     steps: source?.steps || [{ body: '', subject: '', delay: 0 }],
     filters: source?.filters || {},
+    excludeFilters: source?.exclude_filters && Object.keys(source.exclude_filters).length ? source.exclude_filters : undefined,
+    quietHours: source?.quiet_hours?.enabled
+      ? source.quiet_hours
+      : { enabled: false, timezone: 'UTC', start: '22:00', end: '08:00' },
+    recurrence: source?.recurrence?.frequency ? source.recurrence : { frequency: 'none', timezone: 'UTC' },
+    requireApproval: false,
     rate: source?.rate || 30,
   })
+  const [excludeSeg, setExcludeSeg] = useState(
+    source?.exclude_filters && Object.keys(source.exclude_filters).length ? 'snapshot' : ''
+  )
   const [time, setTime] = useState(
     source?.scheduled_at && new Date(source.scheduled_at) > new Date() ? localDate(source.scheduled_at) : ''
   )
@@ -513,6 +523,108 @@ function Composer({
               </Button>
             </div>
           )}
+          <div className="crm-grid">
+            <label className="field">
+              Exclude segment (optional)
+              <select
+                value={excludeSeg}
+                onChange={(e) => {
+                  const sid = e.target.value
+                  setExcludeSeg(sid)
+                  set({
+                    ...v,
+                    excludeFilters:
+                      sid === 'snapshot'
+                        ? source?.exclude_filters
+                        : options.segments.find((s: any) => s.id === sid)?.filters || undefined,
+                  })
+                }}
+              >
+                <option value="">No exclusion</option>
+                {source?.exclude_filters && Object.keys(source.exclude_filters).length > 0 && (
+                  <option value="snapshot">Saved exclusion</option>
+                )}
+                {options.segments.map((s: any) => (
+                  <option value={s.id} key={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Recurring schedule
+              <select
+                value={v.recurrence?.frequency || 'none'}
+                onChange={(e) =>
+                  set({
+                    ...v,
+                    recurrence: {
+                      frequency: e.target.value as 'none' | 'daily' | 'weekly' | 'monthly',
+                      timezone: v.recurrence?.timezone || 'UTC',
+                    },
+                  })
+                }
+              >
+                <option value="none">One-time</option>
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="monthly">Monthly</option>
+              </select>
+            </label>
+          </div>
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={!!v.quietHours?.enabled}
+              onChange={(e) =>
+                set({
+                  ...v,
+                  quietHours: {
+                    enabled: e.target.checked,
+                    timezone: v.quietHours?.timezone || 'UTC',
+                    start: v.quietHours?.start || '22:00',
+                    end: v.quietHours?.end || '08:00',
+                  },
+                })
+              }
+            />
+            Enforce quiet hours (defer sends outside daytime window)
+          </label>
+          {v.quietHours?.enabled && (
+            <div className="crm-grid">
+              <label className="field">
+                Quiet start
+                <input
+                  type="time"
+                  value={v.quietHours.start}
+                  onChange={(e) => set({ ...v, quietHours: { ...v.quietHours!, start: e.target.value } })}
+                />
+              </label>
+              <label className="field">
+                Quiet end
+                <input
+                  type="time"
+                  value={v.quietHours.end}
+                  onChange={(e) => set({ ...v, quietHours: { ...v.quietHours!, end: e.target.value } })}
+                />
+              </label>
+              <label className="field">
+                Timezone
+                <input
+                  value={v.quietHours.timezone}
+                  onChange={(e) => set({ ...v, quietHours: { ...v.quietHours!, timezone: e.target.value } })}
+                />
+              </label>
+            </div>
+          )}
+          <label className="row">
+            <input
+              type="checkbox"
+              checked={!!v.requireApproval}
+              onChange={(e) => set({ ...v, requireApproval: e.target.checked })}
+            />
+            Require admin approval before sending
+          </label>
           <label className="field">
             Schedule start in local time, or leave blank to send immediately
             <input type="datetime-local" value={time} onChange={(e) => setTime(e.target.value)} />
@@ -543,12 +655,12 @@ function Report({
   reload: () => void
   copy: () => void
 }) {
-  const { edit } = useAccess()
+  const { edit, admin } = useAccess()
   const [offset, page] = useState(0)
   const [confirm, stop] = useState(false)
   const { busy, run } = useTask()
   const { data, error } = useData('campaigns/report', { id: item.id, offset })
-  const active = ['running', 'scheduled'].includes(item.status)
+  const active = ['pending_approval', 'running', 'scheduled'].includes(item.status)
   return (
     <Modal
       title={item.name}
@@ -562,9 +674,28 @@ function Report({
           <div className="crm-inline">
             <Badge tone={tone(item.status)}>{item.status}</Badge>
             {item.test && <Badge tone="purple">Test</Badge>}
+            {item.recurrence?.frequency && item.recurrence.frequency !== 'none' && (
+              <Badge tone="blue">{item.recurrence.frequency}</Badge>
+            )}
           </div>
           {edit && (
             <div className="crm-actions">
+              {item.status === 'pending_approval' && admin && (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await api('campaigns/approve', { id: item.id })
+                      reload()
+                      close()
+                      toast.success('Campaign approved and scheduled')
+                    })
+                  }
+                >
+                  Approve & schedule
+                </Button>
+              )}
               <Button size="sm" variant="outline" onClick={copy}>
                 {item.status === 'draft' ? 'Edit draft' : 'Duplicate'}
               </Button>
