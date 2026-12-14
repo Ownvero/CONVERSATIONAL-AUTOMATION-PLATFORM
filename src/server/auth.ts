@@ -77,12 +77,12 @@ async function identity(req: FastifyRequest) {
   const result = await pool.query(
     bearer
       ? `select k.id as key_id,k.user_id,k.workspace_id,k.scopes,m.role from api_keys k
-         join members m using(workspace_id,user_id)
+         join members m using(workspace_id,user_id) join workspaces w on w.id=k.workspace_id and w.demo=$2
          where k.digest=$1 and (k.expires_at is null or k.expires_at>now())`
       : `select s.id as session_id,s.user_id,s.workspace_id,null as scopes,m.role from sessions s
-         join members m using(workspace_id,user_id)
+         join members m using(workspace_id,user_id) join workspaces w on w.id=s.workspace_id and w.demo=$2
          where s.id=$1 and expires_at>now()`,
-    [digest]
+    [digest, preview]
   )
   if (!result.rowCount) fail('Sign in to continue.', 401)
   const ident = result.rows[0]
@@ -128,14 +128,18 @@ export const actions: Record<string, Action> = {
       const [user] = await c.q('select id,name,email from users where id=$1', [c.uid])
       const {
         rows: [mfa],
-      } = await pool.query('select mfa_enabled,mfa_enrolled_at from users where id=$1', [c.uid])
+      } = c.demo
+        ? { rows: [] }
+        : await pool.query('select mfa_enabled,mfa_enrolled_at from users where id=$1', [c.uid])
       const [workspace] = await c.q('select id,name,settings,demo from workspaces where id=$1', [c.wid])
-      const { rows: workspaces } = c.demo
-        ? { rows: [{ ...workspace, role: c.role }] }
-        : await pool.query(
-            'select w.id,w.name,w.demo,m.role from members m join workspaces w on w.id=m.workspace_id where user_id=$1 order by w.name',
-            [c.uid]
-          )
+      // The hosted demo has one isolated visitor workspace and one database connection.
+      const { rows: workspaces } =
+        process.env.NEXT_PUBLIC_OWNVERO_DEMO === '1'
+          ? { rows: [{ ...workspace, role: c.role }] }
+          : await pool.query(
+              'select w.id,w.name,w.demo,m.role from members m join workspaces w on w.id=m.workspace_id where user_id=$1 and w.demo=$2 order by w.name',
+              [c.uid, c.demo]
+            )
       return {
         user: {
           ...user,
@@ -358,10 +362,11 @@ export function authRoutes(app: FastifyInstance) {
       })
       .parse(req.body)
     const demo = preview && input.demo === true
+    if (preview && !demo) fail('Use the sample workspace in preview mode.', 403)
     const result = await pool.query(
       `select u.id,u.password,u.mfa_enabled,u.mfa_secret,m.workspace_id
        from users u join members m on m.user_id=u.id join workspaces w on w.id=m.workspace_id
-       where u.email=$1 and (not $2 or w.demo) order by w.demo,w.created_at limit 1`,
+       where u.email=$1 and w.demo=$2 order by w.created_at,w.id limit 1`,
       [demo ? 'preview@ownvero.invalid' : input.email || '', demo]
     )
     const account = result.rows[0]
@@ -560,9 +565,9 @@ export function authRoutes(app: FastifyInstance) {
       `select left(s.id,16) as ref, s.id=$2 as current, s.workspace_id, w.name as workspace_name,
               s.created_at, s.last_seen_at, s.expires_at, s.user_agent, s.ip_hint
        from sessions s join workspaces w on w.id=s.workspace_id
-       where s.user_id=$1 and s.expires_at>now()
+       where s.user_id=$1 and s.expires_at>now() and w.demo=$3
        order by s.created_at desc`,
-      [auth.user_id, current]
+      [auth.user_id, current, preview]
     )
     return { sessions: rows }
   })
@@ -571,10 +576,10 @@ export function authRoutes(app: FastifyInstance) {
     const auth = await identity(req)
     if (auth.scopes) fail('Session management requires a browser session.', 403)
     const { ref } = z.object({ ref: z.string().regex(/^[0-9a-f]{16}$/i) }).parse(req.body)
-    const res = await pool.query('delete from sessions where user_id=$1 and left(id,16)=$2', [
-      auth.user_id,
-      ref.toLowerCase(),
-    ])
+    const res = await pool.query(
+      'delete from sessions where user_id=$1 and left(id,16)=$2 and workspace_id in (select id from workspaces where demo=$3)',
+      [auth.user_id, ref.toLowerCase(), preview]
+    )
     if (!res.rowCount) fail('Session not found.', 404)
     return { ok: true }
   })
@@ -582,10 +587,10 @@ export function authRoutes(app: FastifyInstance) {
     checkOrigin(req)
     const auth = await identity(req)
     if (auth.scopes) fail('Session management requires a browser session.', 403)
-    const res = await pool.query('delete from sessions where user_id=$1 and id<>$2', [
-      auth.user_id,
-      cookie(req),
-    ])
+    const res = await pool.query(
+      'delete from sessions where user_id=$1 and id<>$2 and workspace_id in (select id from workspaces where demo=$3)',
+      [auth.user_id, cookie(req), preview]
+    )
     return { revoked: res.rowCount || 0 }
   })
   app.get('/api/v1/auth/config', async () => ({ preview }))
@@ -602,8 +607,8 @@ export function authRoutes(app: FastifyInstance) {
     if (auth.scopes) fail('Switch workspaces with a browser session.', 403)
     const { id } = z.object({ id: z.uuid() }).parse(req.body)
     const r = await pool.query(
-      'update sessions set workspace_id=$2 where id=$1 and workspace_id=$3 and expires_at>now() and exists(select from members m where m.workspace_id=$2 and m.user_id=sessions.user_id)',
-      [cookie(req), id, auth.workspace_id]
+      'update sessions set workspace_id=$2 where id=$1 and workspace_id=$3 and expires_at>now() and exists(select from members m join workspaces w on w.id=m.workspace_id where m.workspace_id=$2 and m.user_id=sessions.user_id and w.demo=$4)',
+      [cookie(req), id, auth.workspace_id, preview]
     )
     if (!r.rowCount) fail('No access to this workspace.', 403)
     return { ok: true }

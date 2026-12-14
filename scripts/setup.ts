@@ -8,6 +8,8 @@ const pass = preview
   : await password(z.string().min(12).max(256).parse(process.env.ADMIN_PASSWORD))
 const owner = await transaction(async (db) => {
   await db.query('select pg_advisory_xact_lock(4643381)')
+  if ((await db.query('select from workspaces where demo <> $1 limit 1', [preview])).rowCount)
+    throw Error('Use a separate empty database for preview and live installations.')
   const [existing] = (
     await db.query(
       'select u.id,m.workspace_id from users u join members m on m.user_id=u.id where u.email=$1 limit 1',
