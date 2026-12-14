@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { type Ctx, type Action, fail, id, hash } from './core'
-import { matchRule, testUsername } from './instagram'
+import { currentComment, matchRule, testUsername } from './instagram'
+import { eventTrigger } from '../shared/instagram'
 import { approved } from './instagram-meta'
 import { queueMessage } from './deliveries'
 import { pauseConversation, trigger } from './engine'
@@ -127,7 +128,9 @@ export async function inbound(c: Ctx, e: Incoming) {
   }
   const contactId = identity.contact_id
   const identityId = identity.id
-  const at = messageTime(type, e.at)
+  const instagram = e.channel === 'instagram'
+  const referral = instagram && type === 'referral' && e.meta?.instagramWindow === true
+  const at = messageTime(referral ? 'message' : type, e.at)
   if (at)
     await c.q(
       'update identities set last_inbound=greatest(last_inbound,$3) where workspace_id=$1 and id=$2',
@@ -158,7 +161,10 @@ export async function inbound(c: Ctx, e: Incoming) {
   )
   const received = { contactId, identityId, conversationId, channel: e.channel, messageId: message.id }
   await c.emit('message.received', received)
-  if (['message', 'story', 'mention'].includes(type) && (stopped(text) || meta.action === 'STOP')) {
+  if (
+    (['message', 'story', 'mention'].includes(type) || (referral && !meta.referralOnly)) &&
+    (stopped(text) || meta.action === 'STOP')
+  ) {
     await suppressContact(c, contactId, 'Inbound STOP · ' + e.channel)
     return { ...received, suppressed: true }
   }
@@ -167,22 +173,49 @@ export async function inbound(c: Ctx, e: Incoming) {
       c.wid,
       contactId,
     ])
-    // A Unified Login account has one comment rule. Do not also fire the
-    // legacy flow template, whose opening DM may omit the requested link.
-    if (!person.suppressed && type === 'comment' && e.channel === 'instagram' && connection.config?.unified) {
-      const reply = await matchRule(c, connection.id, text, meta)
-      if (reply) await queueMessage(c, { identityId, ...reply })
-    } else if (!person.suppressed)
-      await trigger(c, {
-        type,
-        eventId: digest,
-        contactId,
-        identityId,
-        conversationId,
-        channel: e.channel,
+    if (person.suppressed) return received
+    const event = {
+      type,
+      eventId: digest,
+      contactId,
+      identityId,
+      conversationId,
+      channel: e.channel,
+      text,
+      meta,
+    }
+    const triggerType = instagram && connection.config?.unified && eventTrigger(type, meta.live)
+    if (triggerType) {
+      if (type === 'referral' && !referral) return received
+      const reply = await matchRule(
+        c,
+        connection.id,
         text,
-        meta,
-      })
+        { ...meta, eventAt: e.at, eventId: digest },
+        triggerType
+      )
+      if (type === 'comment') {
+        // An account rule owns a matching comment. Unmatched comments may
+        // enter Studio only after the admin explicitly enables that route.
+        if (reply) await queueMessage(c, { identityId, ...reply })
+        else if (
+          !meta.live &&
+          !testUsername() &&
+          approved() &&
+          connection.config.studioCommentsAt &&
+          currentComment(meta.commentAt, new Date(connection.config.studioCommentsAt))
+        )
+          await trigger(c, event)
+        return received
+      }
+      // A correlated wait has priority over new guided and graph responses.
+      if (reply) {
+        const consumed = await trigger(c, event, true)
+        if (!consumed) await queueMessage(c, { identityId, ...reply })
+        return received
+      }
+    }
+    await trigger(c, event)
   }
   return received
 }
@@ -482,7 +515,7 @@ async function send(c: Ctx, b: any) {
     if (restricted) fail(restricted)
     if (v.unified && Buffer.byteLength(p.body, 'utf8') > 1000)
       fail('Shorten the Instagram message to fit 1,000 bytes.')
-    if (v.unified && file) fail('Use a text reply with a link for this Instagram connection.')
+    if (p.comment && file) fail('Private comment replies must be text only.')
     const meta: Record<string, any> = {}
     if (p.comment) {
       const [comment] = await c.q(

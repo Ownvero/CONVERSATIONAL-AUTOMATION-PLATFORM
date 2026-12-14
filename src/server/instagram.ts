@@ -8,11 +8,14 @@ import {
   matches,
   matchRuleText,
   replyBytes,
-  validKeyword,
+  validRuleText,
+  type InstagramTriggerType,
   type InstagramMatchMode,
 } from '../shared/instagram'
 import {
   approved,
+  liveEntitled,
+  missingGrant,
   testAudience,
   graphCall,
   instagramAccount,
@@ -31,9 +34,9 @@ const editable = key.extend({
   revision: z.uuid().nullable().optional(),
 })
 const triggerTypeSchema = z
-  .enum(['comment', 'story_reply', 'story_mention', 'dm_keyword', 'ad_referral'])
+  .enum(['comment', 'story_reply', 'story_mention', 'dm_keyword', 'ad_referral', 'live_comment'])
   .default('comment')
-const matchModeSchema = z.enum(['word', 'contains', 'exact', 'intent']).default('word')
+const matchModeSchema = z.enum(['word', 'contains', 'exact', 'intent', 'any']).default('word')
 const input = editable.extend({
   createNew: z.boolean().optional(),
   name: z.string().trim().min(1).max(120).optional(),
@@ -46,9 +49,9 @@ const input = editable.extend({
   triggerType: triggerTypeSchema,
   matchMode: matchModeSchema,
   priority: z.number().int().min(1).max(1000).default(100),
-  keyword: z.string().trim().min(1).max(500),
+  keyword: z.string().trim().max(500).default(''),
   message: z.string().trim().min(1).max(800),
-  link: z.string().trim().max(800),
+  link: z.string().trim().max(800).default(''),
   publicReply: z.string().trim().max(450).default(''),
   enabled: z.boolean(),
 })
@@ -103,7 +106,9 @@ export const actions: Record<string, Action> = {
       )
       const rule = rules.find((r) => r.is_primary) || rules[0] || null
       const activity = await c.q(
-        `select a.*,m.conversation_id from instagram_activity a
+        `select a.*,m.conversation_id,m.meta->>'mediaId' as media_id,m.meta->>'source' as source,
+   m.meta->>'instagramRuleName' as rule_name,m.meta->>'readAt' as read_at,m.status as delivery_status
+   from instagram_activity a
    left join messages m on m.id=a.message_id and m.workspace_id=a.workspace_id
    where a.connection_id=$1 order by a.created_at desc,a.id desc limit 26 offset $2`,
         [connectionId, offset]
@@ -121,6 +126,11 @@ export const actions: Record<string, Action> = {
         activity: activity.slice(0, 25),
         more: activity.length > 25,
         approved: approved(),
+        liveEntitled: liveEntitled(),
+        studioCommentsAt: n.config.studioCommentsAt,
+        username: n.config.verifiedName || n.name,
+        grantedScopes: n.config.grantedScopes ?? null,
+        subscribedFields: n.config.subscribedFields || ['comments', 'messages'],
         testUsername: testUsername(),
         invalidAudience: testAudience() === null,
         registered: await registered(c, n),
@@ -128,6 +138,32 @@ export const actions: Record<string, Action> = {
         retryAt: retryAt && retryAt.getTime() > Date.now() + 1000 ? retryAt : null,
         reconnect,
       }
+    },
+  },
+  'instagram/studio-comments': {
+    role: 'admin',
+    run: async (c, b) => {
+      const { connectionId, enabled } = key.extend({ enabled: z.boolean() }).parse(b)
+      const n = await account(c, connectionId, true)
+      if (enabled) {
+        if (!approved() || testAudience())
+          fail('Studio requires sending enabled and the test filter removed.', 403)
+        if (!(await registered(c, n))) fail('Reconnect Instagram first.')
+        try {
+          tokenOf(n)
+        } catch {
+          fail('Reconnect Instagram first.')
+        }
+        const reason = missingGrant(n, true)
+        if (reason) fail(reason)
+      }
+      const studioCommentsAt = enabled ? new Date().toISOString() : null
+      await c.q('update connections set config=config||$2::jsonb,updated_at=now() where id=$1', [
+        n.id,
+        { studioCommentsAt },
+      ])
+      await c.emit('instagram.studio', { connectionId, enabled })
+      return { studioCommentsAt }
     },
   },
   'instagram/rules': {
@@ -148,26 +184,59 @@ export const actions: Record<string, Action> = {
     run: async (c, b) => {
       const { connectionId } = key.parse(b)
       const n = await account(c, connectionId)
-      const res = await graphCall(
-        tokenOf(n),
-        instagramAccount.parse(n.account) + '/media?fields=id,caption,media_type,media_product_type,permalink,timestamp&limit=25'
-      )
-      return Array.isArray(res?.data) ? res.data : []
+      try {
+        const res = await graphCall(
+          tokenOf(n),
+          instagramAccount.parse(n.account) +
+            '/media?fields=id,caption,media_type,media_product_type,permalink,timestamp&limit=25'
+        )
+        // Exclude pagination URLs (which may carry credentials).
+        return z
+          .array(
+            z.object({
+              id: instagramAccount,
+              caption: z.string().optional(),
+              media_type: z.string().optional(),
+              media_product_type: z.string().optional(),
+              timestamp: z.string().optional(),
+              permalink: z.string().optional(),
+            })
+          )
+          .parse(res?.data)
+      } catch (e) {
+        fail(e instanceof MetaError ? e.message : 'Instagram did not return a list of posts.', 502)
+      }
     },
   },
   'instagram/save': {
     role: 'admin',
     run: async (c, b) => {
       const p = input.parse(b)
-      if (p.matchMode === 'word' && !p.keyword.split(/[,|]/).every((k) => validKeyword(k)))
-        fail('Enter one keyword of up to 60 letters, numbers or underscores.')
+      if (!validRuleText(p.keyword, p.matchMode))
+        fail(
+          'Enter terms separated by commas. Whole words can contain up to 60 letters, numbers or underscores.'
+        )
+      if (p.createNew && p.ruleId) fail('Choose an existing rule or create a new one.')
+      if (p.matchMode === 'any') p.keyword = ''
+      if (p.publicReply && p.triggerType !== 'comment') fail('Public replies require a post or reel comment.')
+      if (p.mediaId && !['comment', 'story_reply', 'live_comment'].includes(p.triggerType))
+        fail('Choose a post, live broadcast or story trigger for this ID.')
       const n = await account(c, p.connectionId, true)
       if (!p.createNew) await checkRevision(c, p.connectionId, p.revision, p.ruleId)
       if (p.link) secureURL(p.link)
-      else if (!p.ruleId && !p.createNew) secureURL(p.link)
+
       if (replyBytes(p.message, p.link) > 1000) fail('Shorten the message or link to fit 1,000 bytes.')
       if (p.enabled) {
         if (!approved()) fail('Sending is disabled by the installation owner.', 403)
+        const reason = missingGrant(n, ['comment', 'live_comment'].includes(p.triggerType))
+        if (reason) fail(reason)
+        if (testAudience() && !['comment', 'live_comment'].includes(p.triggerType))
+          fail('Test mode allows comments from the approved username only.')
+        if (
+          p.triggerType === 'live_comment' &&
+          (!liveEntitled() || !n.config.subscribedFields?.includes('live_comments'))
+        )
+          fail('Register Live comments for this entitled account before enabling this rule.')
         try {
           tokenOf(n)
         } catch {
@@ -176,12 +245,18 @@ export const actions: Record<string, Action> = {
         if (!(await registered(c, n))) fail('Reconnect Instagram to register comments and messages.')
       }
       let r: any
-      if (p.createNew) {
+      if (
+        p.createNew ||
+        (!p.ruleId &&
+          !(await c.q('select 1 from instagram_rules where connection_id=$1 and is_primary', [n.id])).length)
+      ) {
         const [{ count }] = await c.q(
           'select count(*)::int as count from instagram_rules where connection_id=$1',
           [n.id]
         )
         if (count >= 50) fail('Limit of 50 concurrent rules per Instagram account reached.')
+      }
+      if (p.createNew) {
         ;[r] = await c.q(
           `insert into instagram_rules(connection_id,is_primary,name,media_id,trigger_type,match_mode,priority,keyword,message,link,public_reply,enabled_at)
            values($1,false,$2,$3,$4,$5,$6,$7,$8,$9,$10,case when $11 then clock_timestamp() end)
@@ -271,8 +346,9 @@ export const actions: Record<string, Action> = {
   'instagram/delete': {
     role: 'admin',
     run: async (c, b) => {
-      const { connectionId, ruleId } = key.extend({ ruleId: z.uuid() }).parse(b)
+      const { connectionId, ruleId, revision } = editable.extend({ ruleId: z.uuid() }).parse(b)
       await account(c, connectionId, true)
+      await checkRevision(c, connectionId, revision, ruleId)
       const [deleted] = await c.q(
         'delete from instagram_rules where connection_id=$1 and id=$2 returning id',
         [connectionId, ruleId]
@@ -358,14 +434,16 @@ export async function onError(c: Ctx, n: any, m: any, kind: string, error: unkno
 // actual creation time. Resolve it from Graph in the worker, never at ingress.
 export async function prepareComment(c: Ctx, n: any, e: Incoming) {
   if (!instagramAccount.safeParse(e.meta?.commentId).success || e.address === n.account) return false
-  const rules = await c.q(
-    `select * from instagram_rules where connection_id=$1 and trigger_type='comment' and enabled_at is not null order by priority asc, created_at asc`,
-    [n.id]
+  if (e.meta.live && !liveEntitled()) return false
+  const [{ since }] = await c.q(
+    'select min(enabled_at) as since from instagram_rules where connection_id=$1 and trigger_type=$2',
+    [n.id, e.meta.live ? 'live_comment' : 'comment']
   )
-  const earliest = rules.reduce<Date | null>(
-    (min, r) => (!min || r.enabled_at < min ? r.enabled_at : min),
-    null
-  )
+  const studio =
+    !e.meta.live && n.config.studioCommentsAt && !testAudience() && approved()
+      ? new Date(n.config.studioCommentsAt)
+      : null
+  const earliest = studio && (!since || studio < since) ? studio : since
   if (!earliest || n.received_at < earliest) return false
   const audience = testAudience()
   if (audience === null) return false
@@ -405,27 +483,53 @@ export async function matchRule(
   connectionId: string,
   text: string,
   meta: any,
-  triggerType: 'comment' | 'story_reply' | 'story_mention' | 'dm_keyword' | 'ad_referral' = 'comment'
+  triggerType: InstagramTriggerType = 'comment'
 ) {
   const rules = await c.q(
     `select * from instagram_rules where connection_id=$1 and trigger_type=$2 and enabled_at is not null
      order by case when media_id<>'' then 0 else 1 end, priority asc, created_at asc for share`,
     [connectionId, triggerType]
   )
+  const comment = triggerType === 'comment' || triggerType === 'live_comment'
+  const messageAt = Date.parse(meta.eventAt)
+  if (
+    !comment &&
+    (!meta.eventId ||
+      !Number.isFinite(messageAt) ||
+      messageAt > Date.now() ||
+      Date.now() - messageAt >= 86400000 ||
+      testAudience())
+  )
+    return
   for (const rule of rules) {
-    if (triggerType === 'comment' && !currentComment(meta.commentAt, rule.enabled_at)) continue
-    if (rule.media_id && rule.media_id !== String(meta.mediaId || meta.source || '')) continue
+    if (comment ? !currentComment(meta.commentAt, rule.enabled_at) : messageAt < rule.enabled_at.getTime())
+      continue
+    if (
+      rule.media_id &&
+      ![meta.mediaId, meta.source, meta.originalMediaId].some((id) => String(id) === rule.media_id)
+    )
+      continue
     const mode = (rule.match_mode || 'word') as InstagramMatchMode
-    if (!matchRuleText(text, rule.keyword, mode)) continue
+    const options = triggerType === 'ad_referral' ? [text, meta.referralRef, meta.adId] : [text]
+    if (!options.some((value) => typeof value === 'string' && matchRuleText(value, rule.keyword, mode)))
+      continue
     return {
       body: composeReply(rule.message, rule.link),
-      key:
-        triggerType === 'comment'
-          ? 'igdm:' + hash(connectionId + '/' + meta.commentId)
-          : 'igrule:' + hash(connectionId + '/' + rule.id + '/' + (meta.eventId || meta.commentId || text)),
+      key: comment
+        ? 'igdm:' + hash(connectionId + '/' + meta.commentId)
+        : 'igrule:' + hash(connectionId + '/' + meta.eventId),
       meta: {
         ...(meta.commentId ? { commentId: meta.commentId, commentAt: meta.commentAt } : {}),
         instagramRuleId: rule.id,
+        instagramRuleName: rule.name,
+        eventAt: meta.eventAt,
+        triggerType,
+        mediaId: meta.mediaId,
+        mediaType: meta.mediaType,
+        source: meta.source,
+        adId: meta.adId,
+        originalMediaId: meta.originalMediaId,
+        ...(meta.live ? { live: true, liveEntitled: liveEntitled() } : {}),
         instagramRevision: rule.revision,
         testUsername: meta.testUsername,
         publicReply: rule.public_reply,
@@ -438,17 +542,28 @@ export async function guard(c: Ctx, n: any, m: any) {
   if (!approved()) return 'Sending disabled by installation owner.'
   if (testUsername() && (!m.meta.instagramRevision || m.meta.testUsername !== testUsername()))
     return 'Only the approved test commenter can receive an automated reply.'
+  const permission = missingGrant(n, !!m.meta.commentId)
+  if (permission) return permission
+  if (m.meta.live && !liveEntitled()) return 'Live comments are disabled.'
+  if (
+    m.meta.commentId &&
+    m.run_id &&
+    !currentComment(m.meta.commentAt, n.config.studioCommentsAt ? new Date(n.config.studioCommentsAt) : null)
+  )
+    return 'Studio comments were disabled or changed.'
+  if (m.meta.eventAt && !m.meta.commentId && !(Date.now() - Date.parse(m.meta.eventAt) < 86400000))
+    return 'This request is older than 24 hours.'
   if (m.meta.instagramRevision) {
     const [active] = await c.q(
       `select 1 from instagram_rules where connection_id=$1 and revision=$2 and enabled_at is not null
        and ($3::timestamptz is null or enabled_at<=$3::timestamptz) for share`,
-      [n.id, m.meta.instagramRevision, m.meta.commentAt || null]
+      [n.id, m.meta.instagramRevision, m.meta.commentAt || m.meta.eventAt || null]
     )
     if (!active) return 'The automation was paused or changed.'
   }
 }
 export async function queuePublic(c: Ctx, m: any, kind: 'public' | 'fallback') {
-  if (!m.meta.instagramRevision || !m.meta.commentId || (kind === 'public' && !m.meta.publicReply)) return
+  if (!m.meta.instagramRevision || !m.meta.commentId || m.meta.live || !m.meta.publicReply) return
   await c.q('insert into instagram_public(message_id,kind) values($1,$2) on conflict do nothing', [
     m.id,
     kind,

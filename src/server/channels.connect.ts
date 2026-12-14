@@ -230,8 +230,7 @@ async function scheduleRefresh(c: Ctx, connectionId: string, generation: string,
   await c.job('channels.refresh', { connectionId, generation }, 'channels.refresh/' + generation, due)
 }
 async function refresh(c: Ctx, row: any) {
-  if (row.channel === 'instagram' && row.config.unified)
-    fail('Reconnect Instagram through Meta to renew this token.')
+  if (row.channel === 'instagram' && row.config.unified) return instagram.refreshUnified(c, row)
   if (row.channel === 'tiktok') {
     const k = credentials(row)
     if (!k.clientKey || !k.appSecret || !k.refreshToken || row.status !== 'connected')
@@ -498,10 +497,12 @@ async function choose(c: Ctx, b: any) {
 
 async function subscribe(c: Ctx, b: any) {
   allowLive(c)
-  const row = await getConnection(c, b, true)
+  const row = await getConnection(c, b, true, true)
   if (row.channel === 'instagram' && row.config.unified) {
+    if (!row.secret) return { ok: false, error: 'Reconnect Instagram to register the account.' }
     try {
-      await instagram.subscribeAccount(row.account, instagram.tokenOf(row))
+      const subscribedFields = await instagram.subscribeAccount(row.account, instagram.tokenOf(row), true)
+      await c.q('update connections set config=config||$2::jsonb where id=$1', [row.id, { subscribedFields }])
     } catch (error) {
       if (!(error instanceof instagram.MetaError)) throw error
       if (error.outcome === 'reconnect') await instagram.revoke(c, row)
@@ -562,21 +563,47 @@ async function markSubscribed(c: Ctx, connectionId: string) {
 async function icebreakers(c: Ctx, b: any) {
   allowLive(c)
   const row = await getConnection(c, b, true)
-  if (row.channel === 'instagram' && row.config.unified)
-    fail('Conversation starters are unavailable with this login.')
   if (!['instagram', 'messenger'].includes(row.channel))
     fail('Conversation starters are available for Instagram and Messenger')
   const { questions } = z.object({ questions: z.array(z.string().trim().min(1).max(80)).max(4) }).parse(b)
   const items = questions.map((question) => ({ question, payload: question }))
   const endpoint = graph(row.channel) + '/' + row.account + '/messenger_profile'
-  const headers = bearer(credentials(row).token)
-  const payload = questions.length
-    ? { ice_breakers: row.channel === 'instagram' ? [{ locale: 'default', call_to_actions: items }] : items }
-    : { fields: ['ice_breakers'] }
-  const response = await callProvider({
-    ...jsonPost(endpoint, payload, headers),
-    method: questions.length ? 'POST' : 'DELETE',
-  })
+  const payload = {
+    ...(row.channel === 'instagram' ? { platform: 'instagram' } : {}),
+    ...(questions.length
+      ? {
+          ice_breakers: row.channel === 'instagram' ? [{ locale: 'default', call_to_actions: items }] : items,
+        }
+      : { fields: ['ice_breakers'] }),
+  }
+  const method = questions.length ? 'POST' : 'DELETE'
+  let response
+  if (row.channel === 'instagram' && row.config.unified) {
+    if (questions.length && (!instagram.approved() || instagram.testAudience()))
+      fail('Disable test mode and enable Instagram sending before publishing questions.')
+    if (questions.length && !row.config.subscribedFields?.includes('messaging_postbacks'))
+      fail('Register the extended webhook fields before publishing questions.')
+    try {
+      response = await instagram.graphCall(
+        instagram.tokenOf(row),
+        instagram.instagramAccount.parse(row.account) + '/messenger_profile',
+        payload,
+        method
+      )
+    } catch (e) {
+      fail(
+        e instanceof instagram.MetaError
+          ? e.message
+          : 'Unable to confirm changes. Check the Instagram profile.',
+        502
+      )
+    }
+  } else {
+    response = await callProvider({
+      ...jsonPost(endpoint, payload, bearer(credentials(row).token)),
+      method,
+    })
+  }
   if (response.result !== 'success' && !response.success)
     fail('The provider did not confirm conversation starters')
   await c.q(
@@ -736,7 +763,7 @@ export const actions: Record<string, Action> = {
       const rows = await c.q(
         `select k.id,k.name,k.account,k.channel,k.status,k.updated_at,k.config,k.config->'unified' as unified,k.config->>'checkedAt' as checked_at,
     k.config->>'expiresAt' as expires_at,k.config->>'subscribedAt' as subscribed_at,k.config->'questions' as questions,
-    k.config->>'verifiedName' as verified_name,
+    k.config->>'verifiedName' as verified_name,k.config->'grantedScopes' as granted_scopes,
     (select max(created_at) from channel_events where workspace_id=$1 and connection_id=k.id) as last_hook_at,
     (select count(*)::int from channel_events where workspace_id=$1 and connection_id=k.id and processed_at is null) as pending
     from connections k where k.workspace_id=$1 order by k.created_at`,
@@ -794,7 +821,7 @@ export const actions: Record<string, Action> = {
       const row = await getConnection(c, b, true)
       if (row.channel === 'tiktok' && !row.config.oauth)
         fail('Send a signed test event in TikTok Developer Portal to check this webhook')
-      let verifiedName, error
+      let verifiedName, error, grantedScopes
       try {
         if (row.channel === 'instagram' && row.config.unified) {
           const profile = await instagram.graphCall(
@@ -804,6 +831,14 @@ export const actions: Record<string, Action> = {
           if (profile.id !== row.account || typeof profile.username !== 'string' || !profile.username.trim())
             fail('Instagram did not confirm this account.')
           verifiedName = '@' + profile.username
+          grantedScopes = await instagram.permissions(instagram.tokenOf(row))
+          if (grantedScopes && instagram.missingGrant({ config: { grantedScopes } }, true)) {
+            await instagram.revoke(c, row)
+            return {
+              ok: false,
+              error: 'Instagram permissions changed. Reconnect to restore comments and messages.',
+            }
+          }
         } else verifiedName = await checkedName(row.channel, row.account, credentials(row))
       } catch (e: any) {
         if (e instanceof instagram.MetaError) {
@@ -815,7 +850,12 @@ export const actions: Record<string, Action> = {
       }
       await c.q(
         'update connections set config=config||$3::jsonb,status=$4,updated_at=now() where workspace_id=$1 and id=$2',
-        [c.wid, row.id, { verifiedName, checkedAt: new Date().toISOString() }, error ? 'error' : 'connected']
+        [
+          c.wid,
+          row.id,
+          { verifiedName, grantedScopes, checkedAt: new Date().toISOString() },
+          error ? 'error' : 'connected',
+        ]
       )
       await c.emit('channel.checked', { connectionId: row.id })
       return { ok: !error, error }
@@ -847,7 +887,7 @@ export const actions: Record<string, Action> = {
     role: 'admin',
     run: async (c, b) => {
       allowLive(c)
-      const row = await getConnection(c, b, true)
+      const row = await getConnection(c, b, true, true)
       if (row.channel === 'instagram' && row.config.unified) {
         await c.q('delete from instagram_routes where connection_id=$1', [row.id])
         await c.q(

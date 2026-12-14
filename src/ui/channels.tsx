@@ -47,6 +47,7 @@ import './channels.css'
 type Channel = Provider | 'webchat'
 type Account = {
   unified?: boolean
+  granted_scopes?: string[]
   id: string
   channel: Channel
   account: string
@@ -196,7 +197,10 @@ function Compare({ close }: { close: () => void }) {
                 <p>{data.inbound}</p>
                 <div className="row" style={{ flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
                   {spec.supportedTriggers.map((t) => (
-                    <Badge key={t.id} tone={!t.enabled ? 'gray' : t.verification === 'LIVE-VERIFIED' ? 'green' : 'blue'}>
+                    <Badge
+                      key={t.id}
+                      tone={!t.enabled ? 'gray' : t.verification === 'LIVE-VERIFIED' ? 'green' : 'blue'}
+                    >
                       {t.label} · {t.enabled ? t.verification : 'Disabled'}
                     </Badge>
                   ))}
@@ -791,7 +795,10 @@ function AccountPanel({
                     Check access
                   </Button>
                 )}
-                {((provider === 'instagram' && !account.unified) ||
+                {((provider === 'instagram' &&
+                  (!account.unified ||
+                    (account.status === 'connected' &&
+                      account.granted_scopes?.includes('business_management')))) ||
                   (provider === 'tiktok' && !!account.expires_at)) && (
                   <Button
                     size="sm"
@@ -803,7 +810,7 @@ function AccountPanel({
                     Refresh token
                   </Button>
                 )}
-                {!account.unified && ['messenger', 'instagram'].includes(provider) && (
+                {['messenger', 'instagram'].includes(provider) && (
                   <Button size="sm" variant="outline" onClick={() => open('starters', account.id)}>
                     Conversation starters
                   </Button>
@@ -821,7 +828,7 @@ function AccountPanel({
               )}
               <p className="ch-callout">
                 {account.unified
-                  ? 'Subscribe to comments and messages in the Meta App Dashboard. This account is registered during login.'
+                  ? 'Login registers comments and messages. To use starters, referral links and seen receipts, select messaging_postbacks, messaging_referral and messaging_seen in Meta, then register again below.'
                   : tips[provider]}{' '}
                 <a
                   href={
@@ -842,7 +849,11 @@ function AccountPanel({
                     disabled={busy}
                     onClick={() => change('subscribe', 'Webhook subscription accepted')}
                   >
-                    {account.subscribed_at ? 'Register again' : 'Register webhook'}
+                    {account.unified
+                      ? 'Register extended fields'
+                      : account.subscribed_at
+                        ? 'Register again'
+                        : 'Register webhook'}
                   </Button>
                   {account.subscribed_at && (
                     <small className="muted">Registered {formatDate(account.subscribed_at)}</small>

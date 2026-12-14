@@ -440,3 +440,25 @@
   margin: 8px 0 0;
   padding-left: 18px;
 }
+.ig-settings {
+  border-block: 1px solid var(--line);
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.ig-settings summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ig-settings[open] summary {
+  margin-bottom: 14px;
+}
+.ig-detail .field,
+.ig-detail select,
+.ig-detail .stack {
+  min-width: 0;
+  max-width: 100%;
+}
+.ig-detail select {
+  text-overflow: ellipsis;
+}

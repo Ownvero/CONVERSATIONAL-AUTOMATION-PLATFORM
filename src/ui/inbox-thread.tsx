@@ -148,7 +148,10 @@ function Assignment({ v, runs = [], prefs, write, change }: ContextProps) {
         {v.sla_breached ? (
           <Badge tone="red">Response SLA overdue</Badge>
         ) : v.sla_due_at && v.status === 'open' ? (
-          <small className="muted">Target reply by {new Date(v.sla_due_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</small>
+          <small className="muted">
+            Target reply by{' '}
+            {new Date(v.sla_due_at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+          </small>
         ) : null}
         <Button size="sm" variant="ghost" onClick={() => go('contacts', v.contact_id)}>
           View profile
@@ -406,7 +409,7 @@ function Composer({ thread, prefs, reloadPrefs, reload, comment, clearComment }:
   const draft = note ? internal : reply
   const { text, set } = draft
   const pending = useRef(false)
-  const textOnly = !note && (v.unified || ['line', 'viber'].includes(v.channel))
+  const textOnly = !note && (!!comment || ['line', 'viber'].includes(v.channel))
   const [busy, waiting] = useState(false)
   const [replyFile, pickReply] = useState<Upload>()
   const [internalFile, pickInternal] = useState<Upload>()
