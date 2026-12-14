@@ -49,3 +49,23 @@
     flex-basis: 100%;
   }
 }
+.sales-stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  margin-bottom: 12px;
+  gap: 12px;
+}
+.sales-stages > div {
+  display: flex;
+  flex-direction: column;
+  border-top: 2px solid var(--primary);
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.sales-list .ov-badge {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sales-list .sales-pipeline-name {
+  max-width: min(64vw, 280px);
+}
