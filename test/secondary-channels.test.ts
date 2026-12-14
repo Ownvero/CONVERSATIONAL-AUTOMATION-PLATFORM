@@ -111,3 +111,113 @@ test('WhatsApp approval cannot enable unsupported categories, rich components or
   }
   assert.deepEqual(normalize('whatsapp', 'sender', { waba: 'waba' }, body), [])
 })
+
+test('Messenger response cards, quick replies and starter postbacks stay bound to the selected Page', () => {
+  const page = '111'
+  const psid = '222'
+  const send = (body: string, meta: object) =>
+    JSON.parse(buildRequest('messenger', page, {}, psid, { body, meta }, '').body!)
+  const cards = Array.from({ length: 10 }, (_, i) => ({
+    title: 'Service ' + (i + 1),
+    subtitle: 'See availability',
+    url: 'https://example.org/service/' + i,
+  }))
+  const response = send('', { carousel: cards })
+  assert.equal(response.recipient.id, psid)
+  assert.equal(response.messaging_type, 'RESPONSE')
+  assert.equal(response.message.attachment.payload.template_type, 'generic')
+  assert.equal(response.message.attachment.payload.elements[9].default_action.url, cards[9].url)
+  assert.throws(() => send('', { carousel: [...cards, cards[0]] }))
+  assert.equal(send('Help?', { quickReplies: ['Book'] }).message.quick_replies[0].payload, 'Book')
+  const incoming = {
+    object: 'page',
+    entry: [
+      {
+        id: page,
+        messaging: [
+          {
+            sender: { id: psid },
+            recipient: { id: page },
+            timestamp: Date.now(),
+            postback: { mid: 'starter', title: 'Pricing?', payload: 'Pricing?' },
+          },
+        ],
+      },
+    ],
+  }
+  const result = normalize('messenger', page, {}, incoming)[0]
+  assert.ok(result.kind === 'in')
+  assert.equal(result.meta.action, 'postback')
+  assert.equal(result.meta.payload, 'Pricing?')
+  assert.deepEqual(normalize('messenger', '999', {}, incoming), [])
+})
+
+test('Telegram media routes, LINE file and postback events, and WhatsApp list replies preserve identifiers', () => {
+  const url = 'https://example.org/media'
+  for (const [type, field] of [
+    ['image', 'photo'],
+    ['audio', 'audio'],
+    ['video', 'video'],
+    ['file', 'document'],
+  ]) {
+    const message = { body: 'Caption', media: { type, url } }
+    const req = buildRequest('telegram', '123', { token: 'fixture' }, '321', message, '')
+    assert(req.url.endsWith('/send' + field[0].toUpperCase() + field.slice(1)))
+    assert.equal(JSON.parse(req.body!)[field], url)
+  }
+  const base = {
+    source: { type: 'user', userId: 'U' + '1'.repeat(32) },
+    mode: 'active',
+    timestamp: Date.now(),
+  }
+  const [file, postback] = normalize(
+    'line',
+    'bot',
+    {},
+    {
+      destination: 'bot',
+      events: [
+        {
+          ...base,
+          type: 'message',
+          webhookEventId: 'one',
+          message: { type: 'file', fileName: 'file.pdf', id: 'attachment' },
+        },
+        { ...base, type: 'postback', webhookEventId: 'two', postback: { data: 'track' } },
+      ],
+    }
+  )
+  assert.ok(file.kind === 'in' && file.media.providerId === 'attachment')
+  assert.ok(postback.kind === 'in' && postback.text === 'track' && postback.meta.action === 'postback')
+  const [choice] = normalize(
+    'whatsapp',
+    'number',
+    { waba: 'business' },
+    {
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: 'business',
+          changes: [
+            {
+              field: 'messages',
+              value: {
+                metadata: { phone_number_id: 'number' },
+                messages: [
+                  {
+                    from: '123456789',
+                    id: 'wamid.fixture',
+                    timestamp: Date.now(),
+                    type: 'interactive',
+                    interactive: { list_reply: { id: 'option-2', title: 'Return' } },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    }
+  )
+  assert.ok(choice.kind === 'in' && choice.text === 'Return' && choice.meta.payload === 'option-2')
+})
