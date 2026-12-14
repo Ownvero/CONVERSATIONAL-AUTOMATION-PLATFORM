@@ -280,7 +280,7 @@ export async function retrieve(c: Ctx, query: string, ids: string[] | null, stri
   const hits = await c.q<Hit & { matches: number; kind: string }>(
     `
     with scored as (
-      select s.id, s.title, s.url, s.kind, k.seq, k.body as excerpt,
+      select s.id, s.title, s.url, s.revision, s.kind, k.seq, k.body as excerpt,
         cardinality(array(select unnest(k.terms) intersect select unnest($2::text[]))) as matches,
         ${vector ? 'coalesce(1-(k.embedding <=> $4::vector),0)' : '0::real'} as similarity
       from ai_chunks k join ai_sources s on s.id=k.source_id and s.workspace_id=k.workspace_id
@@ -293,5 +293,5 @@ export async function retrieve(c: Ctx, query: string, ids: string[] | null, stri
   )
   return hits
     .filter((row) => !strict || row.matches >= Math.max(1, Math.ceil(words.length * 0.5)))
-    .map(({ id, title, url, excerpt }) => ({ id, title, url, excerpt }))
+    .map(({ id, title, url, revision, excerpt }) => ({ id, title, url, revision, excerpt }))
 }

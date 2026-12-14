@@ -628,12 +628,16 @@ async function execute(c: Ctx, r: Run, n: Block, httpFresh: boolean, fetch: type
       return 'Approval gate reached'
     case 'ai': {
       try {
-        const answer = await runAI(c, {
-          task: d.task === 'retrieve' ? 'knowledge' : d.task,
-          agentId: d.agentId || undefined,
-          text: interpolate(d.text, r.vars),
-          instructions: d.instructions || undefined,
-        })
+        const answer = await runAI(
+          c,
+          {
+            task: d.task === 'retrieve' ? 'knowledge' : d.task,
+            agentId: d.agentId || undefined,
+            text: interpolate(d.text, r.vars),
+            instructions: d.instructions || undefined,
+          },
+          r.identity_id
+        )
         const text = answer.replaceAll('\u0000', '')
         if (d.task === 'extract') {
           try {
