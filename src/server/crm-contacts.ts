@@ -159,7 +159,9 @@ async function detail(c: Ctx, personId: string, portable = false) {
   )
   const conversations = await c.q('select * from conversations where workspace_id=$1 and contact_id=$2', args)
   const messages = await c.q(
-    'select m.id,m.created_at,m.direction,m.body,m.status,m.media,m.conversation_id,m.campaign_id from messages m join conversations x on x.id=m.conversation_id and x.workspace_id=m.workspace_id where m.workspace_id=$1 and x.contact_id=$2 order by m.created_at desc' +
+    'select m.id,m.created_at,m.direction,m.body,m.status,m.media,m.conversation_id,m.campaign_id from messages m join conversations x on x.id=m.conversation_id and x.workspace_id=m.workspace_id where m.workspace_id=$1 and x.contact_id=$2' +
+      (portable || c.apiKey ? " and m.direction<>'note'" : '') +
+      ' order by m.created_at desc' +
       (portable ? '' : ' limit 100'),
     args
   )

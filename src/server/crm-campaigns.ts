@@ -219,8 +219,8 @@ async function spawnNextRecurrence(c: Ctx, a: any) {
   }
   const { from, params } = audience(c, synthetic)
   await c.q(
-    `insert into campaigns(id,name,connection_id,channel,filters,exclude_filters,quiet_hours,recurrence,steps,rate,test,scheduled_at,status,parent_campaign_id)
-     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,'scheduled',$12)`,
+    `insert into campaigns(id,name,connection_id,channel,filters,exclude_filters,quiet_hours,recurrence,steps,rate,test,scheduled_at,status,parent_campaign_id,approved_by,approved_at)
+     values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,'scheduled',$12,$13,$14)`,
     [
       nextId,
       a.name,
@@ -234,6 +234,8 @@ async function spawnNextRecurrence(c: Ctx, a: any) {
       a.rate,
       nextAt,
       rootId,
+      a.approved_by,
+      a.approved_at,
     ]
   )
   params.push(nextId, nextAt)
@@ -269,6 +271,24 @@ export async function handleJob(c: Ctx, kind: string, b: any): Promise<void> {
     args
   )
   if (!a) return
+  if (a.approved_at) {
+    const [reviewer] = await c.q(
+      "select id from members where user_id=$1 and role in ('owner','admin') for share",
+      [a.approved_by]
+    )
+    if (!reviewer) {
+      await c.q(
+        "update campaigns set status='cancelled',updated_at=now() where workspace_id=$1 and id=$2",
+        args
+      )
+      await c.q(
+        "update campaign_targets set status='cancelled' where workspace_id=$1 and campaign_id=$2 and status='waiting'",
+        args
+      )
+      await c.emit('campaign.cancelled', { id: a.id, reason: 'approval_revoked' })
+      return
+    }
+  }
   if (a.scheduled_at > new Date()) {
     await schedule(c, a.id, a.scheduled_at)
     return
