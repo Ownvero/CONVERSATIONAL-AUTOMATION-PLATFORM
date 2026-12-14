@@ -825,6 +825,8 @@ export function simulate(
     replies?: string[]
     approvals?: boolean[]
     contact?: Data
+    meta?: Data
+    now?: Date
     seed?: string
     subflows?: Record<string, Graph>
   }
@@ -840,7 +842,7 @@ export function simulate(
     {
       text: input.text,
       type: trigger?.data.event === 'keyword' ? 'message' : trigger?.data.event,
-      meta: { source: trigger?.data.source },
+      meta: { source: trigger?.data.source, ...input.meta },
       channel: trigger?.data.channel,
     },
     structuredClone(input.contact || {})
@@ -862,7 +864,7 @@ export function simulate(
     let block = graph.nodes.find((n) => n.type === 'trigger')
     while (block && !waiting && steps.length < 500) {
       const d = block.data
-      let port = choose(block, vars, input.seed || 'preview')
+      let port = choose(block, vars, input.seed || 'preview', input.now)
       let detail = applyLocal(block, vars)
       switch (block.type) {
         case 'trigger':
