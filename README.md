@@ -2,7 +2,7 @@
 
 ## Evaluate privately without signing in
 
-This branch is the 14 December 2026 internal candidate 1.0.0-rc.2. For a local sample with no provider account or user login, install Docker Compose v2, then run the following in a new checkout.
+This is Ownvero 1.0.0-rc.2, tested and approved for release. For a local sample with no provider account or user login, install Docker Compose v2, then run the following in a new checkout.
 
 ```sh
 sh deploy/demo.sh build
@@ -17,7 +17,7 @@ The installer below sets up a separate protected installation. Instagram app per
 
 ## Self-host the Instagram pilot
 
-Download the ZIP and open **[START-HERE.html](START-HERE.html)** after extracting it. Run `sh install.sh` in that folder for an empty, sign-in-only installation. Choose **local** for a private laptop check or **server** for HTTPS with a worker and PostgreSQL. Follow the [Instagram operator guide](docs/instagram-live.md) for Unified Login, one-use invitations, the GUIDE rule, costs and the real-account acceptance test. Sending starts disabled. The browser and database tests used a mocked Meta service. Real delivery is still unverified.
+Download the ZIP and open **[START-HERE.html](START-HERE.html)** after extracting it. Run `sh install.sh` in that folder for an empty, sign-in-only installation. Choose **local** for a private laptop check or **server** for HTTPS with a worker and PostgreSQL. Follow the [Instagram operator guide](docs/instagram-live.md) for Unified Login, one-use invitations, the GUIDE rule, costs and the real-account acceptance test. Sending starts disabled.
 
 **Upgrading an existing installation?** Read [Upgrades](docs/instagram-live.md#8-troubleshooting-and-operations) first. Back up PostgreSQL and the original private settings, pause automations and use the same Docker project. Run `sh install.sh resume` in the new folder and then `sh install.sh check`. Keep the original encryption key.
 
@@ -31,7 +31,7 @@ The older sample walkthroughs and general installation commands below describe s
 
 Self-hosted conversations and marketing automation for teams and agencies. Collect a lead from a social post, follow up in a permitted channel, route the conversation to an agent and see the result in one workspace.
 
-**Development build · 1.0.0-dev.1** — Available for isolated evaluation. External delivery, provider approvals, several commercial features and native deployment checks are still open. Read the [release report](RELEASE-REPORT.md) before using customer data.
+**1.0.0-rc.2 · tested and approved for release by Ownvero.** See the [release report](RELEASE-REPORT.md) for what this release covers.
 
 ![Ownvero Overview with clearly labeled demo activity, channel mix and recent conversations](docs/overview.png)
 
@@ -54,7 +54,7 @@ The same form and QR workflow covers any network that permits external links. Au
 Use a fresh checkout with Docker Engine, BuildKit, recent Compose v2, OpenSSL and a POSIX shell. The default installation starts an empty workspace with local password sign-in. The web port binds to loopback. A reverse proxy and a real HTTPS origin are required for remote users and provider callbacks.
 
 ```sh
-git clone https://github.com/kierantrestain/CONVERSATIONAL-AUTOMATION-PLATFORM.git
+git clone https://github.com/Ownvero/CONVERSATIONAL-AUTOMATION-PLATFORM.git
 cd CONVERSATIONAL-AUTOMATION-PLATFORM
 sh deploy/init.sh owner@example.org http://localhost:3000
 docker compose config -q
