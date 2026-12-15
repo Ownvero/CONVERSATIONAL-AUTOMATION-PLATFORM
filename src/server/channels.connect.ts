@@ -312,6 +312,8 @@ export async function refreshJob(c: Ctx, b: any) {
   }
 }
 
+export const instagramAppIdHint =
+  'This is the Meta app ID. Instagram login needs the Instagram app ID and Instagram app secret from Instagram → API setup with Instagram business login in the Meta app dashboard.'
 const oauthProvider = z.enum(['instagram', 'messenger', 'tiktok'])
 function managed(provider: string) {
   const prefix = provider === 'tiktok' ? 'TIKTOK' : provider === 'instagram' ? 'INSTAGRAM' : 'META'
@@ -346,6 +348,13 @@ async function begin(c: Ctx, b: any) {
   if (channel !== 'tiktok' && !verify) fail('A verification token is required')
   const appId = (channel === 'tiktok' ? clientKey : numeric).parse(pair.appId),
     appSecret = credential.parse(pair.appSecret)
+  // Instagram Business Login accepts only the Instagram app ID. The Meta app ID
+  // of the same app makes instagram.com answer "Invalid platform app".
+  if (
+    channel === 'instagram' &&
+    [process.env.META_APP_ID, process.env.INSTAGRAM_META_APP_ID].some((v) => v?.trim() === appId)
+  )
+    fail(instagramAppIdHint)
   const state = randomBytes(32).toString('base64url')
   const [row] = await c.q(
     'insert into channel_oauth(user_id,channel,state_hash,payload) values($1,$2,$3,$4) returning id,expires_at',

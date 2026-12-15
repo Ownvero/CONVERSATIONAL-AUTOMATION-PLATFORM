@@ -613,9 +613,23 @@ function ConnectForm({
                 />
               </label>
               <label className="field">
-                {provider === 'tiktok' ? 'Client secret' : 'App secret'}
+                {provider === 'tiktok'
+                  ? 'Client secret'
+                  : provider === 'instagram'
+                    ? 'Instagram app secret'
+                    : 'App secret'}
                 <input type="password" autoComplete="new-password" minLength={8} name="appSecret" required />
               </label>
+              {provider === 'instagram' && (
+                <div className="ch-callout">
+                  <strong>Use the Instagram app ID, not the Meta app ID.</strong> In the Meta app
+                  dashboard open <b>Instagram → API setup with Instagram business login</b>. Copy the{' '}
+                  <b>Instagram app ID</b> and <b>Instagram app secret</b> shown there. Under{' '}
+                  <b>Set up Instagram business login → Business login settings</b>, add the redirect URI
+                  above. The app ID at the top of the dashboard and in <b>App settings → Basic</b> is the
+                  Meta app ID. If you enter it here, Instagram shows “Invalid platform app”.
+                </div>
+              )}
             </>
           )}
         </div>
