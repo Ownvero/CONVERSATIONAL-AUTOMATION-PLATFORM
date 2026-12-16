@@ -5,6 +5,7 @@ import pg from 'pg'
 import { ZodError } from 'zod'
 import { id, fail, type Action, PublicError, pool, seal, origin, preview } from './core'
 import * as instagram from './instagram'
+import { instagramHook } from './instagram-meta'
 import * as auth from './auth'
 import * as metrics from './metrics'
 import * as engine from './engine'
@@ -46,11 +47,21 @@ export async function buildAPI({ realtime = true } = {}) {
       'Referrer-Policy': 'no-referrer',
     })
     const login = ['/api/v1/auth/login', '/api/v1/auth/accept'].includes(req.routeOptions.url || '')
-    const ip = (process.env.TRUST_PROXY === '1' && req.headers['x-real-ip']) || req.ip
-    const key = String(ip) + (login ? 'login' : '')
+    // Hosting edges name the caller differently. Only a header the edge always
+    // overwrites is safe here, or callers could pick their own address.
+    // Render's edge sets cf-connecting-ip and passes x-real-ip through unchecked.
+    const header = (
+      process.env.TRUSTED_IP_HEADER || (process.env.RENDER === 'true' ? 'cf-connecting-ip' : 'x-real-ip')
+    ).toLowerCase()
+    const ip = (process.env.TRUST_PROXY === '1' && req.headers[header]) || req.ip
+    // Meta delivers every customer's events from a few shared addresses. Keep
+    // signed callbacks out of the per-person budget so a busy post cannot
+    // reject other customers' events or lock people out of the app.
+    const callback = req.method === 'POST' && req.routeOptions.url === instagramHook
+    const key = String(ip) + (login ? 'login' : callback ? 'callback' : '')
     const total = (rates.get(key) || 0) + 1
     rates.set(key, total)
-    if (total > (login ? 15 : 600)) fail('Slow down and retry in a minute.', 429)
+    if (total > (login ? 15 : callback ? 12000 : 600)) fail('Slow down and retry in a minute.', 429)
   })
   app.removeContentTypeParser('application/json')
   app.addContentTypeParser(
