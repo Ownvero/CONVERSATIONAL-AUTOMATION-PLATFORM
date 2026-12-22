@@ -18,7 +18,7 @@ if [ "${OWNVERO_INSTAGRAM:-}" = 1 ]; then
   fi
 fi
 
-echo "=== Ownvero Diagnostics ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
+echo "=== Ownvero Chat Diagnostics ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
 echo "Architecture: $(uname -s) $(uname -m)"
 
 echo ""

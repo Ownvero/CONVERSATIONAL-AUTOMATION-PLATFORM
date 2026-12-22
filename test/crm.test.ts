@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { parseCsv, exportCsv, capture, profile, campaign, formatMessage } from '../src/shared/crm'
 import { randomUUID } from 'node:crypto'
 
-test('PROSPECTRA keeps predicted addresses as research, never as a verified email', () => {
+test('Ownvero Leads keeps predicted addresses as research, never as a verified email', () => {
   const [r] = parseCsv(
     'name,company,lead_id,named_work_email,company_email,company_phone,predicted_work_email,tps_status,consent\nAlex,Builders,42,,,01234,alex@example.test,checked,yes'
   )
@@ -13,7 +13,7 @@ test('PROSPECTRA keeps predicted addresses as research, never as a verified emai
   assert.equal(r.source, 'PROSPECTRA')
   assert.ok(!Object.hasOwn(r.fields, 'consent'))
 })
-test('OVELIO maps first name, surname and business metadata without inheriting permission', () => {
+test('Ownvero CRM maps first name, surname and business metadata without inheriting permission', () => {
   const [r] = parseCsv(
     'email,first_name,last_name,company,phone,position,city,country,website,tags,consent\nME@example.test,Alex,Che,Builders,+447911123123,CEO,York,GB,,VIP,true'
   )

@@ -519,7 +519,7 @@ export const providerRegistry: Record<Provider | 'webchat', ProviderCapabilitySp
   webchat: {
     provider: 'webchat',
     name: 'Website chat',
-    product: 'Ownvero Owned Website Chat Widget',
+    product: 'Ownvero Chat',
     apiVersion: 'v1',
     docsUrl: '/docs/inbox.md',
     lastReviewed: '2026-12-13',

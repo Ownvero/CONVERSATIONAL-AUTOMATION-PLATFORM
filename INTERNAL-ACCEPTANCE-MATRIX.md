@@ -34,7 +34,7 @@
 | Sales, catalogue, stock, qualification, recommendations, booking, quote, checkout and verified outcome | PARTIAL | VERIFIED | BLOCKED | [Sales](docs/sales.md). Native slots and payment fixtures. External calendar and stock synchronisation and full refund handling are MISSING. |
 | Growth, campaigns, creator assets, exclusions, sequences and A/B logic | PARTIAL | VERIFIED | BLOCKED | Inspect preview, timing, opt-outs, approval and single test. No customer broadcast. |
 | Acquisition, qualification, revenue, team, AI costs and channel analytics | PARTIAL | VERIFIED | BLOCKED | Check filterable fixed funnel, timestamps and evidence types. No causal attribution or arbitrary funnel builder. |
-| OVELIO, PROSPECTRA, PACTORA, SIGNAL, AI Workforce and Customer Service OS | PARTIAL | PARTIAL | BLOCKED | [Independent exchange contracts](docs/ownvero-exchange.md). No live round trips. |
+| Ownvero CRM, Ownvero Leads, Ownvero Sign, Ownvero Rank, Ownvero Automate and Customer Service OS | PARTIAL | PARTIAL | BLOCKED | [Independent exchange contracts](docs/ownvero-exchange.md). No live round trips. |
 | All primary routes, four presets, themes, responsive controls, keyboard, accessibility and timed journeys | PARTIAL | PARTIAL | BLOCKED | [Experience record](docs/experience-acceptance.md). Native screen reader, manual zoom and timed human activation remain open. |
 | 11 Docker Compose, private first run, generated keys, health, upgrade, rollback and uninstall | VERIFIED | PARTIAL | NOT APPLICABLE | [Operations](docs/operations.md). Linux AMD64 only. Do not purge a real volume for acceptance. |
 | Native ARM64, Docker Desktop macOS and Windows | PARTIAL | PARTIAL | BLOCKED | ARM64 emulated component tests only. Clean target host installs are MISSING. |

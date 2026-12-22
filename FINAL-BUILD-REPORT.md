@@ -1,4 +1,4 @@
-# Ownvero 1.0.0-rc.2 · internal build report
+# Ownvero Chat 1.0.0-rc.2 · internal build report
 
 14 December 2026 · **Ready for isolated local evaluation. Mandatory live Instagram acceptance remains blocked.** [Gate decisions](RELEASE-STATUS.md) · [Acceptance matrix](INTERNAL-ACCEPTANCE-MATRIX.md) · [Testing guide](INTERNAL-TESTING-GUIDE.md) · [Remaining defects](DEFECTS.md)
 

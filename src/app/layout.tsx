@@ -3,8 +3,8 @@ import '@fontsource-variable/manrope/index.css'
 import './globals.css'
 export const dynamic = 'force-dynamic'
 export const metadata = {
-  title: 'Ownvero · Conversations',
-  description: 'Manage your conversations, automations and audience in Ownvero.',
+  title: 'Ownvero Chat',
+  description: 'Manage your conversations, automations and audience in Ownvero Chat.',
 }
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (

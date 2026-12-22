@@ -674,28 +674,28 @@ export function SettingsPage() {
 const catalogue = [
   ['key', 'API key', KeyRound, 'Grant selected API permissions for this workspace.'],
   ['webhook', 'Signed webhook', Webhook, 'Send workspace events to an HTTPS endpoint.'],
-  ['ovelio', 'OVELIO Analytics', Activity, 'Send contact, conversion, campaign and automation events.'],
+  ['ovelio', 'Ownvero CRM Analytics', Activity, 'Send contact, conversion, campaign and automation events.'],
   [
     'ovelio-hook',
-    'OVELIO Contacts',
+    'Ownvero CRM Contacts',
     CloudUpload,
     'Sync contact names and emails to an inbound journey hook.',
   ],
   [
     'ovelio-suppression',
-    'OVELIO opt-outs',
+    'Ownvero CRM opt-outs',
     ShieldCheck,
-    'Forward confirmed email unsubscribe requests to OVELIO.',
+    'Forward confirmed email unsubscribe requests to Ownvero CRM.',
   ],
-  ['pactora', 'PACTORA', FileSignature, 'Browse templates, prepare drafts and check signing status.'],
+  ['pactora', 'Ownvero Sign', FileSignature, 'Browse templates, prepare drafts and check signing status.'],
   [
     'service',
     'Customer Service OS',
     MessagesSquare,
     'Create a case for an existing customer and check open commitments.',
   ],
-  ['workforce', 'AI Workforce', Users, 'Delegate a CRM record check and review the returned result.'],
-  ['signal', 'SIGNAL', Activity, 'Send signed form enquiries and linked, settled GBP orders.'],
+  ['workforce', 'Ownvero Automate', Users, 'Delegate a CRM record check and review the returned result.'],
+  ['signal', 'Ownvero Rank', Activity, 'Send signed form enquiries and linked, settled GBP orders.'],
   ['product', 'Product recommendation', ShoppingBag, 'Save a product URL as an inbox reply.'],
   ['booking', 'Booking link', CalendarDays, 'Share your calendar provider’s booking page.'],
   ['payment', 'Payment link', CreditCard, 'Save a hosted checkout link for your team.'],
@@ -858,7 +858,7 @@ export function Integrations() {
         <article className="card ov-block stack">
           <div className="row">
             <ContactRound size={18} />
-            <h2>PROSPECTRA and OVELIO CSV</h2>
+            <h2>Ownvero Leads and Ownvero CRM CSV</h2>
           </div>
           <p className="muted">
             Import contact data in Contacts. Marketing consent requires a separate record.
@@ -948,7 +948,7 @@ export function Integrations() {
                 {kind === 'ovelio-hook' && (
                   <p className="muted">
                     New or changed contacts with an email can be sent to this endpoint. Configure email,
-                    firstName and lastName in OVELIO. Consent is never transferred.
+                    firstName and lastName in Ownvero CRM. Consent is never transferred.
                   </p>
                 )}
               </>

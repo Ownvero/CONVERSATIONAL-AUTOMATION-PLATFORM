@@ -196,7 +196,7 @@ export async function dispatchHandoff(c: Ctx, id: string, send = safeFetch) {
     )
     await c.emit('outbox.handoff', { id, status })
   }
-  // PACTORA deduplicates a request for 24 hours. Never replay a stalled
+  // Ownvero Sign deduplicates a request for 24 hours. Never replay a stalled
   // reservation beyond the shortest supported retention window.
   if (Date.now() - row.created_at.getTime() > 23 * 3600000) return finish('uncertain')
   const approved = JSON.parse(unseal(row.ciphertext))
@@ -272,7 +272,7 @@ export async function reconcile(c: Ctx, id: string, send = safeFetch, envelopeId
   // An operator can supply a candidate envelope when a POST timed out. A
   // read can only bind it after matching both the ID and the request metadata.
   if (envelopeId && (row?.status !== 'uncertain' || row.kind !== 'pactora' || row.remote_id))
-    fail('Only an uncertain PACTORA draft can be linked.', 409)
+    fail('Only an uncertain Ownvero Sign draft can be linked.', 409)
   const remoteId = envelopeId || row?.remote_id
   if (!remoteId || (!envelopeId && row.status !== 'accepted')) fail('No accepted handoff found.', 404)
   const token = unseal(row.secret)

@@ -96,7 +96,7 @@ export function NewHandoff({ target, close, done }: { target: Target; close: () 
             {target.kind === 'pactora' && (
               <>
                 <p className="muted">
-                  Creates a draft using this name and email. Review and send it in PACTORA.
+                  Creates a draft using this name and email. Review and send it in Ownvero Sign.
                 </p>
                 {choices?.length === 0 && <p>No single-signer templates available.</p>}
                 <label className="field">
@@ -209,7 +209,7 @@ export function HandoffLog({ rows, reload }: { rows: Receipt[]; reload: () => vo
               }}
             >
               <label className="field">
-                Envelope ID from PACTORA
+                Envelope ID from Ownvero Sign
                 <input name="envelopeId" required />
               </label>
               <Button size="sm" variant="outline" disabled={busy} type="submit">

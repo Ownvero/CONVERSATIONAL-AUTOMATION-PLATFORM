@@ -53,7 +53,7 @@ INSTAGRAM_META_CONFIG_ID=
 INSTAGRAM_META_APP_SECRET=
 PRIVACY_OPERATOR=
 PRIVACY_EMAIL=
-WORKSPACE_NAME=Ownvero Conversations
+WORKSPACE_NAME=Ownvero Chat
 CONF
 } > .env.instagram
 echo 'Created .env.instagram. Store it securely. Never include it when giving the package to someone else.'

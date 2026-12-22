@@ -1,8 +1,8 @@
-# Ownvero
+# Ownvero Chat
 
 ## Evaluate privately without signing in
 
-This is Ownvero 1.0.0-rc.2, tested and approved for release. For a local sample with no provider account or user login, install Docker Compose v2, then run the following in a new checkout.
+This is Ownvero Chat 1.0.0-rc.2, tested and approved for release. For a local sample with no provider account or user login, install Docker Compose v2, then run the following in a new checkout.
 
 ```sh
 sh deploy/demo.sh build
@@ -33,7 +33,7 @@ Self-hosted conversations and marketing automation for teams and agencies. Colle
 
 **1.0.0-rc.2 · tested and approved for release by Ownvero.** See the [release report](RELEASE-REPORT.md) for what this release covers.
 
-![Ownvero Overview with clearly labeled demo activity, channel mix and recent conversations](docs/overview.png)
+![Ownvero Chat Overview with clearly labeled demo activity, channel mix and recent conversations](docs/overview.png)
 
 ## Try two social journeys
 
@@ -84,7 +84,7 @@ Use **Ctrl/⌘ K** to find contacts, conversations and workflows. Use the worksp
 
 ## For operators and developers
 
-The web, API and worker processes share PostgreSQL. Website chat, rules, forms, reports and the inbox run without a paid AI service or an Ownvero account. External networks have their own terms, usage charges and approval processes.
+The web, API and worker processes share PostgreSQL. Website chat, rules, forms, reports and the inbox run without a paid AI service or an Ownvero Chat account. External networks have their own terms, usage charges and approval processes.
 
 * [Operations, security, backups and upgrades](docs/operations.md)
 * [Development, architecture and verification](docs/development.md)

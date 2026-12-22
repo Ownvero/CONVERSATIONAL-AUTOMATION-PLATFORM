@@ -214,7 +214,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw Error('Use HTTPS in production')
   const app = await buildAPI()
   await app.listen({ port: Number(process.env.API_PORT || 3101), host: process.env.API_HOST || '127.0.0.1' })
-  console.log('Ownvero API ready')
+  console.log('Ownvero Chat API ready')
   for (const event of ['SIGTERM', 'SIGINT'])
     process.on(event, async () => {
       await app.close()

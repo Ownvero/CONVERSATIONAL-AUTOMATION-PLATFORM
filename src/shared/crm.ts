@@ -216,7 +216,7 @@ export function parseCsvRows(csv: string, mapping?: Record<string, string>) {
     sourceHeaders.includes('named_work_email') ||
     (sourceHeaders.includes('company_email') && sourceHeaders.includes('lead_id'))
   if (prospectraSource && map && Object.keys(map).length)
-    throw Error('Use the original PROSPECTRA columns without custom mapping.')
+    throw Error('Use the original Ownvero Leads columns without custom mapping.')
   const rows = map
     ? result.data.map((raw) => {
         const mapped: Record<string, string> = {}
@@ -246,7 +246,7 @@ export function parseCsvRows(csv: string, mapping?: Record<string, string>) {
       (headers.includes('review_status') || headers.includes('contact_scope')) &&
       (r.review_status !== 'accepted' || !['Named person', 'Company (shared)'].includes(r.contact_scope))
     )
-      throw Error('Only approved PROSPECTRA people and companies can be handed off. Check row ' + (index + 2))
+      throw Error('Only approved Ownvero Leads people and companies can be handed off. Check row ' + (index + 2))
     const email = (prospectra ? r.named_work_email || r.company_email : r.email)?.trim() || ''
     const rawPhone =
       (prospectra ? r.direct_business_phone || r.company_phone : r.phone)?.trim().replace(/[\s()-]/g, '') ||

@@ -1,4 +1,4 @@
-# Ownvero V1 candidate work
+# Ownvero Chat V1 candidate work
 
 ## 1.0.0-rc.2 · private handover · 14 December 2026
 
@@ -42,7 +42,7 @@ Runtime d78993b, testing and guide updates 5ae2d0e, evidence and image freeze 56
 
 ---
 
-# Ownvero V1 Completion Progress Register
+# Ownvero Chat V1 Completion Progress Register
 
 Branch: `dev/v1-completion`
 Baseline verified `main` commit: `e0272245bf43e38657f428c986986b9d62e0006b`

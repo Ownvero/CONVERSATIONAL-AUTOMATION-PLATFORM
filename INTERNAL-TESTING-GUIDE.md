@@ -1,4 +1,4 @@
-# Internal testing guide · Ownvero 1.0.0-rc.2
+# Internal testing guide · Ownvero Chat 1.0.0-rc.2
 
 ## First run without signing in
 

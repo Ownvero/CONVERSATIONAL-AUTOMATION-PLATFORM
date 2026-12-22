@@ -5,7 +5,7 @@ import { parseCsv } from '../src/shared/crm'
 const sample =
   'company,name,contact_scope,named_work_email,predicted_work_email,direct_business_phone,company_email,review_status,contact_evidence_json\n' +
   "Company,First,Named person,first@example.org,guess@example.org,'+442071234567,,accepted,private notes"
-test('PROSPECTRA project exchange requires approved records and recognises spreadsheet-safe phone numbers', () => {
+test('Ownvero Leads project exchange requires approved records and recognises spreadsheet-safe phone numbers', () => {
   const [p] = parseCsv(sample)
   assert.equal(p.email, 'first@example.org')
   assert.equal(p.fields.company, 'Company')

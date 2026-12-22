@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation'
 
-export const metadata = { title: 'Instagram privacy policy · Ownvero Conversations' }
+export const metadata = { title: 'Instagram privacy policy · Ownvero Chat' }
 export default function Privacy() {
   const operator = process.env.PRIVACY_OPERATOR?.trim()
   const email = process.env.PRIVACY_EMAIL?.trim()
@@ -11,7 +11,7 @@ export default function Privacy() {
       style={{ margin: '48px auto', maxWidth: 720, padding: '0 24px', fontSize: 16, lineHeight: 1.7 }}
       className="stack"
     >
-      <strong style={{ color: 'var(--primary)' }}>Ownvero Conversations</strong>
+      <strong style={{ color: 'var(--primary)' }}>Ownvero Chat</strong>
       <h1 style={{ fontSize: 30, fontWeight: 700 }}>Instagram privacy policy</h1>
       <p>
         {operator} operates this installation and can answer privacy requests at{' '}

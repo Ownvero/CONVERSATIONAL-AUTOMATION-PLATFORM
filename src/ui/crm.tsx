@@ -187,7 +187,7 @@ function CsvImport({ close, saved }: { close: () => void; saved: () => void }) {
     >
       <div className="stack">
         <span className="crm-muted">
-          Use name, email, phone, source, stage, score, tags and custom columns. PROSPECTRA and OVELIO contact
+          Use name, email, phone, source, stage, score, tags and custom columns. Ownvero Leads and Ownvero CRM contact
           headers are recognized.
         </span>
         <Button
@@ -309,7 +309,7 @@ function CsvExport({ filters, close }: { filters: Filters; close: () => void }) 
             }}
           >
             <option value="ownvero">Ownvero profiles and custom fields</option>
-            <option value="ovelio">OVELIO contacts</option>
+            <option value="ovelio">Ownvero CRM contacts</option>
           </select>
         </label>
         <span className="crm-note">

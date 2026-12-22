@@ -102,7 +102,7 @@ export function verifyTotp(
   return matchingTotpStep(secretBase32, code, timestampMs, window, stepSeconds) !== null
 }
 
-export function otpauthUri(email: string, secretBase32: string, issuer = 'Ownvero'): string {
+export function otpauthUri(email: string, secretBase32: string, issuer = 'Ownvero Chat'): string {
   const label = encodeURIComponent(`${issuer}:${email}`)
   const params = new URLSearchParams({
     secret: secretBase32,

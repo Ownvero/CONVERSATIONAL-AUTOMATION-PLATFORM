@@ -45,7 +45,7 @@ done
 cp -R ownvero/evidence/rc2/measurements .
 cp ownvero/deploy/KIT.md START-HERE.md
 {
-  echo "Ownvero $version · internal evaluation only"
+  echo "Ownvero Chat $version · internal evaluation only"
   echo "Source commit $rev"
   echo "Runtime commit $runtime"
   echo 'Branch dev/ownvero-v1-rc2'

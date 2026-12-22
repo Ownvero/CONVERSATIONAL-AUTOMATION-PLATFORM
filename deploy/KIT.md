@@ -1,4 +1,4 @@
-# Ownvero 1.0.0-rc.2 · private evaluation kit
+# Ownvero Chat 1.0.0-rc.2 · private evaluation kit
 
 The kit includes Linux AMD64 images, source, the SHA-256 manifest, inventories and synthetic verification evidence. Use a private test machine with Docker, Compose v2, OpenSSL and port 3080 available. Verify the archive against the separately supplied PACKAGES.sha256 entry before extracting. Loading replaces any existing images with the two RC2 tags.
 

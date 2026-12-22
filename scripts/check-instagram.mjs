@@ -114,7 +114,7 @@ export async function checkInstallation({
     result(
       'Public webhook rejects unsigned requests',
       publicHook?.status === 403,
-      'Route the webhook to Ownvero, without an extra sign-in page.'
+      'Route the webhook to Ownvero Chat, without an extra sign-in page.'
     )
     result(
       'Privacy page',

@@ -1,4 +1,5 @@
 'use client'
+import { AppIcon } from '../ui/brand/app-icon'
 import { useState, useEffect, useCallback, useRef, Component, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import { Toaster, toast } from 'sonner'
@@ -138,14 +139,8 @@ const pages = [
 function Brand() {
   return (
     <div className="brand">
-      <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden>
-        <g transform="rotate(35 18 18)">
-          <rect x="4" y="2.6" width="20" height="30.8" rx="10" stroke="var(--primary)" strokeWidth="5.1" />
-          <rect x="12" y="2.6" width="20" height="30.8" rx="10" stroke="var(--primary)" strokeWidth="5.1" />
-          <path d="M14.55 13v9" stroke="#a7a1ff" strokeWidth="1.35" strokeLinecap="round" />
-        </g>
-      </svg>
-      <span>Ownvero</span>
+      <AppIcon size={34} />
+      <span>Ownvero Chat</span>
     </div>
   )
 }
@@ -173,7 +168,7 @@ function Login({
         <aside className="ov-auth-art" aria-hidden="true">
           <div className="ov-auth-tag">
             <span />
-            Ownvero Conversations
+            Ownvero Chat
           </div>
           <div className="ov-auth-graphic">
             <div className="ov-auth-line" />
@@ -522,7 +517,7 @@ function Shell({
       )}
       <aside className="ov-rail">
         <div className="brandline">
-          <button onClick={() => go('overview')} aria-label="Ownvero home">
+          <button onClick={() => go('overview')} aria-label="Ownvero Chat home">
             <Brand />
           </button>
           <button className="mobile" aria-label="Close sidebar" onClick={() => setMobile(false)}>

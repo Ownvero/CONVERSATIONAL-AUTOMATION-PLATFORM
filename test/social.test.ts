@@ -288,7 +288,7 @@ test('Bluesky pins the verified DID, rejects reassigned handles and filters thir
   )
   assert.throws(() => buildRequest('bluesky', actor, k, 'any', { body: 'text' }, url))
 })
-test('PACTORA response accepts only template names and role labels', () => {
+test('Ownvero Sign response accepts only template names and role labels', () => {
   const valid = { name: 'Client terms', roles: ['Vendor', 'Buyer'] }
   assert.deepEqual(pactoraTemplates({ object: 'list', data: [{ ...valid, privateFields: true }] }), [valid])
   assert.throws(() => pactoraTemplates({ object: 'list', data: [{ name: 'Terms', roles: ['Buyer', true] }] }))

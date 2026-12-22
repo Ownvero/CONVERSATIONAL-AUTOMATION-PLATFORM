@@ -464,7 +464,7 @@ export function Overview({ analytics = false }: { analytics?: boolean }) {
             {!d.instagram && !d.totals.connected && !analytics && (
               <div className="card ov-start">
                 <div>
-                  <h2>Bring your first conversation into Ownvero</h2>
+                  <h2>Bring your first conversation into Ownvero Chat</h2>
                   <p className="muted">Connect a messaging account or set up chat on your website.</p>
                 </div>
                 <Button variant="outline" onClick={() => go('channels')}>

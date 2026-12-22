@@ -41,7 +41,7 @@ export async function notifyOperator(report: WorkerReport, env: Record<string, s
     const result = await transport.sendMail({
       from: c.SMTP_FROM,
       to: c.SMTP_TO,
-      subject: report.status === 'critical' ? 'Ownvero worker needs attention' : 'Ownvero worker warning',
+      subject: report.status === 'critical' ? 'Ownvero Chat worker needs attention' : 'Ownvero Chat worker warning',
       text: [
         'Worker health check',
         new Date().toISOString(),

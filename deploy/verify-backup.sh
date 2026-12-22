@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify an encrypted Ownvero backup by checking its SHA-256 digest, decrypting it,
+# Verify an encrypted Ownvero Chat backup by checking its SHA-256 digest, decrypting it,
 # restoring into a disposable verification database, checking core schema/tables,
 # and dropping the disposable database cleanly. Never touches the live database.
 set -euo pipefail

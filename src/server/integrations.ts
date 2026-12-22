@@ -140,10 +140,10 @@ export const actions: Record<string, Action> = {
         s.kind === 'signal' &&
         (!/^\/api\/webhooks\/ovelio\/[a-zA-Z0-9_-]{1,128}$/.test(url.pathname) || url.search)
       )
-        fail('Use the complete SIGNAL project webhook URL.')
+        fail('Use the complete Ownvero Rank project webhook URL.')
       if (s.kind === 'ovelio-suppression') {
         if (!s.secret || s.secret.length < 32)
-          fail('Provide an OVELIO suppression secret of at least 32 characters.')
+          fail('Provide an Ownvero CRM suppression secret of at least 32 characters.')
         url.pathname = '/api/delivery/suppress'
         url.search = ''
       }
@@ -157,7 +157,7 @@ export const actions: Record<string, Action> = {
         url.search = ''
       }
       if (s.kind === 'ovelio-hook' && !/^\/api\/public\/hooks\/[0-9a-f-]{36}$/i.test(url.pathname))
-        fail('Paste the full OVELIO journey hook URL.')
+        fail('Paste the full Ownvero CRM journey hook URL.')
       const [record] = await c.q(
         'insert into integrations(kind,name,url,secret,options) values($1,$2,$3,$4,$5) returning id',
         [
@@ -195,9 +195,9 @@ export const actions: Record<string, Action> = {
       const [r] = await c.q("select * from integrations where id=$1 and kind='pactora'", [
         z.uuid().parse(b.id),
       ])
-      if (!r || c.demo) fail('Configure a PACTORA connection first.')
+      if (!r || c.demo) fail('Configure an Ownvero Sign connection first.')
       const res = await safeFetch(r.url, { headers: { Authorization: 'Bearer ' + unseal(r.secret) } })
-      if (res.status !== 200) fail('Could not read templates. Check your PACTORA read key.')
+      if (res.status !== 200) fail('Could not read templates. Check your Ownvero Sign read key.')
       return pactoraTemplates(JSON.parse(res.body))
     },
   },
@@ -281,7 +281,7 @@ export async function deliverEvent(c: Ctx, b: any, send = safeFetch) {
       },
       body: JSON.stringify({ email: z.email().parse(identity.address), reason: 'unsubscribe' }),
     })
-    if (result.status !== 202) throw Error('OVELIO rejected suppression')
+    if (result.status !== 202) throw Error('Ownvero CRM rejected suppression')
     z.object({ accepted: z.literal(true) }).parse(JSON.parse(result.body))
     await c.emit('outbox.suppression', { integrationId: item.id, eventId: event.id })
     return
@@ -316,7 +316,7 @@ export async function deliverEvent(c: Ctx, b: any, send = safeFetch) {
   }
 }
 
-// The SIGNAL receiver accepts one signed event per project. Use an observed
+// The Ownvero Rank receiver accepts one signed event per project. Use an observed
 // form entry and settled GBP order. Never infer a referrer or convert money.
 async function deliverSignal(
   c: Ctx,
@@ -376,7 +376,7 @@ async function deliverSignal(
           .digest('hex'),
     },
   })
-  if (![200, 201].includes(result.status)) throw Error('SIGNAL rejected delivery')
+  if (![200, 201].includes(result.status)) throw Error('Ownvero Rank rejected delivery')
   const receipt = z
     .object({
       accepted: z.literal(true),

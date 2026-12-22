@@ -25,11 +25,11 @@ compose=(docker compose)
 if [ "${OWNVERO_INSTAGRAM:-}" = 1 ]; then compose=(sh deploy/instagram/compose.sh); fi
 
 if [ "$purge_volumes" -eq 1 ]; then
-  echo "Stopping Ownvero services and permanently removing Docker volumes..."
+  echo "Stopping Ownvero Chat services and permanently removing Docker volumes..."
   "${compose[@]}" down -v --remove-orphans
   echo "Services and volumes removed. Local encrypted backups in ./backups were NOT deleted."
 else
-  echo "Stopping Ownvero services (preserving database volumes)..."
+  echo "Stopping Ownvero Chat services (preserving database volumes)..."
   "${compose[@]}" down --remove-orphans
   echo "Services stopped and removed. Database volumes are preserved."
 fi

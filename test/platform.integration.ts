@@ -102,7 +102,7 @@ test('auth, CSRF, scoped keys, reauthorization, role denial, no cross-tenant ses
       }
     })
   ))
-test('OVELIO and Ownvero signatures, minimal contact mapping, event idempotency', () => {
+test('Ownvero CRM and Ownvero signatures, minimal contact mapping, event idempotency', () => {
   const event = { id: id(), created_at: new Date(), payload: { contactId: id() }, topic: 'contact.created' },
     secret = id()
   const r = eventRequest({ kind: 'webhook' }, event, secret)

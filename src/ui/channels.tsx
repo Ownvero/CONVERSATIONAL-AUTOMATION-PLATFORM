@@ -88,7 +88,7 @@ type Screen = {
 }
 const widget = {
   name: 'Website chat',
-  product: 'Ownvero widget',
+  product: 'Ownvero Chat widget',
   summary: 'Chat with visitors and hand conversations to your team.',
   inbound: 'Visitor messages on allowed websites',
   outbound: 'Website inbox replies',
@@ -121,7 +121,7 @@ const tips: Record<Provider, string> = {
   line: 'In the LINE Developers Console, open Messaging API, enter the callback, verify it and enable Use webhook. Disable conflicting auto-replies.',
   viber: 'Registering replaces the webhook on this Viber bot. Enable the bot commercially with Viber first.',
   telegram:
-    'Registering replaces the current webhook on this bot. Ownvero supplies the secret token directly to Telegram.',
+    'Registering replaces the current webhook on this bot. Ownvero Chat supplies the secret token directly to Telegram.',
   email:
     'In Resend, route inbound mail to this address. Add this endpoint for email.received, email.delivered, email.bounced, email.failed and email.complained.',
   sms: 'Set the incoming message URL for this Twilio number to this exact address and choose HTTP POST. Outbound messages include the status callback.',
@@ -465,7 +465,7 @@ function RegisterPhone({ account, update }: { account: Account; update: () => vo
         />
       </label>
       <small className="muted">
-        Save this PIN securely. Ownvero sends it to Meta once and does not retain a copy.
+        Save this PIN securely. Ownvero Chat sends it to Meta once and does not retain a copy.
       </small>
       <ErrorBox error={error} />
       <Button type="submit" disabled={busy}>
@@ -521,7 +521,7 @@ function ConnectForm({
         <div className="ch-sheet stack">
           <h3>Connect an Instagram professional account</h3>
           <p>
-            Sign in on Meta and choose the business and Instagram account you manage. Ownvero uses your
+            Sign in on Meta and choose the business and Instagram account you manage. Ownvero Chat uses your
             profile to identify the account, reads comments to match the keyword and uses messaging to send
             the link and receive replies.
           </p>
@@ -533,7 +533,7 @@ function ConnectForm({
         {!setup.instagramReady && (
           <div className="ch-callout ig-owner" role="status">
             <strong>Finish setup on your server</strong>
-            <p>Ask the installation owner to check these settings and restart Ownvero.</p>
+            <p>Ask the installation owner to check these settings and restart Ownvero Chat.</p>
             <ul>
               {setup.instagramRequirements?.map((item) => (
                 <li key={item}>
@@ -548,7 +548,7 @@ function ConnectForm({
           Connect with Meta <ArrowUpRight size={16} />
         </Button>
         <p>
-          Use your Instagram or Facebook login on Meta’s website. Ownvero never asks for your Instagram
+          Use your Instagram or Facebook login on Meta’s website. Ownvero Chat never asks for your Instagram
           password.
         </p>
         {!setup.sendsEnabled && (
@@ -846,7 +846,7 @@ function Templates({ account, edit }: { account: Account; edit: boolean }) {
               {t.language} · {t.category}
             </small>
             <p className="ch-template-body">{t.body}</p>
-            {!t.usable && <small className="muted">This format cannot be sent from Ownvero.</small>}
+            {!t.usable && <small className="muted">This format cannot be sent from Ownvero Chat.</small>}
           </article>
         ))
       )}
@@ -1100,7 +1100,7 @@ function AccountPanel({
                   variant="destructive"
                   size="sm"
                   disabled={busy}
-                  onClick={() => change('disconnect', 'Disconnected from Ownvero')}
+                  onClick={() => change('disconnect', 'Disconnected from Ownvero Chat')}
                 >
                   Confirm disconnect
                 </Button>

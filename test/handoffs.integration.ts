@@ -263,7 +263,7 @@ test('support escalation transmits only approved text and reconciles case and co
     })
   ))
 
-test('SIGNAL signs only form acquisitions and linked settled GBP orders, with stable remote references', async () =>
+test('Ownvero Rank signs only form acquisitions and linked settled GBP orders, with stable remote references', async () =>
   fixture(async (wid, uid) =>
     tenant(wid, async (c) => {
       c.uid = uid
@@ -327,7 +327,7 @@ test('SIGNAL signs only form acquisitions and linked settled GBP orders, with st
     })
   ))
 
-test('only confirmed email unsubscribe POSTs reach the optional OVELIO suppression route once', async () =>
+test('only confirmed email unsubscribe POSTs reach the optional Ownvero CRM suppression route once', async () =>
   fixture(async (wid, uid) => {
     const { default: Fastify } = await import('fastify')
     const { routes } = await import('../src/server/crm')
@@ -371,7 +371,7 @@ test('only confirmed email unsubscribe POSTs reach the optional OVELIO suppressi
     }
   }))
 
-test('OVELIO checks receipt identity and fails closed on partial success', async () =>
+test('Ownvero CRM checks receipt identity and fails closed on partial success', async () =>
   fixture(async (wid, uid) =>
     tenant(wid, async (c) => {
       c.uid = uid
