@@ -309,7 +309,7 @@ function CsvExport({ filters, close }: { filters: Filters; close: () => void }) 
             }}
           >
             <option value="ownvero">Ownvero profiles and custom fields</option>
-            <option value="ovelio">Ownvero CRM contacts</option>
+            <option value="ownvero_crm">Ownvero CRM contacts</option>
           </select>
         </label>
         <span className="crm-note">

@@ -622,7 +622,7 @@ export const contacts: Record<string, Action> = {
           (params.length + 1),
         [...params, offset]
       )
-      return { csv: exportCsv(rows.slice(0, 5000), b.format === 'ovelio'), more: rows.length > 5000 }
+      return { csv: exportCsv(rows.slice(0, 5000), b.format === 'ownvero_crm'), more: rows.length > 5000 }
     },
   },
 }

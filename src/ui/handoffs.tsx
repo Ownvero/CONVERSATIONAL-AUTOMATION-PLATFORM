@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import { Button, Modal, ErrorBox, Loading, useData, api, Badge } from './kit'
 
-export type Target = { id: string; kind: 'pactora' | 'workforce' | 'service'; name: string }
+export type Target = { id: string; kind: 'ownvero_sign' | 'workforce' | 'service'; name: string }
 type Person = { id: string; name: string; email: string; company: string | null; updated_at: string }
 type Template = { name: string; roles: string[]; id?: string }
 type Receipt = Target & {
@@ -29,7 +29,7 @@ export function NewHandoff({ target, close, done }: { target: Target; close: () 
   const [error, setError] = useState('')
   const people = useData<Person[]>(q.trim().length >= 2 ? 'integrations/people' : '', { q }, false)
   const templates = useData<Template[]>(
-    target.kind === 'pactora' ? 'integrations/templates' : '',
+    target.kind === 'ownvero_sign' ? 'integrations/templates' : '',
     { id: target.id },
     false
   )
@@ -93,7 +93,7 @@ export function NewHandoff({ target, close, done }: { target: Target; close: () 
         )}
         {person && (
           <div key={person.id} className="stack">
-            {target.kind === 'pactora' && (
+            {target.kind === 'ownvero_sign' && (
               <>
                 <p className="muted">
                   Creates a draft using this name and email. Review and send it in Ownvero Sign.
@@ -199,7 +199,7 @@ export function HandoffLog({ rows, reload }: { rows: Receipt[]; reload: () => vo
             {row.remote_state || row.status}
             {row.reviewed ? ' · reviewed' : ''}
           </Badge>
-          {row.kind === 'pactora' && row.status === 'uncertain' && (
+          {row.kind === 'ownvero_sign' && row.status === 'uncertain' && (
             <form
               className="stack"
               onSubmit={(e) => {

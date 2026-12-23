@@ -16,26 +16,26 @@ export const scopes = [
 ] as const
 export const kinds = [
   'webhook',
-  'ovelio',
-  'ovelio-hook',
-  'ovelio-suppression',
-  'pactora',
+  'ownvero_crm',
+  'ownvero-crm-hook',
+  'ownvero-crm-suppression',
+  'ownvero_sign',
   'service',
   'workforce',
-  'signal',
+  'ownvero_rank',
   'product',
   'booking',
   'payment',
 ] as const
 const privateKinds = [
   'webhook',
-  'ovelio',
-  'ovelio-hook',
-  'ovelio-suppression',
-  'pactora',
+  'ownvero_crm',
+  'ownvero-crm-hook',
+  'ownvero-crm-suppression',
+  'ownvero_sign',
   'service',
   'workforce',
-  'signal',
+  'ownvero_rank',
 ]
 export const actions: Record<string, Action> = {
   ...handoffs,
@@ -137,26 +137,26 @@ export const actions: Record<string, Action> = {
         url.search = ''
       }
       if (
-        s.kind === 'signal' &&
-        (!/^\/api\/webhooks\/ovelio\/[a-zA-Z0-9_-]{1,128}$/.test(url.pathname) || url.search)
+        s.kind === 'ownvero_rank' &&
+        (!/^\/api\/webhooks\/ownvero-crm\/[a-zA-Z0-9_-]{1,128}$/.test(url.pathname) || url.search)
       )
         fail('Use the complete Ownvero Rank project webhook URL.')
-      if (s.kind === 'ovelio-suppression') {
+      if (s.kind === 'ownvero-crm-suppression') {
         if (!s.secret || s.secret.length < 32)
           fail('Provide an Ownvero CRM suppression secret of at least 32 characters.')
         url.pathname = '/api/delivery/suppress'
         url.search = ''
       }
-      if (s.kind === 'ovelio') {
+      if (s.kind === 'ownvero_crm') {
         z.uuid().parse(s.websiteId)
         url.pathname = '/api/v1/events'
         url.search = ''
       }
-      if (s.kind === 'pactora') {
+      if (s.kind === 'ownvero_sign') {
         url.pathname = '/api/v1/templates'
         url.search = ''
       }
-      if (s.kind === 'ovelio-hook' && !/^\/api\/public\/hooks\/[0-9a-f-]{36}$/i.test(url.pathname))
+      if (s.kind === 'ownvero-crm-hook' && !/^\/api\/public\/hooks\/[0-9a-f-]{36}$/i.test(url.pathname))
         fail('Paste the full Ownvero CRM journey hook URL.')
       const [record] = await c.q(
         'insert into integrations(kind,name,url,secret,options) values($1,$2,$3,$4,$5) returning id',
@@ -192,17 +192,17 @@ export const actions: Record<string, Action> = {
     role: 'admin',
     read: true,
     run: async (c, b) => {
-      const [r] = await c.q("select * from integrations where id=$1 and kind='pactora'", [
+      const [r] = await c.q("select * from integrations where id=$1 and kind='ownvero_sign'", [
         z.uuid().parse(b.id),
       ])
       if (!r || c.demo) fail('Configure an Ownvero Sign connection first.')
       const res = await safeFetch(r.url, { headers: { Authorization: 'Bearer ' + unseal(r.secret) } })
       if (res.status !== 200) fail('Could not read templates. Check your Ownvero Sign read key.')
-      return pactoraTemplates(JSON.parse(res.body))
+      return ownveroSignTemplates(JSON.parse(res.body))
     },
   },
 }
-export function pactoraTemplates(payload: unknown) {
+export function ownveroSignTemplates(payload: unknown) {
   return z
     .object({
       object: z.literal('list'),
@@ -213,7 +213,7 @@ export function pactoraTemplates(payload: unknown) {
 export function eventRequest(item: any, event: any, secret: string, contact?: any) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Idempotency-Key': event.id }
   let body: string
-  if (item.kind === 'ovelio') {
+  if (item.kind === 'ownvero_crm') {
     headers.Authorization = 'Bearer ' + secret
     body = JSON.stringify({
       events: [
@@ -228,7 +228,7 @@ export function eventRequest(item: any, event: any, secret: string, contact?: an
         },
       ],
     })
-  } else if (item.kind === 'ovelio-hook') {
+  } else if (item.kind === 'ownvero-crm-hook') {
     const [firstName, ...last] = contact.name.split(/\s+/)
     body = JSON.stringify({
       email: contact.email,
@@ -236,7 +236,7 @@ export function eventRequest(item: any, event: any, secret: string, contact?: an
       lastName: last.join(' '),
       ownveroId: contact.id,
     })
-    headers['X-OVELIO-Signature'] = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
+    headers['X-Ownvero-CRM-Signature'] = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex')
   } else {
     body = JSON.stringify({
       id: event.id,
@@ -258,13 +258,13 @@ export async function deliverEvent(c: Ctx, b: any, send = safeFetch) {
   if (b.handoffId) return dispatchHandoff(c, b.handoffId, send)
   if (c.demo) return
   const [item] = await c.q(
-    "select * from integrations where id=$1 and kind in ('webhook','ovelio','ovelio-hook','signal','ovelio-suppression') for share",
+    "select * from integrations where id=$1 and kind in ('webhook','ownvero_crm','ownvero-crm-hook','ownvero_rank','ownvero-crm-suppression') for share",
     [b.integrationId]
   )
   const [event] = await c.q('select * from events where id=$1', [b.eventId])
   if (!item || !event) return
-  if (item.kind === 'signal') return deliverSignal(c, item, event, send)
-  if (item.kind === 'ovelio-suppression') {
+  if (item.kind === 'ownvero_rank') return deliverOwnveroRank(c, item, event, send)
+  if (item.kind === 'ownvero-crm-suppression') {
     if (event.topic !== 'email.unsubscribed') return
     const [identity] = await c.q(
       `select i.address from identities i join contacts p on (i.workspace_id,i.contact_id)=(p.workspace_id,p.id)
@@ -287,7 +287,7 @@ export async function deliverEvent(c: Ctx, b: any, send = safeFetch) {
     return
   }
   let contact
-  if (item.kind === 'ovelio-hook') {
+  if (item.kind === 'ownvero-crm-hook') {
     ;[contact] = await c.q(
       "select id,name,email from contacts where id=$1 and not suppressed and email<>'' for share",
       [event.payload.contactId]
@@ -296,7 +296,7 @@ export async function deliverEvent(c: Ctx, b: any, send = safeFetch) {
   }
   const response = await send(item.url, eventRequest(item, event, unseal(item.secret), contact))
   if (response.status < 200 || response.status > 299) throw Error('Integration rejected delivery')
-  if (item.kind === 'ovelio') {
+  if (item.kind === 'ownvero_crm') {
     // A 207 can contain partial errors. Bind the acknowledgement to the event.
     z.object({
       results: z.tuple([
@@ -304,7 +304,7 @@ export async function deliverEvent(c: Ctx, b: any, send = safeFetch) {
       ]),
     }).parse(JSON.parse(response.body))
   }
-  if (item.kind === 'ovelio-hook') {
+  if (item.kind === 'ownvero-crm-hook') {
     z.union([
       z.object({ received: z.literal(true), duplicate: z.literal(true) }),
       z.object({
@@ -318,7 +318,7 @@ export async function deliverEvent(c: Ctx, b: any, send = safeFetch) {
 
 // The Ownvero Rank receiver accepts one signed event per project. Use an observed
 // form entry and settled GBP order. Never infer a referrer or convert money.
-async function deliverSignal(
+async function deliverOwnveroRank(
   c: Ctx,
   item: { id: string; url: string; secret: string },
   event: { id: string; topic: string; created_at: Date; payload: { id?: string; contactId?: string } },
@@ -368,8 +368,8 @@ async function deliverSignal(
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': externalRef,
-      'X-Signal-Timestamp': ts,
-      'X-Signal-Signature':
+      'X-Ownvero-Rank-Timestamp': ts,
+      'X-Ownvero-Rank-Signature':
         'sha256=' +
         createHmac('sha256', unseal(item.secret))
           .update(ts + '.' + body)

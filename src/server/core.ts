@@ -159,9 +159,9 @@ export async function tenant<T>(wid: string, fn: (c: Ctx) => Promise<T>): Promis
             `insert into jobs(kind,payload,key)
       select 'integration',jsonb_build_object('eventId',$1::uuid,'integrationId',id),concat('export:',id,':',$1::uuid)
       from integrations where kind='webhook'
-        or (kind='ovelio-suppression' and $2::text='email.unsubscribed')
-        or (kind='signal' and $2::text in ('contact.created','conversion.created'))
-        or (kind='ovelio-hook' and $2::text in ('contact.created','contact.changed')) or (kind='ovelio' and $2::text in ('conversion.created','contact.created','campaign.sent','message.received','flow.completed'))
+        or (kind='ownvero-crm-suppression' and $2::text='email.unsubscribed')
+        or (kind='ownvero_rank' and $2::text in ('contact.created','conversion.created'))
+        or (kind='ownvero-crm-hook' and $2::text in ('contact.created','contact.changed')) or (kind='ownvero_crm' and $2::text in ('conversion.created','contact.created','campaign.sent','message.received','flow.completed'))
       on conflict do nothing`,
             [event.id, topic]
           )

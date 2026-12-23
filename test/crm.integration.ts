@@ -127,7 +127,7 @@ test('CSV preview, import, exclusion and inactivity purge', async () => {
       assert.equal((await act(c, 'contacts/list')).count, 0)
       await act(c, 'contacts/import', { csv, confirm: true })
       assert.equal((await act(c, 'contacts/import', { csv })).count, 0)
-      assert.match((await act(c, 'contacts/export', { format: 'ovelio' })).csv, /Builders/)
+      assert.match((await act(c, 'contacts/export', { format: 'ownvero_crm' })).csv, /Builders/)
       assert.equal((await c.q('select * from identities')).length, 0)
       await c.q("update contacts set updated_at=now()-interval '45 days'")
       const { ids } = await act(c, 'contacts/retention', { days: 30 })

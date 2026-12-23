@@ -113,17 +113,17 @@ test('Ownvero CRM and Ownvero signatures, minimal contact mapping, event idempot
         .update(r.headers['X-Ownvero-Timestamp'] + '.' + r.body)
         .digest('hex')
   )
-  const contact = eventRequest({ kind: 'ovelio-hook' }, event, secret, {
+  const contact = eventRequest({ kind: 'ownvero-crm-hook' }, event, secret, {
     name: 'Test Client',
     email: 'x@example.test',
     id: id(),
     consent: 'granted',
   })
   assert.equal(
-    contact.headers['X-OVELIO-Signature'],
+    contact.headers['X-Ownvero-CRM-Signature'],
     'sha256=' + createHmac('sha256', secret).update(contact.body).digest('hex')
   )
   assert.ok(!contact.body.includes('consent'))
-  const a = eventRequest({ kind: 'ovelio', options: { websiteId: id() } }, event, secret)
+  const a = eventRequest({ kind: 'ownvero_crm', options: { websiteId: id() } }, event, secret)
   assert.equal(JSON.parse(a.body).events[0].idempotencyKey, event.id)
 })
