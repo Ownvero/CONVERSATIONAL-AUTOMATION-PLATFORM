@@ -31,7 +31,7 @@ function draft(integrationId: string, p: any) {
     contactId: p.id,
     updatedAt: p.updated_at.toISOString(),
     approved: true,
-    kind: 'pactora',
+    kind: 'ownvero_sign',
     templateId: id(),
     title: 'Pilot',
   }
@@ -46,7 +46,7 @@ test('a reviewed agreement queues once, creates a draft only and requires matchi
       secret = id()
     const row = await tenant(wid, async (c) => {
       c.uid = uid
-      const i = await add(c, 'pactora', secret)
+      const i = await add(c, 'ownvero_sign', secret)
       const p = await person(c),
         input = draft(i.id, p)
       await assert.rejects(queue(c, { ...input, approved: false }))
@@ -110,7 +110,7 @@ test('ambiguous writes are quarantined and suppression, removal, changed contact
         c.uid = uid
         const list = []
         for (let n = 0; n < 5; n++) {
-          const i = await add(c, 'pactora'),
+          const i = await add(c, 'ownvero_sign'),
             p = await person(c),
             input = draft(i.id, p)
           const { id } = await queue(c, input)
@@ -268,8 +268,8 @@ test('Ownvero Rank signs only form acquisitions and linked settled GBP orders, w
     tenant(wid, async (c) => {
       c.uid = uid
       const secret = id(),
-        url = 'https://example.org/api/webhooks/ovelio/project_1'
-      const i = await add(c, 'signal', secret, { url }),
+        url = 'https://example.org/api/webhooks/ownvero-crm/project_1'
+      const i = await add(c, 'ownvero_rank', secret, { url }),
         p = await person(c),
         form = id(),
         entry = id(),
@@ -311,13 +311,13 @@ test('Ownvero Rank signs only form acquisitions and linked settled GBP orders, w
       for (const r of requests) {
         assert.equal(r.endpoint, url)
         assert.equal(
-          r.headers['X-Signal-Signature'],
+          r.headers['X-Ownvero-Rank-Signature'],
           'sha256=' +
             createHmac('sha256', secret)
-              .update(r.headers['X-Signal-Timestamp'] + '.' + r.body)
+              .update(r.headers['X-Ownvero-Rank-Timestamp'] + '.' + r.body)
               .digest('hex')
         )
-        assert.equal(r.headers['X-Signal-Timestamp'].length, 13)
+        assert.equal(r.headers['X-Ownvero-Rank-Timestamp'].length, 13)
         assert.ok(!r.body.includes(p.id))
         const data = JSON.parse(r.body)
         assert.equal(data.valuePence, data.eventType === 'conversion' ? 1521 : 0)
@@ -340,7 +340,7 @@ test('only confirmed email unsubscribe POSTs reach the optional Ownvero CRM supp
         "insert into identities(contact_id,channel,address,consent) values($1,'email','person@example.org','granted') returning id",
         [p.id]
       )
-      await add(c, 'ovelio-suppression', secret)
+      await add(c, 'ownvero-crm-suppression', secret)
       return new URL(unsubscribe(wid, i.id))
     })
     const app = Fastify()
@@ -375,7 +375,7 @@ test('Ownvero CRM checks receipt identity and fails closed on partial success', 
   fixture(async (wid, uid) =>
     tenant(wid, async (c) => {
       c.uid = uid
-      const i = await add(c, 'ovelio', id(), { websiteId: id() })
+      const i = await add(c, 'ownvero_crm', id(), { websiteId: id() })
       const p = await person(c)
       await c.emit('contact.created', { contactId: p.id })
       const [{ payload }] = await c.q(
@@ -403,7 +403,7 @@ test('an uncertain agreement can only be linked by reading a provider envelope b
   fixture(async (wid, uid) =>
     tenant(wid, async (c) => {
       c.uid = uid
-      const i = await add(c, 'pactora'),
+      const i = await add(c, 'ownvero_sign'),
         p = await person(c)
       const row = await queue(c, draft(i.id, p))
       await deliverEvent(c, { handoffId: row.id }, async () => response({}, 503))
@@ -438,7 +438,7 @@ test('merging contacts cancels queued work while preserving evidence and uncerta
     tenant(wid, async (c) => {
       c.uid = uid
       const { contacts } = await import('../src/server/crm-contacts')
-      const i = await add(c, 'pactora'),
+      const i = await add(c, 'ownvero_sign'),
         p = await person(c),
         keep = await person(c)
       const r = await queue(c, draft(i.id, p))

@@ -104,7 +104,7 @@ test('review-approval revocation survives reappointment and invalidates schedule
           "insert into contacts(name,email) values ('Example','contact@example.test') returning id,updated_at"
         )
         const [item] = await c.q(
-          "insert into integrations(kind,name,url,secret) values('pactora','Agreement','https://example.invalid',$1) returning id",
+          "insert into integrations(kind,name,url,secret) values('ownvero_sign','Agreement','https://example.invalid',$1) returning id",
           [seal(id())]
         )
         const [campaign] = await c.q(
@@ -120,7 +120,7 @@ test('review-approval revocation survives reappointment and invalidates schedule
           contactId: person.id,
           updatedAt: person.updated_at.toISOString(),
           approved: true,
-          kind: 'pactora',
+          kind: 'ownvero_sign',
           templateId: id(),
           title: 'Review',
         },

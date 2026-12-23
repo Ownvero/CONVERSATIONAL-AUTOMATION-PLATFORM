@@ -54,8 +54,8 @@ The same form and QR workflow covers any network that permits external links. Au
 Use a fresh checkout with Docker Engine, BuildKit, recent Compose v2, OpenSSL and a POSIX shell. The default installation starts an empty workspace with local password sign-in. The web port binds to loopback. A reverse proxy and a real HTTPS origin are required for remote users and provider callbacks.
 
 ```sh
-git clone https://github.com/Ownvero/CONVERSATIONAL-AUTOMATION-PLATFORM.git
-cd CONVERSATIONAL-AUTOMATION-PLATFORM
+git clone https://github.com/Ownvero/Ownvero-Chat.git
+cd Ownvero-Chat
 sh deploy/init.sh owner@example.org http://localhost:3000
 docker compose config -q
 docker compose build migrate

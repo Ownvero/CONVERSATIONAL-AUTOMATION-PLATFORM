@@ -212,10 +212,10 @@ export function parseCsvRows(csv: string, mapping?: Record<string, string>) {
       )
     : undefined
   const sourceHeaders = result.meta.fields || []
-  const prospectraSource =
+  const ownveroLeadsSource =
     sourceHeaders.includes('named_work_email') ||
     (sourceHeaders.includes('company_email') && sourceHeaders.includes('lead_id'))
-  if (prospectraSource && map && Object.keys(map).length)
+  if (ownveroLeadsSource && map && Object.keys(map).length)
     throw Error('Use the original Ownvero Leads columns without custom mapping.')
   const rows = map
     ? result.data.map((raw) => {
@@ -236,23 +236,23 @@ export function parseCsvRows(csv: string, mapping?: Record<string, string>) {
   const headers = map
     ? [...new Set([...(result.meta.fields || []), ...Object.keys(map)])]
     : result.meta.fields || []
-  const prospectra =
+  const ownveroLeads =
     headers.includes('named_work_email') || (headers.includes('company_email') && headers.includes('lead_id'))
-  if (!prospectra && !headers.some((s) => ['name', 'email', 'first_name', 'phone'].includes(s)))
+  if (!ownveroLeads && !headers.some((s) => ['name', 'email', 'first_name', 'phone'].includes(s)))
     throw Error('Use name, email, first_name or phone in the header')
   return rows.map((r, index) => {
     if (
-      prospectra &&
+      ownveroLeads &&
       (headers.includes('review_status') || headers.includes('contact_scope')) &&
       (r.review_status !== 'accepted' || !['Named person', 'Company (shared)'].includes(r.contact_scope))
     )
       throw Error('Only approved Ownvero Leads people and companies can be handed off. Check row ' + (index + 2))
-    const email = (prospectra ? r.named_work_email || r.company_email : r.email)?.trim() || ''
+    const email = (ownveroLeads ? r.named_work_email || r.company_email : r.email)?.trim() || ''
     const rawPhone =
-      (prospectra ? r.direct_business_phone || r.company_phone : r.phone)?.trim().replace(/[\s()-]/g, '') ||
+      (ownveroLeads ? r.direct_business_phone || r.company_phone : r.phone)?.trim().replace(/[\s()-]/g, '') ||
       ''
     // The source escapes formula-like cells including international numbers.
-    const phone = prospectra ? /^'?([+][1-9]\d{6,14})$/.exec(rawPhone)?.[1] || '' : rawPhone
+    const phone = ownveroLeads ? /^'?([+][1-9]\d{6,14})$/.exec(rawPhone)?.[1] || '' : rawPhone
     const name =
       r.name || [r.first_name, r.last_name].filter(Boolean).join(' ') || r.company || email || phone
     const skip = new Set([
@@ -274,7 +274,7 @@ export function parseCsvRows(csv: string, mapping?: Record<string, string>) {
       if (!v || skip.has(k)) continue
       // Retain provenance links, leave raw evidence and contact lists at source.
       if (
-        prospectra &&
+        ownveroLeads &&
         ['contact_evidence_json', 'role_claims_json', 'record_sources_json', 'source_ids_json'].includes(k)
       )
         continue
@@ -304,7 +304,7 @@ export function parseCsvRows(csv: string, mapping?: Record<string, string>) {
         .split(/[,;|]/)
         .map((t) => t.trim())
         .filter(Boolean),
-      source: prospectra ? 'PROSPECTRA' : r.source || 'CSV',
+      source: ownveroLeads ? 'Ownvero Leads' : r.source || 'CSV',
     })
     if (!parsed.success)
       throw Error(
@@ -323,7 +323,7 @@ export function parseCsvRows(csv: string, mapping?: Record<string, string>) {
   })
 }
 
-export function exportCsv(rows: Profile[], ovelio = false) {
+export function exportCsv(rows: Profile[], ownveroCrm = false) {
   const names = [
     'email',
     'first_name',
@@ -341,7 +341,7 @@ export function exportCsv(rows: Profile[], ovelio = false) {
   const data = rows.map((c) => {
     const [first, ...last] = c.name.split(/\s+/)
     const val = (k: string) => c.fields?.[k] ?? ''
-    return ovelio
+    return ownveroCrm
       ? [
           c.email,
           first,
@@ -360,7 +360,7 @@ export function exportCsv(rows: Profile[], ovelio = false) {
   // Neutralize formula cells when a CSV is opened in a spreadsheet. E.164
   // numbers contain a single leading plus and only digits, which are harmless.
   return Papa.unparse(
-    { fields: ovelio ? names : keys, data },
+    { fields: ownveroCrm ? names : keys, data },
     { escapeFormulae: /^[\s]*[=@\-]|^\s*\+(?![1-9]\d{6,14}$)|^[\t\r\n]/ }
   )
 }

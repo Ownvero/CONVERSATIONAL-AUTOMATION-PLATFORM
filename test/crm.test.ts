@@ -10,7 +10,7 @@ test('Ownvero Leads keeps predicted addresses as research, never as a verified e
   assert.equal(r.email, '')
   assert.equal(r.phone, '')
   assert.equal(r.fields.predicted_work_email, 'alex@example.test')
-  assert.equal(r.source, 'PROSPECTRA')
+  assert.equal(r.source, 'Ownvero Leads')
   assert.ok(!Object.hasOwn(r.fields, 'consent'))
 })
 test('Ownvero CRM maps first name, surname and business metadata without inheriting permission', () => {

@@ -229,7 +229,7 @@ test('Viber retains 64-bit tokens, signs callbacks and reconciles receipts', asy
 })
 
 import { publicProfile, readPublicFeed } from '../src/server/channels.public'
-import { pactoraTemplates } from '../src/server/integrations'
+import { ownveroSignTemplates } from '../src/server/integrations'
 test('YouTube keeps channel ownership separate from public read access and strips foreign threads', async () => {
   const id = 'UC' + 'z'.repeat(22)
   const request = async (req: Endpoint) => {
@@ -290,6 +290,6 @@ test('Bluesky pins the verified DID, rejects reassigned handles and filters thir
 })
 test('Ownvero Sign response accepts only template names and role labels', () => {
   const valid = { name: 'Client terms', roles: ['Vendor', 'Buyer'] }
-  assert.deepEqual(pactoraTemplates({ object: 'list', data: [{ ...valid, privateFields: true }] }), [valid])
-  assert.throws(() => pactoraTemplates({ object: 'list', data: [{ name: 'Terms', roles: ['Buyer', true] }] }))
+  assert.deepEqual(ownveroSignTemplates({ object: 'list', data: [{ ...valid, privateFields: true }] }), [valid])
+  assert.throws(() => ownveroSignTemplates({ object: 'list', data: [{ name: 'Terms', roles: ['Buyer', true] }] }))
 })

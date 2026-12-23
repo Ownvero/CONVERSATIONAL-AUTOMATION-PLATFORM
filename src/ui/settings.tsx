@@ -674,20 +674,20 @@ export function SettingsPage() {
 const catalogue = [
   ['key', 'API key', KeyRound, 'Grant selected API permissions for this workspace.'],
   ['webhook', 'Signed webhook', Webhook, 'Send workspace events to an HTTPS endpoint.'],
-  ['ovelio', 'Ownvero CRM Analytics', Activity, 'Send contact, conversion, campaign and automation events.'],
+  ['ownvero_crm', 'Ownvero CRM Analytics', Activity, 'Send contact, conversion, campaign and automation events.'],
   [
-    'ovelio-hook',
+    'ownvero-crm-hook',
     'Ownvero CRM Contacts',
     CloudUpload,
     'Sync contact names and emails to an inbound journey hook.',
   ],
   [
-    'ovelio-suppression',
+    'ownvero-crm-suppression',
     'Ownvero CRM opt-outs',
     ShieldCheck,
     'Forward confirmed email unsubscribe requests to Ownvero CRM.',
   ],
-  ['pactora', 'Ownvero Sign', FileSignature, 'Browse templates, prepare drafts and check signing status.'],
+  ['ownvero_sign', 'Ownvero Sign', FileSignature, 'Browse templates, prepare drafts and check signing status.'],
   [
     'service',
     'Customer Service OS',
@@ -695,7 +695,7 @@ const catalogue = [
     'Create a case for an existing customer and check open commitments.',
   ],
   ['workforce', 'Ownvero Automate', Users, 'Delegate a CRM record check and review the returned result.'],
-  ['signal', 'Ownvero Rank', Activity, 'Send signed form enquiries and linked, settled GBP orders.'],
+  ['ownvero_rank', 'Ownvero Rank', Activity, 'Send signed form enquiries and linked, settled GBP orders.'],
   ['product', 'Product recommendation', ShoppingBag, 'Save a product URL as an inbox reply.'],
   ['booking', 'Booking link', CalendarDays, 'Share your calendar provider’s booking page.'],
   ['payment', 'Payment link', CreditCard, 'Save a hosted checkout link for your team.'],
@@ -772,12 +772,12 @@ export function Integrations() {
                   Rotate
                 </Button>
               )}
-              {admin && ['pactora', 'workforce', 'service'].includes(x.kind) && (
+              {admin && ['ownvero_sign', 'workforce', 'service'].includes(x.kind) && (
                 <Button variant="outline" size="sm" onClick={() => choose(x)}>
                   New handoff
                 </Button>
               )}
-              {admin && x.kind === 'pactora' && (
+              {admin && x.kind === 'ownvero_sign' && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -896,12 +896,12 @@ export function Integrations() {
             ) : (
               <>
                 <label className="field">
-                  {['pactora', 'ovelio', 'workforce', 'service', 'ovelio-suppression'].includes(kind)
+                  {['ownvero_sign', 'ownvero_crm', 'workforce', 'service', 'ownvero-crm-suppression'].includes(kind)
                     ? 'Instance URL'
                     : 'HTTPS URL'}
                   <input name="url" type="url" required placeholder="https://" />
                 </label>
-                {kind === 'ovelio' && (
+                {kind === 'ownvero_crm' && (
                   <label className="field">
                     Website ID
                     <input name="websiteId" required />
@@ -909,11 +909,11 @@ export function Integrations() {
                 )}
                 {!links.includes(kind) && (
                   <label className="field">
-                    {kind.includes('hook') || kind === 'signal' ? 'Signing secret' : 'API key'}
+                    {kind.includes('hook') || kind === 'ownvero_rank' ? 'Signing secret' : 'API key'}
                     <input type="password" name="secret" autoComplete="off" required minLength={16} />
                   </label>
                 )}
-                {kind === 'ovelio-suppression' && (
+                {kind === 'ownvero-crm-suppression' && (
                   <p className="muted">
                     Use the dedicated suppression webhook secret. This forwards the unsubscribed address only,
                     without granting marketing permission.
@@ -934,18 +934,18 @@ export function Integrations() {
                     </p>
                   </>
                 )}
-                {kind === 'signal' && (
+                {kind === 'ownvero_rank' && (
                   <p className="muted">
-                    Paste the project’s full /api/webhooks/ovelio/… URL. Future form URLs, event references
+                    Paste the project’s full /api/webhooks/ownvero-crm/… URL. Future form URLs, event references
                     and eligible order values are shared automatically.
                   </p>
                 )}
-                {kind === 'pactora' && (
+                {kind === 'ownvero_sign' && (
                   <p className="muted">
                     Use a read key for templates or read and write access for draft requests.
                   </p>
                 )}
-                {kind === 'ovelio-hook' && (
+                {kind === 'ownvero-crm-hook' && (
                   <p className="muted">
                     New or changed contacts with an email can be sent to this endpoint. Configure email,
                     firstName and lastName in Ownvero CRM. Consent is never transferred.

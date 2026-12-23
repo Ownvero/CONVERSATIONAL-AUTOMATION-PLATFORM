@@ -12,7 +12,7 @@ const common = {
 }
 const title = z.string().trim().min(1).max(180)
 const requestSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ ...common, kind: z.literal('pactora'), templateId: z.uuid(), title }),
+  z.strictObject({ ...common, kind: z.literal('ownvero_sign'), templateId: z.uuid(), title }),
   z.strictObject({
     ...common,
     kind: z.literal('service'),
@@ -79,7 +79,7 @@ export const handoffs: Record<string, Action> = {
       if (!item) fail('Connection unavailable.', 404)
       const p = await contact(c, input.contactId)
       if (!eligible(p, input)) fail('Contact changed or unavailable. Review the request again.', 409)
-      if (input.kind === 'pactora') {
+      if (input.kind === 'ownvero_sign') {
         title.parse(p.name)
         z.email().parse(p.email)
       }
@@ -133,7 +133,7 @@ function request(item: Item, id: string, input: Request, p: Person) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json', 'Idempotency-Key': id }
   const base = new URL(item.url).origin
   let url: string, body: string
-  if (input.kind === 'pactora') {
+  if (input.kind === 'ownvero_sign') {
     url = base + '/api/v1/templates/' + input.templateId + '/envelopes'
     headers.Authorization = 'Bearer ' + secret
     body = JSON.stringify({
@@ -221,7 +221,7 @@ export async function dispatchHandoff(c: Ctx, id: string, send = safeFetch) {
     if (![200, 201].includes(r.status)) return finish('uncertain')
     const data: unknown = JSON.parse(r.body)
     remote =
-      row.kind === 'pactora'
+      row.kind === 'ownvero_sign'
         ? envelope(id).parse(data).id
         : row.kind === 'service'
           ? z.object({ id: z.uuid() }).parse(data).id
@@ -271,13 +271,13 @@ export async function reconcile(c: Ctx, id: string, send = safeFetch, envelopeId
   const row = await load(c, id)
   // An operator can supply a candidate envelope when a POST timed out. A
   // read can only bind it after matching both the ID and the request metadata.
-  if (envelopeId && (row?.status !== 'uncertain' || row.kind !== 'pactora' || row.remote_id))
+  if (envelopeId && (row?.status !== 'uncertain' || row.kind !== 'ownvero_sign' || row.remote_id))
     fail('Only an uncertain Ownvero Sign draft can be linked.', 409)
   const remoteId = envelopeId || row?.remote_id
   if (!remoteId || (!envelopeId && row.status !== 'accepted')) fail('No accepted handoff found.', 404)
   const token = unseal(row.secret)
   const path =
-    row.kind === 'pactora'
+    row.kind === 'ownvero_sign'
       ? '/api/v1/envelopes/'
       : row.kind === 'workforce'
         ? '/api/tasks/'
@@ -290,7 +290,7 @@ export async function reconcile(c: Ctx, id: string, send = safeFetch, envelopeId
   let status: string, review, commitments
   try {
     const data: unknown = JSON.parse(result.body)
-    if (row.kind === 'pactora') {
+    if (row.kind === 'ownvero_sign') {
       const record = envelope(id).parse(data)
       if (record.id !== remoteId) throw Error()
       status = record.status
